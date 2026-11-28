@@ -290,7 +290,14 @@ pub struct CaravanView {
     palette: Option<egui::Pos2>,
     zoom_anchor: Option<egui::Vec2>,
     asked_at: i64,
+    /// The first look after the app started: zoomed in on you (0 not yet, 1 zoomed, finding your wagon, 2 done), and
+    /// the scroll offset that puts it in the middle (applied the next frame).
+    focus: u8,
+    focus_to: Option<egui::Vec2>,
 }
+
+/// How far in the first look after a start zooms on you.
+const FOCUS_ZOOM: f64 = 2.0;
 
 /// Java `Color.darker`.
 fn darker(c: Color32) -> Color32 {
@@ -1164,6 +1171,17 @@ impl CaravanView {
             self.picked = members.first().map_or(-1, |m| m.id);
         }
         let me = app.server.user.as_ref().map_or(-1, |u| u.id);
+        // the first look after a start: you picked and zoomed in on (not kept as the zoom wanted)
+        if self.focus == 0 && members.iter().any(|m| m.id == me) {
+            self.focus = 1;
+            self.picked = me;
+            self.zoom = Some(FOCUS_ZOOM.clamp(MIN_ZOOM, MAX_ZOOM));
+            self.shown_zoom = self.zoom;
+        }
+        let zoom = self.shown_zoom.unwrap_or(zoom);
+        let focus_wait = self.focus == 1;
+        let focus_apply = self.focus_to.take();
+        let mut focus_found: Option<egui::Vec2> = None;
         let title = caravan.map_or("Loot Caravan".to_string(), |c| format!("Loot Caravan - {}", c.guild));
         let refresh = std::cell::Cell::new(false);
         let mut picked = self.picked;
@@ -1271,6 +1289,10 @@ impl CaravanView {
                         let y = scene_h - 34.0 - above_road * k - m.y;
                         area = area.scroll_offset(vec2(x.max(0.0), y.max(0.0)));
                     }
+                    // the first look: your wagon (and balloon) in the middle
+                    if let Some(o) = focus_apply {
+                        area = area.scroll_offset(o);
+                    }
                     let out = area.show(&mut road, |ui| {
                         let sw = content_w.max(view_w);
                         let (all, _) = ui.allocate_exact_size(vec2(sw, scene_h + GROUND_ROOM), Sense::hover());
@@ -1369,6 +1391,20 @@ impl CaravanView {
                         }
                     });
                     road_now = Some((out.state.clamped_offset(), out.content_size, f_scale, start_x));
+                    // the first look: where your wagon and balloon are, as an offset putting them in the middle
+                    if focus_wait {
+                        let mine = hits
+                            .members
+                            .iter()
+                            .chain(&hits.balloons)
+                            .filter(|(_, id)| *id == me)
+                            .map(|(r, _)| *r)
+                            .reduce(|a, b| a.union(b));
+                        if let Some(target) = mine {
+                            let o = out.state.clamped_offset() + (target.center() - out.inner_rect.center());
+                            focus_found = Some(vec2(o.x.max(0.0), o.y.max(0.0)));
+                        }
+                    }
 
                     y = frame.bottom() + 8.0;
                     // the status line
@@ -1517,6 +1553,10 @@ impl CaravanView {
             },
         );
         self.picked = picked;
+        if let Some(o) = focus_found {
+            self.focus_to = Some(o);
+            self.focus = 2;
+        }
         if refresh.get() {
             c.asks.push(Ask::Server(ServerAsk::CaravanLoad));
         }
