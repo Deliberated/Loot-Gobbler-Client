@@ -159,8 +159,12 @@ impl Profile {
 
     /// The season running now (its id; "" not known). Its look is the current one; a season not seen before starts
     /// with the latest earlier season's look (or the look as it is), a copy of its own.
-    pub fn set_season(&mut self, season: &str, now: i64) {
-        if season == self.season {
+    ///
+    /// Never counts as an update of the profile (its `updated_at` stays): a profile not known yet here (a new PC, the
+    /// sync not done) must not look newer than the one on the server and replace it, name and guild and all. Until
+    /// the profile is known (its name), nothing happens at all.
+    pub fn set_season(&mut self, season: &str, _now: i64) {
+        if season == self.season || self.ign.trim().is_empty() {
             return;
         }
         self.season = season.to_string();
@@ -179,7 +183,6 @@ impl Profile {
                     .map(|(_, l)| l.clone())
                     .unwrap_or_else(|| self.look());
                 self.looks.insert(season.to_string(), inherited.clone());
-                self.updated_at = now;
                 self.dirty = true;
                 inherited
             }
@@ -189,7 +192,6 @@ impl Profile {
             self.tether = look.tether;
             self.paint = look.paint;
             self.wheels = look.wheels;
-            self.updated_at = now;
             self.dirty = true;
         }
     }
@@ -302,10 +304,24 @@ impl Profile {
 mod season_look_tests {
     use super::*;
 
+    /// A profile not known yet (no name: a new PC, the sync not done) is left alone by the season, and a known one
+    /// is not made newer by it: it can never replace the server's profile.
+    #[test]
+    fn the_season_never_makes_the_profile_newer() {
+        let mut empty = Profile::default();
+        empty.set_season("55", 1000);
+        assert_eq!((empty.updated_at, empty.dirty, empty.season.as_str(), empty.looks.len()), (0, false, "", 0));
+        let mut known = Profile { ign: "Me".into(), guild: "Gob".into(), updated_at: 5, ..Default::default() };
+        known.set_season("55", 1000);
+        assert_eq!((known.updated_at, known.looks.len()), (5, 1));
+        known.set_season("58", 2000);
+        assert_eq!(known.updated_at, 5);
+    }
+
     /// A new season starts with the last one's look; changing it there leaves the last one's as it was.
     #[test]
     fn a_new_season_takes_the_last_look_and_keeps_its_own() {
-        let mut p = Profile::default();
+        let mut p = Profile { ign: "Me".into(), ..Default::default() };
         p.set_season("55", 1);
         p.set_tether(2, 2);
         let in_55 = p.looks["55"].clone();
