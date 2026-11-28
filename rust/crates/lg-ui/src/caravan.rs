@@ -1026,7 +1026,7 @@ impl Scene<'_> {
             jtext::draw(p, t.p(x + WAGON_W / 2.0, bed_y + 15.5), Align2::CENTER_CENTER, &name, &sf, DARK);
             Self::wheel(self.phase, self.wheels_of(m), p, t, x + 15.0 + 19.0, ground - 19.0);
             Self::wheel(self.phase, self.wheels_of(m), p, t, x + WAGON_W - 15.0 - 19.0, ground - 19.0);
-            hits.members.push((t.r(x, top, WAGON_W, ground - top), m.id));
+            hits.members.push((t.r(x, bed_y, WAGON_W, ground - bed_y), m.id));
             return;
         }
         let rank = self.plate(m);
@@ -1057,7 +1057,7 @@ impl Scene<'_> {
         }
         Self::wheel(self.phase, self.wheels_of(m), p, t, x + 15.0 + 19.0, ground - 19.0);
         Self::wheel(self.phase, self.wheels_of(m), p, t, x + WAGON_W - 15.0 - 19.0, ground - 19.0);
-        hits.members.push((t.r(x, top, WAGON_W, ground - top), m.id));
+        hits.members.push((t.r(x, bed_y, WAGON_W, ground - bed_y), m.id));
     }
 
     /// A hot air balloon carrying a platform (its deck's top at `deck_y`): the driver sitting at its front, the items
@@ -1728,9 +1728,6 @@ impl CaravanView {
                                 crate::scenery::clouds(p, land, dist, &light);
                             }
                         });
-                        if crate::scenery::on() {
-                            crate::scenery::back(&p2, land, dist, &light);
-                        }
                         if !has {
                             return;
                         }
@@ -1738,6 +1735,10 @@ impl CaravanView {
                         let t = T { o: sr.min + vec2(0.0, extra), start: start_x, ground, f: f_scale, gy: sr.min.y + extra + ground };
                         // the stars and the moon at places of their own in the scene: zooming moves them with it
                         sky(&p2, &t, ground, scene.content_width(&p2), scene.phase, light.night);
+                        // the country passing by behind, in front of the stars
+                        if crate::scenery::on() {
+                            crate::scenery::back(&p2, land, dist, &light);
+                        }
                         // the satellite: a place of its own in the scene (three quarters along the caravan, high above
                         // the road), zoomed and dragged with it
                         if SHOW_SATELLITE.load(std::sync::atomic::Ordering::Relaxed) {
@@ -1780,18 +1781,10 @@ impl CaravanView {
                             if let Some((_, id, pts, mine)) = hits.items.iter().find(|h| h.0.contains(pos)) {
                                 let name =
                                     data.items.item(*id).filter(|i| !i.name.is_empty()).map_or(format!("Item {id}"), |i| i.name.clone());
-                                let tip = format!(
-                                    "{name}  ·  {} pts{}",
-                                    lg_app::guild::format(*pts),
-                                    if *mine { "  (click: show in Inventory)" } else { "" }
-                                );
-                                let resp = resp.clone().on_hover_text(tip);
-                                if *mine {
-                                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                                    if resp.clicked() {
-                                        open_item = Some(*id);
-                                    }
-                                }
+                                // its tip only: the wagon and the balloon are what is clicked
+                                let _ = mine;
+                                let tip = format!("{name}  ·  {} pts", lg_app::guild::format(*pts));
+                                resp.clone().on_hover_text(tip);
                             } else if hits.balloons.iter().any(|h| h.1 == me && h.0.contains(pos)) {
                                 // your own balloon: click for its colours
                                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);

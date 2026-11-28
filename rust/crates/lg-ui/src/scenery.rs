@@ -2,8 +2,9 @@
 //! (trees of all heights, forests, deserts, the road changing with them; bushes in front) and a day and night that
 //! take 30 minutes, from the full hour on: a morning dawn from :00 and :30, dusk at :15 and :45.
 //!
-//! Everything is placed by where it is along the way (the same for everyone), drawn in the backdrop's pixels: the
-//! road moves 2 px per animation step, the far trees at less than half of that, the bushes in front a little faster.
+//! Everything is placed by where it is along the way (the same for everyone), drawn in the backdrop's pixels. The
+//! caravan heads left, so the country drifts right past it: the road 2 px per animation step, the far trees at less
+//! than half of that, the clouds slower still, the bushes in front a little faster.
 
 use egui::{Color32, Pos2, Rect, Stroke, pos2, vec2};
 
@@ -137,7 +138,7 @@ pub fn clouds(p: &egui::Painter, r: Rect, dist: f32, l: &Light) {
     }
     const SPEED: f32 = 0.12;
     const CHUNK: f32 = 300.0;
-    let from = dist * SPEED;
+    let from = -(dist + ahead()) * SPEED;
     let first = ((from - 200.0) / CHUNK).floor() as i64;
     let last = ((from + r.width() + 200.0) / CHUNK).ceil() as i64;
     let white = mix(Color32::WHITE, GLOW_SKY, l.glow * 0.5);
@@ -177,7 +178,7 @@ pub fn back(p: &egui::Painter, r: Rect, dist: f32, l: &Light) {
     // the far things: less than half as fast as the road
     const SPEED: f32 = 0.45;
     const CHUNK: f32 = 110.0;
-    let from = dist * SPEED;
+    let from = -dist * SPEED;
     let first = ((from - 60.0) / CHUNK).floor() as i64;
     let last = ((from + r.width() + 60.0) / CHUNK).ceil() as i64;
     for c in first..=last {
@@ -212,7 +213,7 @@ pub fn back(p: &egui::Painter, r: Rect, dist: f32, l: &Light) {
     };
     let mut x = 0.0;
     while x < r.width() {
-        let c = lit(road(dist + x), l);
+        let c = lit(road(x - dist), l);
         p.rect_filled(Rect::from_min_max(pos2(r.left() + x, horizon), pos2(r.left() + x + 6.0, r.bottom())), 0.0, c);
         p.rect_filled(Rect::from_min_size(pos2(r.left() + x, horizon), vec2(6.0, 4.0)), 0.0, darker(c, 0.75));
         x += 6.0;
@@ -220,13 +221,13 @@ pub fn back(p: &egui::Painter, r: Rect, dist: f32, l: &Light) {
     // the dashes, as the backdrop's
     let mut x = -52.0 + (dist).rem_euclid(52.0);
     while x < r.width() {
-        let c = darker(lit(road(dist + x), l), 0.72);
+        let c = darker(lit(road(x - dist), l), 0.72);
         p.rect_filled(Rect::from_min_size(pos2(r.left() + x, r.top() + HEIGHT - 50.0), vec2(26.0, 4.0)), 0.0, c);
         x += 52.0;
     }
     let mut x = -40.0 + (dist).rem_euclid(40.0);
     while x < r.width() {
-        let c = darker(lit(road(dist + x), l), 0.55);
+        let c = darker(lit(road(x - dist), l), 0.55);
         p.rect_filled(Rect::from_min_size(pos2(r.left() + x, r.top() + HEIGHT - 22.0), vec2(14.0, 4.0)), 0.0, c);
         x += 40.0;
     }
@@ -237,7 +238,7 @@ pub fn front(p: &egui::Painter, r: Rect, dist: f32, l: &Light) {
     let dist = dist + ahead();
     const SPEED: f32 = 1.25;
     const CHUNK: f32 = 170.0;
-    let from = dist * SPEED;
+    let from = -dist * SPEED;
     let ground = r.bottom() - 4.0;
     let first = ((from - 40.0) / CHUNK).floor() as i64;
     let last = ((from + r.width() + 40.0) / CHUNK).ceil() as i64;
@@ -248,16 +249,16 @@ pub fn front(p: &egui::Painter, r: Rect, dist: f32, l: &Light) {
         }
         let base = c as f32 * CHUNK;
         let x = r.left() + base + rnd.next_int(CHUNK as i32) as f32 - from;
-        let size = 0.7 + rnd.next_int(60) as f32 / 100.0;
+        let size = 0.8 + (rnd.next_int(100) as f32 / 100.0).powf(1.4) * 1.2;
         match biome_at(base / SPEED) {
             Biome::Desert => {
                 if rnd.next_int(2) == 0 {
-                    shrub(p, pos2(x, ground), 18.0 * size, l);
+                    shrub(p, pos2(x, ground), 26.0 * size, l);
                 } else {
-                    cactus(p, pos2(x, ground + 2.0), 22.0 * size, l);
+                    cactus(p, pos2(x, ground + 2.0), 30.0 * size, l);
                 }
             }
-            _ => bush(p, pos2(x, ground), 16.0 * size, rnd.next_int(3), l),
+            _ => bush(p, pos2(x, ground), 24.0 * size, rnd.next_int(3), l),
         }
     }
 }
