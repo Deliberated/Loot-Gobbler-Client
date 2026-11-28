@@ -169,6 +169,42 @@ pub const BALLOON_COLOURS: [Color32; 9] = [
 ];
 const BALLOON_CREAM: Color32 = rgb(0xEDE6DA);
 
+/// A rounded block with a dark outline (the round animals'), `r` its corners' radius, all in the scene's units.
+fn rblock(p: &egui::Painter, t: &T, x: f32, y: f32, w: f32, h: f32, r: f32, fill: Color32) {
+    p.rect_filled(t.r(x, y, w, h), r * t.f, INK);
+    p.rect_filled(t.r(x + 3.0, y + 3.0, w - 6.0, h - 6.0), (r - 3.0).max(0.0) * t.f, fill);
+}
+
+/// A smooth curve from `a` past `c` to `b` (a quadratic one), as points.
+fn curve(a: (f32, f32), c: (f32, f32), b: (f32, f32)) -> Vec<(f32, f32)> {
+    (0..=12)
+        .map(|k| {
+            let u = k as f32 / 12.0;
+            let v = 1.0 - u;
+            (v * v * a.0 + 2.0 * v * u * c.0 + u * u * b.0, v * v * a.1 + 2.0 * v * u * c.1 + u * u * b.1)
+        })
+        .collect()
+}
+
+/// A thick round stroke along `pts` (a neck, a tail), `w` wide, a dark outline round it.
+fn limb(p: &egui::Painter, t: &T, pts: &[(f32, f32)], w: f32, fill: Color32) {
+    let at: Vec<Pos2> = pts.iter().map(|q| t.p(q.0, q.1)).collect();
+    for (width, col) in [((w + 6.0) * t.f, INK), (w * t.f, fill)] {
+        for q in &at {
+            p.circle_filled(*q, width / 2.0, col);
+        }
+        p.add(egui::Shape::line(at.clone(), Stroke::new(width, col)));
+    }
+}
+
+/// Two legs as the ox's: one at the front, one at the back, stepping in turn; hooves at their feet.
+fn legs(p: &egui::Painter, t: &T, x: f32, y: f32, step: f32, coat: Color32, hoof: Color32) {
+    for lx in [x + 30.0 + step, x + 82.0 - step] {
+        block(p, t, lx, y + 56.0, 10.0, 36.0, coat);
+        p.rect_filled(t.r(lx + 3.0, y + 86.0, 4.0, 3.0), 0.0, hoof);
+    }
+}
+
 /// The draft animal's strap: from its back (`from`, the scene's units) down to the bar to the first wagon (which
 /// starts at the animal's end, `OX_W` from its `x`, 40 above the road), so the two meet.
 fn harness(p: &egui::Painter, t: &T, from: (f32, f32), x: f32, ground: f32) {
@@ -673,80 +709,79 @@ impl Scene<'_> {
         }
     }
 
-    /// Mockup: a horse pulling, facing left (its head at `x`), trotting.
+    /// Mockup: a horse pulling, facing left (its head at `x`): a round body, its neck curving up to the head, a mane
+    /// along it, two legs as the ox's.
     fn paint_horse(&self, p: &egui::Painter, t: &T, x: f32, ground: f32) {
         const COAT: Color32 = rgb(0x7A4A2A);
         const MANE: Color32 = rgb(0x2E1C12);
         let half = (self.phase as i64 / 4 % 2) as f32;
         let y = ground - 96.0 - half * 2.0;
-        let step = if self.phase as i64 / 4 % 2 == 0 { 4.0 } else { -4.0 };
-        // legs: long and thin
-        for (lx, s) in [(x + 34.0, step), (x + 44.0, -step), (x + 80.0, -step), (x + 90.0, step)] {
-            block(p, t, lx + s, y + 54.0, 8.0, 38.0, COAT);
-            p.rect_filled(t.r(lx + s, y + 86.0, 8.0, 6.0), 0.0, MANE);
-        }
-        block(p, t, x + 26.0, y + 26.0, 76.0, 34.0, COAT);
-        // the neck rising to the head, the mane along it
-        block(p, t, x + 14.0, y + 8.0, 22.0, 34.0, COAT);
-        block(p, t, x - 4.0, y + 2.0, 30.0, 16.0, COAT);
-        p.rect_filled(t.r(x + 26.0, y + 4.0, 8.0, 30.0), 0.0, MANE);
-        block(p, t, x + 18.0, y - 6.0, 6.0, 10.0, COAT);
-        p.rect_filled(t.r(x + 4.0, y + 7.0, 4.0, 4.0), 0.0, DARK);
-        // the tail and a saddle blanket
-        block(p, t, x + 100.0, y + 28.0, 8.0, 28.0, MANE);
-        block(p, t, x + 46.0, y + 22.0, 36.0, 10.0, BLANKET);
-        harness(p, t, (x + 100.0, y + 42.0), x, ground);
+        let step = if self.phase as i64 / 4 % 2 == 0 { 3.0 } else { -3.0 };
+        legs(p, t, x, y, step, COAT, MANE);
+        // the neck: a smooth curve up and forward to the head, the mane on its back
+        limb(p, t, &curve((x + 38.0, y + 38.0), (x + 22.0, y + 22.0), (x + 18.0, y + 6.0)), 18.0, COAT);
+        limb(p, t, &curve((x + 34.0, y + 26.0), (x + 28.0, y + 14.0), (x + 26.0, y + 2.0)), 5.0, MANE);
+        rblock(p, t, x + 22.0, y + 26.0, 80.0, 38.0, 16.0, COAT);
+        // the tail swinging down from the back
+        limb(p, t, &curve((x + 100.0, y + 34.0), (x + 114.0, y + 40.0), (x + 110.0, y + 62.0)), 7.0, MANE);
+        rblock(p, t, x - 6.0, y - 2.0, 34.0, 18.0, 8.0, COAT);
+        rblock(p, t, x + 18.0, y - 10.0, 7.0, 11.0, 3.0, COAT);
+        p.rect_filled(t.r(x + 4.0, y + 3.0, 4.0, 4.0), 0.0, DARK);
+        rblock(p, t, x + 46.0, y + 21.0, 36.0, 11.0, 4.0, BLANKET);
+        harness(p, t, (x + 100.0, y + 44.0), x, ground);
     }
 
-    /// Mockup: a llama pulling, facing left, its long neck up and its blanket in many colours.
+    /// Mockup: a llama pulling, facing left, its long neck curving up, its blanket in many colours; two legs.
     fn paint_llama(&self, p: &egui::Painter, t: &T, x: f32, ground: f32) {
         const WOOL: Color32 = rgb(0xEDE2CC);
         const SHADE: Color32 = rgb(0xC9B898);
         let half = (self.phase as i64 / 4 % 2) as f32;
         let y = ground - 96.0 - half * 2.0;
         let step = if self.phase as i64 / 4 % 2 == 0 { 3.0 } else { -3.0 };
-        for (lx, s) in [(x + 36.0, step), (x + 48.0, -step), (x + 78.0, -step), (x + 90.0, step)] {
-            block(p, t, lx + s, y + 60.0, 8.0, 32.0, SHADE);
-        }
-        block(p, t, x + 30.0, y + 32.0, 72.0, 32.0, WOOL);
-        // the neck straight up, the head with its ears
-        block(p, t, x + 16.0, y - 8.0, 18.0, 50.0, WOOL);
-        block(p, t, x + 2.0, y - 14.0, 28.0, 14.0, WOOL);
-        block(p, t, x + 18.0, y - 24.0, 5.0, 12.0, WOOL);
-        block(p, t, x + 26.0, y - 24.0, 5.0, 12.0, WOOL);
-        p.rect_filled(t.r(x + 10.0, y - 9.0, 4.0, 4.0), 0.0, DARK);
-        // the blanket in stripes
+        legs(p, t, x, y, step, SHADE, rgb(0x5A4A38));
+        // the neck: long, up from the chest in a soft curve
+        limb(p, t, &curve((x + 38.0, y + 40.0), (x + 22.0, y + 22.0), (x + 22.0, y - 4.0)), 18.0, WOOL);
+        rblock(p, t, x + 26.0, y + 30.0, 76.0, 36.0, 17.0, WOOL);
+        // a fluffy tail
+        rblock(p, t, x + 98.0, y + 28.0, 12.0, 14.0, 6.0, WOOL);
+        rblock(p, t, x + 2.0, y - 16.0, 32.0, 16.0, 8.0, WOOL);
+        rblock(p, t, x + 18.0, y - 26.0, 6.0, 12.0, 3.0, WOOL);
+        rblock(p, t, x + 26.0, y - 26.0, 6.0, 12.0, 3.0, WOOL);
+        p.rect_filled(t.r(x + 10.0, y - 11.0, 4.0, 4.0), 0.0, DARK);
+        // the blanket in stripes, rounded at its ends
+        let blanket = t.r(x + 46.0, y + 24.0, 42.0, 15.0);
+        p.rect_filled(blanket.expand(1.5 * t.f), 5.0 * t.f, INK);
         for (k, c) in [rgb(0xC83A4A), rgb(0xE8A33A), rgb(0x3A9A8A), rgb(0x6A3AA0)].iter().enumerate() {
-            p.rect_filled(t.r(x + 46.0 + k as f32 * 10.0, y + 26.0, 10.0, 14.0), 0.0, *c);
+            let r = t.r(x + 46.0 + k as f32 * 10.5, y + 24.0, 10.5, 15.0);
+            let round = match k {
+                0 => egui::CornerRadius { nw: (5.0 * t.f) as u8, sw: (5.0 * t.f) as u8, ..Default::default() },
+                3 => egui::CornerRadius { ne: (5.0 * t.f) as u8, se: (5.0 * t.f) as u8, ..Default::default() },
+                _ => egui::CornerRadius::ZERO,
+            };
+            p.rect_filled(r, round, *c);
         }
-        p.rect_stroke(t.r(x + 46.0, y + 26.0, 40.0, 14.0), 0.0, Stroke::new(1.5 * t.f, INK), StrokeKind::Inside);
-        block(p, t, x + 100.0, y + 30.0, 8.0, 12.0, WOOL);
         harness(p, t, (x + 100.0, y + 46.0), x, ground);
     }
 
-    /// Mockup: a camel pulling, facing left, its hump high.
+    /// Mockup: a camel pulling, facing left, its round hump high, its neck dipping low and up to the head; two legs.
     fn paint_camel(&self, p: &egui::Painter, t: &T, x: f32, ground: f32) {
         const SAND: Color32 = rgb(0xC9A06A);
         const SAND_DARK: Color32 = rgb(0x9A7448);
         let half = (self.phase as i64 / 4 % 2) as f32;
         let y = ground - 96.0 - half * 2.0;
-        let step = if self.phase as i64 / 4 % 2 == 0 { 4.0 } else { -4.0 };
-        for (lx, s) in [(x + 34.0, step), (x + 46.0, -step), (x + 84.0, -step), (x + 96.0, step)] {
-            block(p, t, lx + s, y + 56.0, 8.0, 36.0, SAND_DARK);
-        }
-        block(p, t, x + 28.0, y + 28.0, 80.0, 32.0, SAND);
-        // the hump
-        block(p, t, x + 50.0, y + 8.0, 36.0, 24.0, SAND);
-        block(p, t, x + 58.0, y + 2.0, 20.0, 10.0, SAND);
-        // the neck low and forward, the head
-        block(p, t, x + 14.0, y + 24.0, 22.0, 18.0, SAND);
-        block(p, t, x + 4.0, y + 8.0, 16.0, 26.0, SAND);
-        block(p, t, x - 8.0, y + 4.0, 24.0, 14.0, SAND);
-        p.rect_filled(t.r(x - 2.0, y + 8.0, 4.0, 4.0), 0.0, DARK);
-        // a saddle cloth over the hump's side
-        block(p, t, x + 44.0, y + 30.0, 48.0, 10.0, BLANKET);
-        block(p, t, x + 106.0, y + 30.0, 6.0, 20.0, SAND_DARK);
-        harness(p, t, (x + 106.0, y + 42.0), x, ground);
+        let step = if self.phase as i64 / 4 % 2 == 0 { 3.0 } else { -3.0 };
+        legs(p, t, x, y, step, SAND_DARK, rgb(0x5A4028));
+        // the neck: forward and low from the chest, then up to the head
+        limb(p, t, &curve((x + 36.0, y + 42.0), (x + 6.0, y + 46.0), (x + 6.0, y + 14.0)), 16.0, SAND);
+        // the hump behind the body's top, one round shape with it
+        rblock(p, t, x + 46.0, y + 4.0, 44.0, 40.0, 20.0, SAND);
+        rblock(p, t, x + 24.0, y + 28.0, 84.0, 36.0, 16.0, SAND);
+        p.rect_filled(t.r(x + 49.0, y + 28.0, 38.0, 8.0), 0.0, SAND);
+        limb(p, t, &curve((x + 104.0, y + 34.0), (x + 116.0, y + 42.0), (x + 110.0, y + 58.0)), 5.0, SAND_DARK);
+        rblock(p, t, x - 10.0, y + 2.0, 30.0, 16.0, 8.0, SAND);
+        p.rect_filled(t.r(x - 4.0, y + 6.0, 4.0, 4.0), 0.0, DARK);
+        rblock(p, t, x + 46.0, y + 30.0, 46.0, 11.0, 4.0, BLANKET);
+        harness(p, t, (x + 104.0, y + 46.0), x, ground);
     }
 
     /// A faceted gem around (cx, cy), turned by angle.
