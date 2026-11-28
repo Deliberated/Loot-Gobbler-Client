@@ -2122,6 +2122,7 @@ impl CaravanView {
         } else if let Some(at) = self.paint_palette {
             let mut chosen = None;
             let mut chosen_wheels = None;
+            let mut wagon_shuffle = false;
             let wheel_phase = phase(ui);
             let shown = egui::Area::new(egui::Id::unique("lg-wagon-paint"))
                 .order(egui::Order::Foreground)
@@ -2131,8 +2132,21 @@ impl CaravanView {
                     egui::Frame::new().fill(p.paper).stroke(Stroke::new(2.0, p.gold)).corner_radius(6.0).inner_margin(10.0).show(
                         ui,
                         |ui| {
-                            ui.label(egui::RichText::new("Your wagon").font(text(18.0)).color(p.ink));
+                            // the title, and at its right the shuffle: paint and wheels both at random (as the balloon's)
+                            let title = ui.label(egui::RichText::new("Your wagon").font(text(18.0)).color(p.ink)).rect;
                             let full = PAINTS.len() as f32 * 40.0 - 6.0;
+                            let sr = Rect::from_center_size(pos2(title.left() + full - 12.0, title.center().y), vec2(24.0, 24.0));
+                            let resp = ui
+                                .interact(sr, ui.scope_id().with("wagon-shuffle"), Sense::click())
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .on_hover_text("Shuffle: another paint and wheels at random");
+                            if resp.hovered() {
+                                ui.painter().rect_filled(sr, 4.0, Color32::from_black_alpha(60));
+                            }
+                            shuffle_icon(ui.painter(), sr.shrink(4.0), if resp.hovered() { p.gold } else { p.ink });
+                            if resp.clicked() {
+                                wagon_shuffle = true;
+                            }
                             ui.add_space(6.0);
                             let (row, _) = ui.allocate_exact_size(vec2(PAINTS.len() as f32 * 40.0 - 6.0, 34.0), Sense::hover());
                             for (i, (name, col)) in PAINTS.iter().enumerate() {
@@ -2195,7 +2209,13 @@ impl CaravanView {
                     );
                 });
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(70));
-            if let Some(k) = chosen_wheels {
+            if wagon_shuffle {
+                // another paint and other wheels than now
+                let mut rnd = lg_app::java::JavaRandom::new(c.now);
+                let (np, nw) = (PAINTS.len() as i32, WHEELS.len() as i32);
+                c.asks.push(Ask::WagonPaint((own_paint.unwrap_or(0) + 1 + rnd.next_int(np - 1)) % np));
+                c.asks.push(Ask::WagonWheels((own_wheels.unwrap_or(0) + 1 + rnd.next_int(nw - 1)) % nw));
+            } else if let Some(k) = chosen_wheels {
                 c.asks.push(Ask::WagonWheels(k));
             } else if let Some(k) = chosen {
                 c.asks.push(Ask::WagonPaint(k));
