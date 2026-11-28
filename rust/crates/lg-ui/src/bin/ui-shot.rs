@@ -55,6 +55,14 @@ fn main() {
     if std::env::var("UI_SHOT_BURN").is_ok() {
         lg_ui::caravan::ALWAYS_BURN.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+    // UI_SHOT_SCENERY=1: the loot caravan's surroundings and its day and night (mockup); the hour from UI_SHOT_NOW
+    if std::env::var("UI_SHOT_SCENERY").is_ok_and(|v| v.trim() == "1") {
+        lg_ui::scenery::SCENERY.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    // UI_SHOT_AHEAD=<px>: the surroundings that far along the way
+    if let Some(n) = std::env::var("UI_SHOT_AHEAD").ok().and_then(|v| v.trim().parse::<i64>().ok()) {
+        lg_ui::scenery::AHEAD.store(n, std::sync::atomic::Ordering::Relaxed);
+    }
     // UI_SHOT_NO_FOCUS=1: the loot caravan as a whole (no zooming in on you)
     if std::env::var("UI_SHOT_NO_FOCUS").is_ok_and(|v| v.trim() == "1") {
         lg_ui::caravan::FOCUS_ON_START.store(false, std::sync::atomic::Ordering::Relaxed);

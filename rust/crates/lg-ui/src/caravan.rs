@@ -54,7 +54,11 @@ pub static ALWAYS_BURN: std::sync::atomic::AtomicBool = std::sync::atomic::Atomi
 /// The night sky's stars and the moon at places of their own in the scene (as the caravan is laid out from `t`), so
 /// zooming and dragging move them with it: a few stars in each square of the sky, twinkling now and then; the moon
 /// above the caravan's far end.
-fn sky(p: &egui::Painter, t: &T, ground: f32, caravan_w: f32, phase: f64) {
+fn sky(p: &egui::Painter, t: &T, ground: f32, caravan_w: f32, phase: f64, night: f32) {
+    // by day none (they fade in with the night)
+    if night <= 0.02 {
+        return;
+    }
     const TILE: f32 = 160.0;
     let clip = p.clip_rect();
     // the part of the sky in view, in the scene's units
@@ -76,11 +80,13 @@ fn sky(p: &egui::Painter, t: &T, ground: f32, caravan_w: f32, phase: f64) {
                 }
                 let dim = (phase as i64 / 12 + tx + ty * 3 + k) % 7 == 0;
                 let c = if dim { darker(darker(star)) } else { star };
-                p.rect_filled(Rect::from_min_size(pos2(at.x.floor(), at.y.floor()), vec2(4.0, 4.0)), 0.0, c);
+                p.rect_filled(Rect::from_min_size(pos2(at.x.floor(), at.y.floor()), vec2(4.0, 4.0)), 0.0, c.gamma_multiply(night));
             }
         }
     }
-    crate::guild::moon(p, t.p(PAD + caravan_w * 0.92, ground - 380.0), t.f);
+    if night > 0.6 {
+        crate::guild::moon(p, t.p(PAD + caravan_w * 0.92, ground - 380.0), t.f);
+    }
 }
 
 /// A satellite in pixels of `u`, its body's centre at `c`: a box wrapped in gold foil, a solar panel on a strut to
@@ -1690,23 +1696,29 @@ impl CaravanView {
                         let sr = Rect::from_min_size(all.min, vec2(sw, scene_h));
                         let p2 = ui.painter().with_clip_rect(sr.intersect(ui.clip_rect()));
                         let extra = scene_h - HEIGHT;
+                        // the light of the hour (the plain night unless the surroundings are on)
+                        let light = crate::scenery::light(now);
+                        let land = Rect::from_min_size(sr.min + vec2(0.0, extra), vec2(sw, HEIGHT));
                         if extra > 0.0 {
-                            p2.rect_filled(Rect::from_min_size(sr.min, vec2(sw, extra)), 0.0, SKY);
+                            p2.rect_filled(Rect::from_min_size(sr.min, vec2(sw, extra)), 0.0, light.sky);
                         }
-                        crate::guild::backdrop(
-                            &p2,
-                            Rect::from_min_size(sr.min + vec2(0.0, extra), vec2(sw, HEIGHT)),
-                            scene.phase,
-                            1.0,
-                            false,
-                        );
+                        crate::guild::backdrop_lit(&p2, land, scene.phase, 1.0, false, light.sky, light.night, |p| {
+                            if crate::scenery::on() {
+                                crate::scenery::sun(p, land, &light);
+                            }
+                        });
+                        // the country passing by behind (as far along as the road's dashes)
+                        let dist = (scene.phase * 2.0) as f32;
+                        if crate::scenery::on() {
+                            crate::scenery::back(&p2, land, dist, &light);
+                        }
                         if !has {
                             return;
                         }
                         let ground = HEIGHT - 34.0;
                         let t = T { o: sr.min + vec2(0.0, extra), start: start_x, ground, f: f_scale, gy: sr.min.y + extra + ground };
                         // the stars and the moon at places of their own in the scene: zooming moves them with it
-                        sky(&p2, &t, ground, scene.content_width(&p2), scene.phase);
+                        sky(&p2, &t, ground, scene.content_width(&p2), scene.phase, light.night);
                         // the satellite: a place of its own in the scene (three quarters along the caravan, high above
                         // the road), zoomed and dragged with it
                         if SHOW_SATELLITE.load(std::sync::atomic::Ordering::Relaxed) {
@@ -1733,6 +1745,10 @@ impl CaravanView {
                             let slot = scene.walker_width(&p2, m);
                             scene.walker(ui, icons, &p2, &t, m, i, xx, slot, ground, &mut hits);
                             xx += slot;
+                        }
+                        // the bushes in front, passing by
+                        if crate::scenery::on() {
+                            crate::scenery::front(&p2, land, dist, &light);
                         }
                         // clicks and tips: a pile item first, then a member
                         let resp = ui.interact(sr, ui.scope_id().with("caravan-scene"), Sense::click());

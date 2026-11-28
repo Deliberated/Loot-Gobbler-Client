@@ -748,13 +748,29 @@ pub fn moon(painter: &egui::Painter, at: egui::Pos2, k: f32) {
 }
 
 pub fn backdrop(painter: &egui::Painter, r: Rect, phase: f64, k: f32, sky_things: bool) {
+    backdrop_lit(painter, r, phase, k, sky_things, rgb(0x141B2B), 1.0, |_| {});
+}
+
+/// [`backdrop`] in a light: the sky's colour, how dark it is (0 day, 1 night: the hills lit by it), and what goes
+/// in the sky behind the hills (the sun).
+#[allow(clippy::too_many_arguments)]
+pub fn backdrop_lit(
+    painter: &egui::Painter,
+    r: Rect,
+    phase: f64,
+    k: f32,
+    sky_things: bool,
+    sky: Color32,
+    night: f32,
+    behind_hills: impl FnOnce(&egui::Painter),
+) {
     const HEIGHT: f32 = 440.0;
     // drawn at scale k (the Profile's small wagon: half size)
     let w = (r.width() / k).floor();
     let at = |x: f32, y: f32| pos2(r.left() + x * k, r.top() + y * k);
     let sz = |a: f32, b: f32| vec2(a * k, b * k);
     let star = rgb(0xF4E6C6);
-    painter.rect_filled(Rect::from_min_size(r.min, sz(w, HEIGHT)), 0.0, rgb(0x141B2B));
+    painter.rect_filled(Rect::from_min_size(r.min, sz(w, HEIGHT)), 0.0, sky);
     let mut rnd = lg_app::java::JavaRandom::new(7);
     for i in 0..if sky_things { 40 } else { 0 } {
         let sx = i64::from(rnd.next_int(10_000));
@@ -800,8 +816,11 @@ pub fn backdrop(painter: &egui::Painter, r: Rect, phase: f64, k: f32, sky_things
         }
         painter.add(egui::Shape::mesh(mesh));
     };
-    hills(HEIGHT - 150.0, 120.0, rgb(0x1E2A2A), &[70, 40, 55, 20, 50, 35, 60, 25, 50, 30, 55]);
-    hills(HEIGHT - 110.0, 90.0, rgb(0x24301F), &[50, 30, 60, 35, 55, 30, 60, 40, 60]);
+    behind_hills(painter);
+    // the hills: their night colours, lighter green by day
+    let day = |n: Color32, d: Color32| crate::scenery::mix(d, n, night);
+    hills(HEIGHT - 150.0, 120.0, day(rgb(0x1E2A2A), rgb(0x5E8070)), &[70, 40, 55, 20, 50, 35, 60, 25, 50, 30, 55]);
+    hills(HEIGHT - 110.0, 90.0, day(rgb(0x24301F), rgb(0x4F7A3E)), &[50, 30, 60, 35, 55, 30, 60, 40, 60]);
     painter.rect_filled(Rect::from_min_size(at(0.0, HEIGHT - 112.0), sz(w, 112.0)), 0.0, rgb(0x4A3522));
     painter.rect_filled(Rect::from_min_size(at(0.0, HEIGHT - 112.0), sz(w, 4.0)), 0.0, rgb(0x6B4E2E));
     // the dashes roll by smoothly (two pixels per 70 ms step, with the fraction)
