@@ -169,6 +169,17 @@ pub const BALLOON_COLOURS: [Color32; 9] = [
 ];
 const BALLOON_CREAM: Color32 = rgb(0xEDE6DA);
 
+/// A gear around `c`, its teeth reaching `r` out.
+fn gear(p: &egui::Painter, c: Pos2, r: f32, col: Color32) {
+    for k in 0..8 {
+        let a = k as f32 * std::f32::consts::TAU / 8.0;
+        let d = vec2(a.cos(), a.sin());
+        p.line_segment([c + d * r * 0.6, c + d * (r + 2.0)], Stroke::new(3.0, col));
+    }
+    p.circle_stroke(c, r * 0.72, Stroke::new(2.5, col));
+    p.circle_filled(c, r * 0.28, col);
+}
+
 /// The shuffle sign in `r`: two arrows crossing to the right.
 fn shuffle_icon(p: &egui::Painter, r: Rect, col: Color32) {
     let s = Stroke::new(1.8, col);
@@ -294,7 +305,24 @@ pub struct CaravanView {
     /// the scroll offset that puts it in the middle (applied the next frame).
     focus: u8,
     focus_to: Option<egui::Vec2>,
+    /// Mockup: the customization panel open, and what is picked in it (wagon paint, animal, banner, time of day,
+    /// order, motion, the shown things as bits).
+    custom_open: bool,
+    custom_seen: bool,
+    custom: [usize; 7],
 }
+
+/// Mockup: the caravan's customization (a gear in the head opens it; nothing it picks is used yet).
+pub static CUSTOMIZE_MOCKUP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The mockup's wagon paints.
+const PAINTS: [(&str, Color32); 6] = [
+    ("Oak", rgb(0x8C6C47)),
+    ("Walnut", rgb(0x5A3E2B)),
+    ("Birch", rgb(0xC8B08A)),
+    ("Red lacquer", rgb(0x9A3A30)),
+    ("Teal", rgb(0x3A7A78)),
+    ("Ebony", rgb(0x2E2620)),
+];
 
 /// How far in the first look after a start zooms on you.
 const FOCUS_ZOOM: f64 = 2.0;
@@ -1124,6 +1152,127 @@ fn ago(zone: &lg_app::localtime::Zone, now: i64, time: &str) -> String {
 }
 
 impl CaravanView {
+    /// Mockup: the customization panel at the caravan's top right. "Your caravan" (synced: everyone sees it) and
+    /// "View" (only you).
+    fn customize(&mut self, ui: &mut Ui, p: &crate::theme::Palette, body: Rect) {
+        const W: f32 = 400.0;
+        let at = pos2(body.right() - W - 34.0, body.top() + 44.0);
+        let mut picks = self.custom;
+        let mut close = false;
+        egui::Area::new(egui::Id::unique("lg-caravan-customize")).order(egui::Order::Foreground).fixed_pos(at).show(ui.ctx(), |ui| {
+            egui::Frame::new().fill(p.paper).stroke(Stroke::new(2.0, p.gold)).corner_radius(6.0).inner_margin(12.0).show(ui, |ui| {
+                ui.set_width(W);
+                let f = text(18.0);
+                let lh = jtext::height(ui.painter(), &f);
+                // the head: the title and a close cross
+                let (head, _) = ui.allocate_exact_size(vec2(W, lh + 4.0), Sense::hover());
+                jtext::draw(
+                    ui.painter(),
+                    head.left_center(),
+                    Align2::LEFT_CENTER,
+                    "Customize the caravan",
+                    &crate::theme::head(17.0),
+                    p.ink,
+                );
+                let xr = Rect::from_center_size(pos2(head.right() - 10.0, head.center().y), vec2(20.0, 20.0));
+                let xh =
+                    ui.interact(xr, ui.scope_id().with("customize-close"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                let ink = if xh.hovered() { p.gold } else { p.ink_muted };
+                for (a, b) in [(vec2(-5.0, -5.0), vec2(5.0, 5.0)), (vec2(-5.0, 5.0), vec2(5.0, -5.0))] {
+                    ui.painter().line_segment([xr.center() + a, xr.center() + b], Stroke::new(2.0, ink));
+                }
+                close = xh.clicked();
+                // a section's caption: gold, a line under it, a note at its right
+                let caption = |ui: &mut Ui, name: &str, note: &str| {
+                    ui.add_space(10.0);
+                    let (r, _) = ui.allocate_exact_size(vec2(W, lh + 6.0), Sense::hover());
+                    let t = jtext::draw(ui.painter(), r.left_top(), Align2::LEFT_TOP, name, &widgets::small(), p.gold);
+                    jtext::draw(ui.painter(), pos2(r.right(), t.center().y), Align2::RIGHT_CENTER, note, &text(14.0), fixed::MUTED);
+                    ui.painter().rect_filled(
+                        Rect::from_min_size(pos2(r.left(), r.bottom() - 2.0), vec2(W, 2.0)),
+                        0.0,
+                        p.gold.gamma_multiply(0.6),
+                    );
+                    ui.add_space(6.0);
+                };
+                // a row: its label at the left, the choices at the right
+                let row = |ui: &mut Ui, label: &str, names: &[&str], picked: &mut usize| {
+                    let (r, _) = ui.allocate_exact_size(vec2(W, 30.0), Sense::hover());
+                    jtext::draw(ui.painter(), r.left_center(), Align2::LEFT_CENTER, label, &f, p.ink_soft);
+                    let sw = widgets::segmented_width(ui.painter(), names, true);
+                    if let Some(i) = widgets::segmented(ui, p, pos2(r.right() - sw, r.top()), 30.0, names, *picked, true, &[]) {
+                        *picked = i;
+                    }
+                    ui.add_space(6.0);
+                };
+                caption(ui, "YOUR CARAVAN", "everyone sees it");
+                // the wagon's paint: swatches
+                let (r, _) = ui.allocate_exact_size(vec2(W, 30.0), Sense::hover());
+                jtext::draw(ui.painter(), r.left_center(), Align2::LEFT_CENTER, "Wagon paint", &f, p.ink_soft);
+                for (i, (name, col)) in PAINTS.iter().enumerate().rev() {
+                    let k = (PAINTS.len() - 1 - i) as f32;
+                    let sr = Rect::from_min_size(pos2(r.right() - 30.0 - k * 36.0, r.top()), vec2(30.0, 30.0));
+                    let resp = ui
+                        .interact(sr, ui.scope_id().with(("paint", i)), Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(*name);
+                    ui.painter().rect_filled(sr, 4.0, *col);
+                    // planks
+                    for y in [sr.top() + 10.0, sr.top() + 20.0] {
+                        ui.painter().line_segment([pos2(sr.left() + 3.0, y), pos2(sr.right() - 3.0, y)], Stroke::new(1.0, darker(*col)));
+                    }
+                    let ring = if picks[0] == i {
+                        Stroke::new(3.0, p.gold)
+                    } else if resp.hovered() {
+                        Stroke::new(2.0, p.ink)
+                    } else {
+                        Stroke::new(1.0, Color32::BLACK)
+                    };
+                    ui.painter().rect_stroke(sr, 4.0, ring, StrokeKind::Outside);
+                    if resp.clicked() {
+                        picks[0] = i;
+                    }
+                }
+                ui.add_space(6.0);
+                row(ui, "Draft animal", &["Ox", "Horse", "Llama", "Camel"], &mut picks[1]);
+                row(ui, "Banner", &["None", "Guild", "Class"], &mut picks[2]);
+                caption(ui, "VIEW", "only you");
+                row(ui, "Time of day", &["Night", "Dusk", "Day", "Live"], &mut picks[3]);
+                row(ui, "Order", &["Score", "Items", "Name"], &mut picks[4]);
+                row(ui, "Motion", &["Full", "Calm", "Still"], &mut picks[5]);
+                // what is drawn: ticks (on unless switched off)
+                for (bit, name) in ["Names and scores", "Riders on the balloons", "Stars and moon", "The satellite"].iter().enumerate() {
+                    let (r, _) = ui.allocate_exact_size(vec2(W, 26.0), Sense::hover());
+                    let on = picks[6] & (1 << bit) == 0;
+                    let cr = crate::social::pixel_check(ui.painter(), p, pos2(r.left(), r.center().y - 9.5), on);
+                    jtext::draw(ui.painter(), pos2(cr.right() + 10.0, r.center().y), Align2::LEFT_CENTER, name, &f, p.ink_soft);
+                    if ui
+                        .interact(r, ui.scope_id().with(("show", bit)), Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        picks[6] ^= 1 << bit;
+                    }
+                }
+                ui.add_space(8.0);
+                let (r, _) = ui.allocate_exact_size(vec2(W, lh), Sense::hover());
+                let reset =
+                    jtext::draw(ui.painter(), r.right_center(), Align2::RIGHT_CENTER, "Reset to default", &text(16.0), fixed::MUTED);
+                if ui
+                    .interact(reset, ui.scope_id().with("customize-reset"), Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    picks = [0; 7];
+                }
+            });
+        });
+        self.custom = picks;
+        if close {
+            self.custom_open = false;
+        }
+    }
+
     /// The page: the road in its frame, the status line, the picked member's card and best finds.
     pub fn show(&mut self, ui: &mut Ui, c: &mut Ctx, body: Rect) {
         let p = *c.p;
@@ -1184,6 +1333,13 @@ impl CaravanView {
         let mut focus_found: Option<egui::Vec2> = None;
         let title = caravan.map_or("Loot Caravan".to_string(), |c| format!("Loot Caravan - {}", c.guild));
         let refresh = std::cell::Cell::new(false);
+        let toggle_custom = std::cell::Cell::new(false);
+        // mockup: open from the start (the pictures show it)
+        if CUSTOMIZE_MOCKUP.load(std::sync::atomic::Ordering::Relaxed) && !self.custom_seen {
+            self.custom_seen = true;
+            self.custom_open = true;
+        }
+        let custom_open = self.custom_open;
         let mut picked = self.picked;
         let mut new_zoom = None;
         let own_colour = c.app.profile.balloon;
@@ -1209,6 +1365,25 @@ impl CaravanView {
                 jtext::draw(painter, pos2(tx, head.center().y + 1.0), Align2::LEFT_CENTER, "Ctrl + mouse wheel zooms", &f, fixed::MUTED);
                 let w = jtext::width(painter, "Refresh", &widgets::small()) + 40.0;
                 let r = Rect::from_min_size(pos2(head.right() - 5.0 - w, head.top()), vec2(w, head.height()));
+                // mockup: the customization's gear
+                if CUSTOMIZE_MOCKUP.load(std::sync::atomic::Ordering::Relaxed) {
+                    let gr = Rect::from_min_size(pos2(r.left() - 8.0 - head.height(), head.top()), vec2(head.height(), head.height()));
+                    let resp = ui
+                        .interact(gr, ui.scope_id().with("caravan-customize"), Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text("Customize the caravan");
+                    painter.rect(
+                        gr,
+                        0.0,
+                        if resp.hovered() || custom_open { p.sand } else { p.header },
+                        Stroke::new(1.5, Color32::BLACK),
+                        StrokeKind::Inside,
+                    );
+                    gear(painter, gr.center(), gr.height() * 0.32, if custom_open { p.gold } else { p.ink });
+                    if resp.clicked() {
+                        toggle_custom.set(true);
+                    }
+                }
                 painter.rect(r, 0.0, p.header, Stroke::new(1.5, Color32::BLACK), StrokeKind::Inside);
                 jtext::draw(painter, r.center(), Align2::CENTER_CENTER, "Refresh", &widgets::small(), p.ink);
                 if ui.interact(r, ui.scope_id().with("caravan-refresh"), Sense::click()).clicked() {
@@ -1553,6 +1728,12 @@ impl CaravanView {
             },
         );
         self.picked = picked;
+        if toggle_custom.get() {
+            self.custom_open = !self.custom_open;
+        }
+        if self.custom_open && CUSTOMIZE_MOCKUP.load(std::sync::atomic::Ordering::Relaxed) {
+            self.customize(ui, &p, body);
+        }
         if let Some(o) = focus_found {
             self.focus_to = Some(o);
             self.focus = 2;

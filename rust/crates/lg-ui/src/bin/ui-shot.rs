@@ -55,6 +55,10 @@ fn main() {
     if std::env::var("UI_SHOT_BURN").is_ok() {
         lg_ui::caravan::ALWAYS_BURN.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+    // UI_SHOT_CUSTOMIZE=1: the loot caravan's customization (mockup), its panel open
+    if std::env::var("UI_SHOT_CUSTOMIZE").is_ok_and(|v| v.trim() == "1") {
+        lg_ui::caravan::CUSTOMIZE_MOCKUP.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     // UI_SHOT_LOOKS=1: the themed sets' characters in their looks (mockups)
     if std::env::var("UI_SHOT_LOOKS").is_ok_and(|v| v.trim() == "1") {
         lg_ui::inventory::THEMED_LOOKS.store(true, std::sync::atomic::Ordering::Relaxed);
