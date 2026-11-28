@@ -11,8 +11,8 @@ const fn rgb(c: u32) -> Color32 {
     Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
 
-/// Whether the surroundings and the day and night are drawn (pictures: on; else the plain night).
-pub static SCENERY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Whether the surroundings and the day and night are drawn (else the plain night).
+pub static SCENERY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// Pictures: this much further along the way (road pixels), to show another country.
 pub static AHEAD: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
