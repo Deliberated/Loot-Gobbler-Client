@@ -5,6 +5,8 @@
 pub struct Look {
     pub balloon: Option<i32>,
     pub tether: Option<i32>,
+    /// The wagon's paint (0-5); None: the first (oak).
+    pub paint: Option<i32>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -24,6 +26,8 @@ pub struct Profile {
     pub balloon: Option<i32>,
     /// How your balloon is tied to your wagon (0-4); None: the first (two ropes).
     pub tether: Option<i32>,
+    /// Your wagon's paint (0-5); None: the first (oak).
+    pub paint: Option<i32>,
     /// Your caravan's look in each season (by the game's season id), kept: a new season starts with the latest one's
     /// look, and changing it then changes only the new season's (the earlier ones stay, for their library).
     /// `balloon` and `tether` are the current season's.
@@ -65,10 +69,14 @@ impl Profile {
             }
             p.balloon = gson::int(v.get("balloon")).ok().flatten();
             p.tether = gson::int(v.get("tether")).ok().flatten();
+            p.paint = gson::int(v.get("paint")).ok().flatten();
             if let Some(Json::Object(seasons)) = v.get("looks") {
                 for (k, l) in seasons {
-                    let look =
-                        Look { balloon: gson::int(l.get("balloon")).ok().flatten(), tether: gson::int(l.get("tether")).ok().flatten() };
+                    let look = Look {
+                        balloon: gson::int(l.get("balloon")).ok().flatten(),
+                        tether: gson::int(l.get("tether")).ok().flatten(),
+                        paint: gson::int(l.get("paint")).ok().flatten(),
+                    };
                     p.looks.insert(k.clone(), look);
                 }
             }
@@ -123,7 +131,7 @@ impl Profile {
     /// The current look kept as this season's (the earlier seasons' stay as they were).
     fn keep_look(&mut self) {
         if !self.season.is_empty() {
-            self.looks.insert(self.season.clone(), Look { balloon: self.balloon, tether: self.tether });
+            self.looks.insert(self.season.clone(), Look { balloon: self.balloon, tether: self.tether, paint: self.paint });
         }
     }
 
@@ -147,19 +155,31 @@ impl Profile {
                     .filter(|(k, _)| order(k) < order(season))
                     .max_by_key(|(k, _)| order(k))
                     .map(|(_, l)| l.clone())
-                    .unwrap_or(Look { balloon: self.balloon, tether: self.tether });
+                    .unwrap_or(Look { balloon: self.balloon, tether: self.tether, paint: self.paint });
                 self.looks.insert(season.to_string(), inherited.clone());
                 self.updated_at = now;
                 self.dirty = true;
                 inherited
             }
         };
-        if look.balloon != self.balloon || look.tether != self.tether {
+        if look.balloon != self.balloon || look.tether != self.tether || look.paint != self.paint {
             self.balloon = look.balloon;
             self.tether = look.tether;
+            self.paint = look.paint;
             self.updated_at = now;
             self.dirty = true;
         }
+    }
+
+    /// Your wagon's paint picked: synced with the profile (this season's).
+    pub fn set_paint(&mut self, paint: i32, now: i64) {
+        if self.paint == Some(paint) {
+            return;
+        }
+        self.paint = Some(paint);
+        self.keep_look();
+        self.updated_at = now;
+        self.dirty = true;
     }
 
     /// How your balloon is tied to your wagon, picked: synced with the profile.
@@ -275,9 +295,12 @@ mod season_look_tests {
         p.set_balloon(1, 5);
         assert_eq!(p.looks["55"], in_55);
         assert_eq!((p.looks["58"].tether, p.looks["58"].balloon.is_some()), (Some(4), true));
+        // the wagon's paint too: this season's only
+        p.set_paint(3, 6);
+        assert_eq!((p.looks["58"].paint, p.looks["55"].paint), (Some(3), None));
         // back in season 55 (another PC's clock): its own look
-        p.set_season("55", 6);
-        assert_eq!(p.tether, Some(2));
+        p.set_season("55", 7);
+        assert_eq!((p.tether, p.paint), (Some(2), None));
         // saved and read back
         let back = Profile::parse(&crate::files::profile(&p)).flatten().expect("profile");
         assert_eq!(back.looks, p.looks);

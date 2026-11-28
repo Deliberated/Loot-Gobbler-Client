@@ -305,6 +305,8 @@ pub struct CaravanView {
     road: Option<(egui::Vec2, egui::Vec2, f32, f32)>,
     /// Your balloon clicked: the palette open there.
     palette: Option<egui::Pos2>,
+    /// Your wagon clicked: its paints open there.
+    paint_palette: Option<egui::Pos2>,
     zoom_anchor: Option<egui::Vec2>,
     asked_at: i64,
     /// The first look after the app started: zoomed in on you (0 not yet, 1 zoomed, finding your wagon, 2 done), and
@@ -325,8 +327,8 @@ pub static ANIMAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsi
 
 /// Mockup: the caravan's customization (a gear in the head opens it; nothing it picks is used yet).
 pub static CUSTOMIZE_MOCKUP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// The mockup's wagon paints.
-const PAINTS: [(&str, Color32); 6] = [
+/// The wagon paints a player picks from (the first: the plain oak).
+pub const PAINTS: [(&str, Color32); 6] = [
     ("Oak", rgb(0x8C6C47)),
     ("Walnut", rgb(0x5A3E2B)),
     ("Birch", rgb(0xC8B08A)),
@@ -535,6 +537,7 @@ struct Scene<'a> {
     /// Your balloon's colour and tether as picked here (before the server has them).
     own_balloon: Option<i32>,
     own_tether: Option<i32>,
+    own_paint: Option<i32>,
     gold: Color32,
     gold_hover: Color32,
     /// The Profile's own wagon: no score plate, the name in the middle.
@@ -542,6 +545,15 @@ struct Scene<'a> {
 }
 
 impl Scene<'_> {
+    /// A member's wagon wood (yours as picked here): its colour and the darker one of its shadows.
+    fn wood(&self, m: &CaravanMember) -> (Color32, Color32) {
+        let picked = if m.id == self.me { self.own_paint.or(m.paint) } else { m.paint };
+        match picked.filter(|k| *k > 0).and_then(|k| PAINTS.get(k as usize)) {
+            Some((_, c)) => (*c, darker(*c)),
+            None => (WOOD, WOOD_DARK),
+        }
+    }
+
     fn plate(&self, m: &CaravanMember) -> String {
         lg_app::guild::whole(score(self.data, self.weights, m))
     }
@@ -921,9 +933,10 @@ impl Scene<'_> {
         if up.is_empty() {
             self.driver(ui, icons, p, m, t.r(x - 4.0, bed_y - DRIVER + 14.0 + bob, DRIVER, DRIVER), Color32::WHITE);
         }
-        // the bed with the score plate and the name
-        block(p, t, x, bed_y, WAGON_W, BED_H, WOOD);
-        p.rect_filled(t.r(x + 3.0, bed_y + BED_H - 9.0, WAGON_W - 6.0, 6.0), 0.0, WOOD_DARK);
+        // the bed (in the member's paint) with the score plate and the name
+        let (wood, wood_dark) = self.wood(m);
+        block(p, t, x, bed_y, WAGON_W, BED_H, wood);
+        p.rect_filled(t.r(x + 3.0, bed_y + BED_H - 9.0, WAGON_W - 6.0, 6.0), 0.0, wood_dark);
         let pf = text(19.0);
         let sf = text(19.0 * t.f);
         let wid = |s: &str| jtext::width(p, s, &pf);
@@ -1161,7 +1174,7 @@ impl Scene<'_> {
         self.driver(ui, icons, p, m, t.r(bx + 6.0, by - RIDER + 9.0 + bob, RIDER, RIDER), Color32::WHITE);
         // the deck: planks over a beam, a post at each end
         block(p, t, bx + 12.0, by + PLATFORM_H - 3.0, plat_w - 24.0, 7.0, WOOD_DARK);
-        block(p, t, bx, by, plat_w, PLATFORM_H, WOOD);
+        block(p, t, bx, by, plat_w, PLATFORM_H, self.wood(m).0);
         let mut px = bx + 22.0;
         while px < bx + plat_w - 6.0 {
             p.rect_filled(t.r(px, by + 3.0, 2.0, PLATFORM_H - 6.0), 0.0, WOOD_DARK);
@@ -1252,6 +1265,7 @@ pub fn small_wagon(
         me: m.id,
         own_balloon: None,
         own_tether: None,
+        own_paint: None,
         gold,
         gold_hover: gold,
         small: true,
@@ -1482,7 +1496,9 @@ impl CaravanView {
         let mut new_zoom = None;
         let own_colour = c.app.profile.balloon;
         let own_tether = c.app.profile.tether;
+        let own_paint = c.app.profile.paint;
         let mut palette_at: Option<egui::Pos2> = None;
+        let mut paint_at: Option<egui::Pos2> = None;
         let (road_was, anchor) = (self.road, self.zoom_anchor);
         let mut road_now = None;
         let mut anchor_set: Option<egui::Vec2> = None;
@@ -1549,6 +1565,7 @@ impl CaravanView {
                         me,
                         own_balloon: own_colour,
                         own_tether,
+                        own_paint,
                         gold: p.gold,
                         gold_hover: p.gold_hover,
                         small: false,
@@ -1685,6 +1702,13 @@ impl CaravanView {
                                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                                 if resp.clone().on_hover_text("Click: pick your balloon's colour").clicked() {
                                     palette_at = Some(pos);
+                                }
+                            } else if hits.members.iter().any(|h| h.1 == me && h.0.contains(pos)) {
+                                // your own wagon: click for its paint (and its card below)
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                if resp.clone().on_hover_text("Click: paint your wagon").clicked() {
+                                    picked = me;
+                                    paint_at = Some(pos);
                                 }
                             } else if let Some((_, id)) = hits.members.iter().find(|h| h.0.contains(pos))
                                 && let Some(m) = members.iter().find(|m| m.id == *id)
@@ -1895,8 +1919,62 @@ impl CaravanView {
         }
         // the palette of balloon colours and tethers: one clicked is yours (synced with your profile); it stays open
         // until a click anywhere else
+        // the wagon's paints: one clicked is yours (this season's, synced); open until a click anywhere else
+        if paint_at.is_some() {
+            self.paint_palette = paint_at;
+            self.palette = None;
+        } else if let Some(at) = self.paint_palette {
+            let mut chosen = None;
+            let shown = egui::Area::new(egui::Id::unique("lg-wagon-paint"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(at + vec2(12.0, -80.0))
+                .constrain(true)
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::new().fill(p.paper).stroke(Stroke::new(2.0, p.gold)).corner_radius(6.0).inner_margin(10.0).show(
+                        ui,
+                        |ui| {
+                            ui.label(egui::RichText::new("Your wagon").font(text(18.0)).color(p.ink));
+                            ui.add_space(6.0);
+                            let (row, _) = ui.allocate_exact_size(vec2(PAINTS.len() as f32 * 40.0 - 6.0, 34.0), Sense::hover());
+                            for (i, (name, col)) in PAINTS.iter().enumerate() {
+                                let sr = Rect::from_min_size(row.min + vec2(i as f32 * 40.0, 0.0), vec2(34.0, 34.0));
+                                let resp = ui
+                                    .interact(sr, ui.scope_id().with(("wagon-paint", i)), Sense::click())
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .on_hover_text(*name);
+                                ui.painter().rect_filled(sr, 4.0, *col);
+                                // its planks
+                                for y in [sr.top() + 11.0, sr.top() + 22.0] {
+                                    ui.painter().line_segment(
+                                        [pos2(sr.left() + 3.0, y), pos2(sr.right() - 3.0, y)],
+                                        Stroke::new(1.0, darker(*col)),
+                                    );
+                                }
+                                let on = own_paint.unwrap_or(0) == i as i32;
+                                let ring = if on {
+                                    Stroke::new(3.0, p.gold)
+                                } else if resp.hovered() {
+                                    Stroke::new(2.0, p.ink)
+                                } else {
+                                    Stroke::new(1.0, Color32::BLACK)
+                                };
+                                ui.painter().rect_stroke(sr, 4.0, ring, StrokeKind::Outside);
+                                if resp.clicked() {
+                                    chosen = Some(i as i32);
+                                }
+                            }
+                        },
+                    );
+                });
+            if let Some(k) = chosen {
+                c.asks.push(Ask::WagonPaint(k));
+            } else if ui.input(|i| i.pointer.any_click() && i.pointer.interact_pos().is_some_and(|q| !shown.response.rect.contains(q))) {
+                self.paint_palette = None;
+            }
+        }
         if palette_at.is_some() {
             self.palette = palette_at;
+            self.paint_palette = None;
         } else if let Some(at) = self.palette {
             let mut picked_colour = None;
             let mut picked_tether = None;

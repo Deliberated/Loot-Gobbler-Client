@@ -482,6 +482,7 @@ fn main() {
                     // a few colours picked, one not
                     balloon: (id % 4 != 1).then_some((id as i32 * 2) % 9),
                     tether: None,
+                    paint: (id % 3 != 0).then_some(id as i32 % 6),
                 }
             };
             // UI_SHOT_CARAVAN_ITEMS=<n>: the first wagon with n different collectibles, found one after the other
