@@ -19,6 +19,8 @@ pub const DPS: &str = "DPS";
 pub const LOOT: &str = "LOOT";
 pub const HP_REGEN: &str = "HPREGEN";
 pub const MP_REGEN: &str = "MPREGEN";
+/// The ability's slot among the four.
+pub const ABILITY_SLOT: usize = 1;
 const OTHER_STATS: f64 = 0.1;
 const CANDIDATES: usize = 40;
 pub const HP_PER_VIT: f64 = 0.24;
@@ -615,9 +617,51 @@ pub struct Aim {
     pub wis: f64,
     pub hp_percent: f64,
     pub mp_percent: f64,
+    /// Every stat as the other slots leave it (`STATS` order), and their flat mana regeneration.
+    pub stats: [f64; 8],
+    pub mp_flat: f64,
 }
 
 impl Aim {
+    /// What one point of attack adds to the weapon's DPS (the unit DPS is counted in); 0 without a weapon.
+    fn dps_unit(&self, en: &Enchantments, data: &GameData) -> f64 {
+        let w = self.weapon.and_then(|i| data.items.item(i));
+        if !is_weapon(w) {
+            return 0.0;
+        }
+        dps(en, data, w, &self.weapon_enchants, self.att + en.units[2], self.dex, self.def)
+            - dps(en, data, w, &self.weapon_enchants, self.att, self.dex, self.def)
+    }
+
+    /// An ability's worth when aiming for DPS or life regeneration: what it deals and heals a second kept up on the
+    /// mana regenerated, with its own stat gains and enchantments, in the units the rest is counted in.
+    pub fn ability_value(
+        &self,
+        en: &Enchantments,
+        data: &GameData,
+        item: i32,
+        gains: &[f64; 8],
+        picks: &[usize],
+        chosen: &HashSet<String>,
+    ) -> f64 {
+        let stats: [f64; 8] = std::array::from_fn(|i| self.stats[i] + gains[i]);
+        let regen = 0.5
+            + MP_PER_WIS * stats[7]
+            + self.mp_flat
+            + en.flat_regen(picks, "MP")
+            + (self.mp_percent + en.percent_regen(picks, "MP")) * stats[1];
+        let Some(a) = ability_numbers(data, item, &stats, regen, self.def) else { return 0.0 };
+        let mut v = 0.0;
+        let unit = self.dps_unit(en, data);
+        if chosen.contains(DPS) && unit > 1e-9 {
+            v += a.dps / unit;
+        }
+        if chosen.contains(HP_REGEN) {
+            v += a.hps / en.extra_unit("HP");
+        }
+        v
+    }
+
     pub fn on_weapon(&self, item: i32) -> Aim {
         Aim { weapon: Some(item), weapon_enchants: Vec::new(), on_weapon: true, ..self.clone() }
     }
@@ -1006,6 +1050,10 @@ pub fn best_pick(
                     aim.value_of(en, data, aim.weapon, &aim.weapon_enchants, &total)
                 };
             }
+            // the ability's own damage and healing, kept up on your mana
+            if slot == ABILITY_SLOT {
+                score += aim.ability_value(en, data, id, &total, &picks, chosen);
+            }
             let tie = (score - best_score).abs() <= 1e-9;
             let better = match &best {
                 None => true,
@@ -1091,6 +1139,8 @@ pub fn aim_for(
         wis: t(7),
         hp_percent: en.percent_regen(&others, "HP"),
         mp_percent: en.percent_regen(&others, "MP"),
+        stats: std::array::from_fn(t),
+        mp_flat: en.flat_regen(&others, "MP"),
     }
 }
 
@@ -1597,6 +1647,8 @@ pub struct AbilityNumbers {
     pub hps: f64,
     /// Uses a full mana bar holds.
     pub full_bar: f64,
+    /// For what lasts a while (a summoned orb): its damage and healing a second while it is up, and how long.
+    pub active: Option<(f64, f64, f64)>,
     /// The stat it grows with, its value, the points above its minimum.
     pub stat: Option<(String, f64, f64)>,
     /// Each part of one use: what, and how much (damage first, then healing).
@@ -1639,6 +1691,7 @@ pub fn ability_numbers(data: &GameData, item: i32, stats: &[f64; 8], mp_regen: f
     n.dps = n.damage * n.uses_per_second;
     n.hps = n.heal * n.uses_per_second;
     n.full_bar = if f.mp_cost > 0.0 { (stats[1] / f.mp_cost).floor() } else { 0.0 };
+    n.active = f.duration.filter(|d| *d > 0.0).map(|d| (n.damage / d, n.heal / d, d));
     n.stat = stat.map(|(s, v)| (s, v, above));
     Some(n)
 }

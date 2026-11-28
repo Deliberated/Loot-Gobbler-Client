@@ -644,20 +644,32 @@ pub fn suggested(
                 && let Some(a) = &s.ability
             {
                 let tip = ability_tip(a, s.ability_now.as_ref(), settings.enemy_def);
+                // what lasts a while: its rate while up, then what your mana keeps up
                 if a.damage > 0.0 {
                     line_tips.insert(lines.len(), tip.clone());
+                    let first = match a.active {
+                        Some((dps, _, d)) => format!("{} DPS for {} s", num(dps.round() as i64), one_place(d)),
+                        None => format!("{} dmg a use", num(a.damage.round() as i64)),
+                    };
+                    let kept = if a.active.is_some() { "on mana" } else { "DPS" };
                     lines.push(vec![
                         ("Ability: ".to_string(), fixed::MUTED, Some(-1)),
-                        (format!("{} dmg a use", num(a.damage.round() as i64)), p.ink, Some(-1)),
-                        (format!("  ·  {} DPS", num(a.dps.round() as i64)), p.gold, Some(-1)),
+                        (first, p.ink, Some(-1)),
+                        (format!("  ·  {} {kept}", num(a.dps.round() as i64)), p.gold, Some(-1)),
                     ]);
                 }
                 if a.heal > 0.0 {
                     line_tips.insert(lines.len(), tip);
+                    let first = match a.active {
+                        Some((_, hps, d)) => format!("{hps:.0} HP/s for {} s", one_place(d)),
+                        None => format!("{} HP a use", num(a.heal.round() as i64)),
+                    };
+                    let kept = if a.active.is_some() { "on mana" } else { "HP/s" };
+                    let hps = if a.hps >= 10.0 { format!("{:.0}", a.hps) } else { format!("{:.1}", a.hps) };
                     lines.push(vec![
                         ("Ability: ".to_string(), fixed::MUTED, Some(-1)),
-                        (format!("{} HP a use", num(a.heal.round() as i64)), p.ink, Some(-1)),
-                        (format!("  ·  {:.1} HP/s", a.hps), fixed::GREEN, Some(-1)),
+                        (first, p.ink, Some(-1)),
+                        (format!("  ·  {hps} {kept}"), fixed::GREEN, Some(-1)),
                     ]);
                 }
             }
@@ -945,6 +957,16 @@ fn ability_tip(a: &lg_app::loadout::AbilityNumbers, now: Option<&lg_app::loadout
             t.push(vec![(format!("   {what}: {}", num(amount.round() as i64)), Some(fixed::MUTED), false)]);
         }
     }
+    if let Some((dps, hps, d)) = a.active {
+        let mut up = Vec::new();
+        if dps > 0.0 {
+            up.push(format!("{} DPS", num(dps.round() as i64)));
+        }
+        if hps > 0.0 {
+            up.push(format!("{hps:.0} HP/s"));
+        }
+        t.push(line("While it is up", format!(" ({} s): {}", one_place(d), up.join(", "))));
+    }
     if a.uses_per_second > 0.0 {
         let every = 1.0 / a.uses_per_second;
         t.push(line(
@@ -972,9 +994,14 @@ fn ability_tip(a: &lg_app::loadout::AbilityNumbers, now: Option<&lg_app::loadout
         }
     }
     t.push(vec![(
-        "From the game's data: a spell's shots all counted on the one enemy; poison and abilities that pierce armor ignore DEF".to_string(),
+        "From the game's data: a spell's shots all counted on the one enemy; poison, what pierces armor and what a summon does (as its tooltip says) ignore DEF".to_string(),
         Some(fixed::MUTED),
         false,
     )]);
     t
+}
+
+/// Seconds with one decimal only when they have one ("6", "4.8").
+fn one_place(s: f64) -> String {
+    if (s - s.round()).abs() < 0.05 { format!("{}", s.round() as i64) } else { format!("{s:.1}") }
 }

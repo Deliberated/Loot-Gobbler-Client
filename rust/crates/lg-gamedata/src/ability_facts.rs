@@ -41,6 +41,8 @@ pub struct AbilityFacts {
     pub damage: Vec<Part>,
     pub heal: Vec<Part>,
     pub mp_cost: f64,
+    /// How long what one use makes lasts (a summoned orb's), when its damage and healing are spread over it.
+    pub duration: Option<f64>,
     /// Seconds between uses at the least (the game's half second unless the item says).
     pub cooldown: f64,
 }
@@ -165,7 +167,107 @@ fn facts_of(o: &Element) -> Option<AbilityFacts> {
             (p.stat, p.min) = (stat.clone(), min);
         }
     }
+    // what a use summons (an orb, a totem) says what it does only in the tooltip
+    if f.damage.is_empty() && f.heal.is_empty() {
+        summoned(o, &mut f);
+    }
     (!f.damage.is_empty() || !f.heal.is_empty()).then_some(f)
+}
+
+/// The tooltip's lines of what a use summons: "250 damage every 0.6 seconds", "Healing [65/s]", and how long it
+/// lasts ("Orb Duration: 6 seconds", or "... for 5 seconds"). Lines of what happens when hit, on other gear worn or
+/// by chance are not the ability's.
+fn summoned(o: &Element, f: &mut AbilityFacts) {
+    let summons = o
+        .children()
+        .filter(|c| c.name == "Activate")
+        .any(|a| matches!(a.text_content().trim(), "Pet" | "SummonPet" | "CreateObject" | "Create" | "ObjectToss" | "SpawnCreep"));
+    let Some(extra) = o.child("ExtraTooltipData") else { return };
+    if !summons {
+        return;
+    }
+    let mut duration = None;
+    let (mut dps, mut hps) = (Vec::new(), None);
+    for e in extra.children().filter(|c| c.name == "EffectInfo") {
+        let name = e.attr_or_empty("name");
+        let d = e.attr_or_empty("description");
+        let low = d.to_lowercase();
+        let passive = ["on taking damage", "on hit", "when under", "chance", "your weapon", "with "]
+            .iter()
+            .any(|w| low.starts_with(w) || name.to_lowercase().starts_with(w) || low.contains("% chance"));
+        if passive || name.to_lowercase().contains("inner") {
+            continue;
+        }
+        if name.to_lowercase().contains("duration") {
+            duration = first_number(d);
+            continue;
+        }
+        if let Some(rate) = damage_rate(&low) {
+            dps.push((if name.is_empty() { "Summon".to_string() } else { name.to_string() }, rate));
+            if let Some(t) = for_seconds(&low) {
+                duration.get_or_insert(t);
+            }
+        }
+        if hps.is_none()
+            && let Some(i) = low.find("healing [")
+        {
+            hps = first_number(&low[i + 9..]).map(|h| (if name.is_empty() { "Healing".to_string() } else { name.to_string() }, h));
+        }
+    }
+    let Some(t) = duration.filter(|t| *t > 0.0) else { return };
+    let part = |label: String, per_second: f64| Part {
+        label,
+        base: per_second * t,
+        per_point: 0.0,
+        times: 1.0,
+        times_per_point: 0.0,
+        // the tooltip's numbers as they are
+        def_applies: false,
+        stat: None,
+        min: 0.0,
+    };
+    for (label, rate) in dps {
+        f.damage.push(part(label, rate));
+    }
+    if let Some((label, h)) = hps {
+        f.heal.push(part(label, h));
+    }
+    f.duration = Some(t);
+}
+
+/// The first number in a text ("6 seconds": 6).
+fn first_number(s: &str) -> Option<f64> {
+    let start = s.find(|c: char| c.is_ascii_digit())?;
+    let n: String = s[start..].chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    n.trim_end_matches('.').parse().ok()
+}
+
+/// Damage a second from "N damage ... every X seconds" (or "each second"); "a-b" counts as its middle.
+fn damage_rate(low: &str) -> Option<f64> {
+    let at = low.find("damage")?;
+    // the amount: the number just before "damage" (past "armor piercing")
+    let before = low[..at].trim_end().trim_end_matches("armor piercing").trim_end();
+    let token = before.rsplit(' ').next()?;
+    let amount = match token.split_once('-') {
+        Some((a, b)) => (a.parse::<f64>().ok()? + b.parse::<f64>().ok()?) / 2.0,
+        None => token.parse().ok()?,
+    };
+    let rest = &low[at..];
+    let every = if let Some(i) = rest.find("every ") {
+        first_number(&rest[i + 6..]).unwrap_or(1.0)
+    } else if rest.contains("each second") || rest.contains("per second") {
+        1.0
+    } else {
+        return None;
+    };
+    (every > 0.0).then(|| amount / every)
+}
+
+/// "for 5 seconds" after the damage.
+fn for_seconds(low: &str) -> Option<f64> {
+    let i = low.rfind(" for ")?;
+    let rest = &low[i + 5..];
+    rest.contains("second").then(|| first_number(rest)).flatten()
 }
 
 #[cfg(test)]
@@ -186,6 +288,27 @@ mod tests {
   </Object>
   <Object type="0x12" id="Cloak"><MpCost>90</MpCost><Activate>Sneak</Activate></Object>
 </Objects>"#;
+
+    #[test]
+    fn reads_what_a_use_summons() {
+        let doc = r#"<Objects><Object id="AoOTome" type="0x52eb"><MpCost>160</MpCost><Cooldown>1</Cooldown>
+    <ExtraTooltipData>
+      <EffectInfo description="Healing [65/s] on allies within 7.50 sqrs" name="Holy Orb" />
+      <EffectInfo description="Healing [80/s]" name="Inner Effect" />
+      <EffectInfo description="Zaps enemies for 250 damage every 0.6 seconds within 7.5 sqrs" name="Darkness Orb" />
+      <EffectInfo description="Zaps twice as much" name="Inner Effect" />
+      <EffectInfo description="6 seconds" name="Orb Duration" />
+      <EffectInfo description="10% chance to spawn a tree that deals 50 damage every 0.2 seconds." name="On Taking Damage" />
+    </ExtraTooltipData>
+    <Activate objectId="AoOTomeHelper">Pet</Activate></Object></Objects>"#;
+        let t = &parse(doc)[&0x52eb];
+        assert_eq!(t.duration, Some(6.0));
+        assert_eq!(t.damage.len(), 1);
+        assert!((t.damage[0].base - 2500.0).abs() < 1e-9, "250 every 0.6 s for 6 s");
+        assert_eq!(t.heal[0].base, 390.0);
+        assert_eq!(damage_rate("deals 400-600 damage each second within 6 tiles"), Some(500.0));
+        assert_eq!(damage_rate("deal 60-80 armor piercing damage every 0.4 seconds"), Some(175.0));
+    }
 
     #[test]
     fn reads_damage_and_healing() {

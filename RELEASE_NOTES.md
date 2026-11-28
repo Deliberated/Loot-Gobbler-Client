@@ -26,3 +26,5 @@ v0.0.10:
 
 **Suggested loadout:** 
 - The ability slot shows what one use does with your stats: its damage to one enemy and the life it heals, and what that makes a second on your mana (DPS, HP/s); hover it for the parts, the mana it runs on and the stat it grows with
+- What a summon does is counted too (like the orbs of the Tome of the Tarnished Gods): what it deals and heals a second while it is up, and on your mana
+- Aiming for DPS or life regeneration now counts the ability's own damage and healing when choosing the ability, not just its stats
