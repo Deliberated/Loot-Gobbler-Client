@@ -270,7 +270,11 @@ struct Feeder {
 
 impl Feeder {
     fn frame(&mut self, app: &mut lg_app::App, own: &Path, link_type: u32, now: i64, data: &[u8]) {
-        self.session.get_or_insert_with(|| Session::new(link_type)).frame(0, data, &mut self.items);
+        let session = self.session.get_or_insert_with(|| Session::new(link_type));
+        session.frame(0, data, &mut self.items);
+        if let Some(ip) = session.server() {
+            app.game_server(ip);
+        }
         for item in self.items.drain(..) {
             let Item::Packet { packet, .. } = item else { continue };
             // the mission packets (claim 163, and 164 and 165 from the game), raw with the character playing: to

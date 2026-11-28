@@ -525,7 +525,7 @@ impl Gui {
         }
         sync.account(&self.app.server.account());
         // your drops onto your wagon; your collection on the server: the caravan again (when shown)
-        let me = self.app.server.user.as_ref().map(|u| (u.id, u.ign.clone()));
+        let me = self.app.server.user.as_ref().filter(|_| !self.app.players.other()).map(|u| (u.id, u.ign.clone()));
         for (item, find) in std::mem::take(&mut self.app.collection.drops) {
             if let Some((id, ign)) = &me {
                 self.app.server.guild.dropped(item, &find, *id, ign);
@@ -561,7 +561,9 @@ impl Gui {
         let (url, token, ign) = self.link();
         let owner = self.window.props.get(lg_app::sync::KEY_OWNER).map(str::to_string);
         let link = lg_app::sync::Link { url: &url, token: &token, ign: &ign, owner: owner.as_deref() };
-        if let Some(job) = sync.tick(&mut self.app, &link, now) {
+        if !self.app.players.other()
+            && let Some(job) = sync.tick(&mut self.app, &link, now)
+        {
             self.app.server.jobs.push(job);
         }
         for (k, v) in std::mem::take(&mut sync.props).into_iter().chain(std::mem::take(&mut self.app.server.props)) {
@@ -763,6 +765,19 @@ impl eframe::App for Gui {
             }
         }
         self.window.shell.sniffing = self.capture.is_some();
+        self.window.shell.playing = if self.app.env.testing() {
+            Some(("TESTING SERVER".into(), "On the testing game: nothing is tracked there".into()))
+        } else {
+            self.app.players.active.as_ref().map(|n| {
+                (
+                    format!("PLAYING AS {}", n.to_uppercase()),
+                    format!(
+                        "Not {}: {n}'s records are kept apart (in players/{n}), and not synced or shown to the guild",
+                        self.app.players.main
+                    ),
+                )
+            })
+        };
         self.updates(ui.ctx());
         let ids = ["dungeon", "mana", "dps", "buffs"];
         let on_key = |id: &str| lg_ui::overlay_page::key_of(id, "On");

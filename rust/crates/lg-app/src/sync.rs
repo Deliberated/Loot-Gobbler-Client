@@ -484,6 +484,14 @@ impl App {
     /// The kinds whose local data changed since the files were last written (their stores' `dirty`), for the
     /// sync's `local_changed`; and whether a change wants up soon (cleared).
     pub fn sync_changes(&mut self) -> (Vec<&'static str>, bool) {
+        if self.players.other() {
+            // another player's records stay here
+            self.collection.soon = false;
+            self.dps_history.soon = false;
+            self.dungeon_visits.soon = false;
+            self.upe.soon = false;
+            return (Vec::new(), false);
+        }
         let mut kinds = self.dirty_kinds();
         for k in std::mem::take(&mut self.unsynced) {
             if !kinds.contains(&k) {

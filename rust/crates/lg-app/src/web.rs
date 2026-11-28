@@ -12,6 +12,12 @@ pub trait Web {
 
     /// Every request so far: "type [extra] answered|refused".
     fn requests(&self) -> &[String];
+
+    /// The game servers' list (`account/servers`) of the live game, or with `testing` of the testing one; None
+    /// when refused or not asked for real (files, offline). Not kept with the requests.
+    fn servers(&mut self, _token: &str, _testing: bool) -> Option<String> {
+        None
+    }
 }
 
 /// No web at all: every request refused.

@@ -41,6 +41,8 @@ pub struct Shell {
     pub order: Vec<String>,
     pub selected: String,
     pub sniffing: bool,
+    /// Whose records the sniffer keeps, when not the usual: the testing game (none), another player (theirs).
+    pub playing: Option<(String, String)>,
     pub server: Server,
     /// The server label's tooltip.
     pub server_tip: String,
@@ -106,6 +108,7 @@ impl Default for Shell {
             order: TABS.iter().map(|t| t.to_string()).collect(),
             selected: TABS[0].into(),
             sniffing: false,
+            playing: None,
             server: Server::Offline,
             server_tip: String::new(),
             notifications: Vec::new(),
@@ -589,6 +592,14 @@ impl Shell {
         crate::widgets::tip(ui, zone, "server-tip", &self.server_tip);
         if ui.interact(zone, ui.scope_id().with("server"), Sense::click()).clicked() {
             self.clicked_server = true;
+        }
+        // the testing game, or another player's records
+        if let Some((what, tip)) = &self.playing {
+            let lx = r.right() + s(8.0) + 24.0;
+            square(lx, fixed::GOLD);
+            let r = text(ui, pos2(lx + 10.0 + s(8.0), bar.center().y), Align2::LEFT_CENTER, what, label.clone(), p.ink);
+            let zone = Rect::from_min_max(pos2(lx, bar.top()), pos2(r.right(), bar.bottom()));
+            crate::widgets::tip(ui, zone, "playing-tip", tip);
         }
 
         let mut rx = bar.right();

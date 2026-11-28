@@ -27,7 +27,7 @@ fn behind(expected: u32, seq: u32) -> i32 {
 }
 
 impl StreamBuilder {
-    pub fn segment(&mut self, flow: Flow, s: &Segment, source: [u8; 4], out: &mut Vec<StreamEvent>) {
+    pub fn segment(&mut self, flow: Flow, s: &Segment, server: [u8; 4], out: &mut Vec<StreamEvent>) {
         if s.rst || s.syn || s.fin {
             if s.syn {
                 self.expected = None;
@@ -48,15 +48,15 @@ impl StreamBuilder {
             }
             let fresh = s.payload[back..].to_vec();
             self.expected = Some(expected.wrapping_add(fresh.len() as u32));
-            out.push(StreamEvent::Data { flow, bytes: fresh, source });
+            out.push(StreamEvent::Data { flow, bytes: fresh, server });
         } else {
-            self.waiting.insert(s.seq, (s.payload.clone(), source));
+            self.waiting.insert(s.seq, (s.payload.clone(), server));
         }
         self.skip_lost(flow, out);
         while let Some(at) = self.expected {
-            let Some((bytes, source)) = self.waiting.remove(&at) else { break };
+            let Some((bytes, server)) = self.waiting.remove(&at) else { break };
             self.expected = Some(at.wrapping_add(bytes.len() as u32));
-            out.push(StreamEvent::Data { flow, bytes, source });
+            out.push(StreamEvent::Data { flow, bytes, server });
         }
     }
 

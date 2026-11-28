@@ -105,10 +105,16 @@ pub(crate) fn collection(c: &crate::collection::Collection) -> String {
 impl App {
     /// Writes the files of the records that changed (Java: each record's `save()`), into `dir`.
     pub fn save_changed(&mut self, dir: &Path) -> std::io::Result<()> {
-        // what changed is still the sync's to upload
-        for k in self.dirty_kinds() {
-            if !self.unsynced.contains(&k) {
-                self.unsynced.push(k);
+        // another player's records: in their own folder, and never synced
+        let dir = &self.players.folder(dir);
+        if self.players.other() {
+            std::fs::create_dir_all(dir)?;
+        } else {
+            // what changed is still the sync's to upload
+            for k in self.dirty_kinds() {
+                if !self.unsynced.contains(&k) {
+                    self.unsynced.push(k);
+                }
             }
         }
         let write = |name: &str, text: String| -> std::io::Result<()> {
@@ -682,15 +688,19 @@ impl App {
             App::copy_season_art(j, own);
         }
         if holds_data(own) {
-            return Ok(App::importing(world, now, Some(own)));
+            let mut app = App::importing(world, now, Some(own));
+            app.players_from(own);
+            return Ok(app);
         }
         let Some(java) = java.filter(|j| holds_data(j)) else {
             let mut app = App::importing(world, now, None);
+            app.players_from(own);
             app.save_changed(own)?;
             return Ok(app);
         };
         let mut app = App::importing(world, now, Some(java));
         app.copy_from_java(java);
+        app.players_from(own);
         app.save_changed(own)?;
         Ok(app)
     }

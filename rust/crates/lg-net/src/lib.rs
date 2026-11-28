@@ -10,6 +10,8 @@ use lg_app::web::{Web, joined_lines};
 use std::time::Duration;
 
 const SITE: &str = "https://www.realmofthemadgod.com/";
+/// The testing game's site (its own accounts' characters, and its own game servers).
+const TESTING_SITE: &str = "https://test.realmofthemadgod.com/";
 
 /// The game's servers.
 pub struct Online {
@@ -57,11 +59,11 @@ pub fn url_encode(s: &str) -> String {
     o
 }
 
-impl Web for Online {
-    fn request(&mut self, token: &str, kind: &str, extra: &str) -> Option<String> {
+impl Online {
+    fn post(&mut self, site: &str, token: &str, kind: &str, extra: &str) -> Option<String> {
         let p = params(token, extra);
-        let url = format!("{}{kind}?{p}", self.site);
-        let answer = match self.agent.post(&url).set("Content-Type", "text/plain; charset=utf-8").send_string(&p) {
+        let url = format!("{site}{kind}?{p}");
+        match self.agent.post(&url).set("Content-Type", "text/plain; charset=utf-8").send_string(&p) {
             Ok(r) => match r.into_string() {
                 Ok(s) => Some(joined_lines(&s)),
                 Err(e) => {
@@ -77,7 +79,19 @@ impl Web for Online {
                 self.last_error = Some(e.to_string());
                 None
             }
-        };
+        }
+    }
+}
+
+impl Web for Online {
+    fn servers(&mut self, token: &str, testing: bool) -> Option<String> {
+        let site = if testing { TESTING_SITE.to_string() } else { self.site.clone() };
+        self.post(&site, token, "account/servers", "").filter(|a| !a.contains("<Error"))
+    }
+
+    fn request(&mut self, token: &str, kind: &str, extra: &str) -> Option<String> {
+        let site = self.site.clone();
+        let answer = self.post(&site, token, kind, extra);
         self.log.push(format!(
             "{kind}{}{}",
             if extra.is_empty() { String::new() } else { format!(" {extra}") },

@@ -3,6 +3,11 @@ v0.0.10:
 **Fix:** 
 - Starting Loot Gobbler before your profile was known could replace your profile on the server with an empty one, so you dropped out of your guild until you played again; it no longer can
 
+**Other players and the testing game:** 
+- Someone else logged in on your computer gets records of their own: their items, characters and runs are kept apart, never synced or shown to your guild, and yours stay as they were
+- On the testing game nothing is tracked, since anything can be summoned there
+- The status bar shows when either is the case
+
 **On the road:** 
 - The country now drifts past the caravan the right way, backwards as it travels
 - Bigger bushes in front, now and then hiding a wheel

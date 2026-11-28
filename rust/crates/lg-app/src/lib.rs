@@ -14,6 +14,7 @@ pub mod collection;
 pub mod dps_history;
 pub mod drop_log;
 pub mod dungeon_visits;
+pub mod environment;
 pub mod exalt_store;
 pub mod files;
 pub mod friends;
@@ -34,6 +35,7 @@ pub mod patterns;
 pub mod pc_stats;
 mod pc_stats_table;
 pub mod pet_store;
+pub mod players;
 pub mod profile;
 pub mod properties;
 pub mod realm_character;
@@ -122,6 +124,10 @@ pub struct App {
     /// The synced kinds whose files were written before the sync looked (writing clears their `dirty`): handed
     /// to it by `sync_changes`, so a change saved at once (a packet's) still goes up.
     pub unsynced: Vec<&'static str>,
+    /// The live game or the testing one (nothing is tracked on the testing game).
+    pub env: environment::Environment,
+    /// Whose records are kept: the main player's, or another player's of their own.
+    pub players: players::Players,
 }
 
 /// Borrows what LootEvents writes into; seeding the holdings on their first use, as Java's `Holdings.get()` does.
@@ -206,6 +212,8 @@ impl App {
             server: Default::default(),
             sync: Default::default(),
             unsynced: Vec::new(),
+            env: Default::default(),
+            players: Default::default(),
         };
         // the guild's drops kept from last time
         if let Some(d) = java_data {
@@ -257,6 +265,15 @@ impl App {
     /// One packet captured at `now` (ms since 1970).
     pub fn packet(&mut self, p: &Decoded, now: i64) -> Result<(), Abort> {
         self.world.set_time(now);
+        // the testing game: nothing tracked (its server told at the login)
+        if let Decoded::Hello(h) = p {
+            self.judge_env(&h.access_token, now);
+        }
+        if self.env.testing() {
+            return Ok(());
+        }
+        // another player than before: their own records
+        self.check_player(now);
         // while your character is not known yet (started in the middle of a map): your last class and name for it
         if self.world.world_player_id <= 0 {
             self.world.fallback_class = self.characters.last_played_char().map_or(0, |c| c.class_type);
@@ -273,6 +290,9 @@ impl App {
     /// A packet the packet table doesn't know (Java hands 195 and 196 to `ItemUse.raw`).
     pub fn raw(&mut self, id: u8, body: &[u8], now: i64) {
         self.world.set_time(now);
+        if self.env.testing() {
+            return;
+        }
         let time = self.zone.local_date_time(now);
         let playing = self.playing();
         let c = upe_ctx!(self);
@@ -503,7 +523,14 @@ impl App {
             Decoded::Hello(h) => {
                 self.world.packet(p)?;
                 self.events(now);
-                self.hello(&h.access_token, now)?;
+                if self.players.root.is_some() {
+                    // the fetches wait until it is known whose login it is
+                    self.players.waiting = Some((h.access_token.clone(), now));
+                    self.players.checked = 0;
+                    self.players.stale = self.world.me().map(|m| m.id);
+                } else {
+                    self.hello(&h.access_token, now)?;
+                }
             }
             // TomatoData.webRequest after setUserId: the Pet Yard and the Daily Quest Room ask for the list at once
             Decoded::CreateSuccess(_) => {

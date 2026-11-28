@@ -47,9 +47,15 @@ pub struct Session {
     events: Vec<StreamEvent>,
     packets: Vec<Packet>,
     notes: Vec<Note>,
+    server: Option<[u8; 4]>,
 }
 
 impl Session {
+    /// The game server's address the last bytes came from or went to (none yet).
+    pub fn server(&self) -> Option<[u8; 4]> {
+        self.server
+    }
+
     pub fn new(link_type: u32) -> Session {
         Session {
             link_type,
@@ -59,6 +65,7 @@ impl Session {
             events: Vec::new(),
             packets: Vec::new(),
             notes: Vec::new(),
+            server: None,
         }
     }
 
@@ -71,7 +78,10 @@ impl Session {
             };
             let decoder = if flow == Flow::Incoming { &mut self.incoming } else { &mut self.outgoing };
             match event {
-                StreamEvent::Data { bytes, .. } => decoder.bytes(&bytes, &mut self.packets, &mut self.notes),
+                StreamEvent::Data { bytes, server, .. } => {
+                    self.server = Some(server);
+                    decoder.bytes(&bytes, &mut self.packets, &mut self.notes)
+                }
                 StreamEvent::Reset { .. } => decoder.reset(),
                 StreamEvent::Gap { skipped, .. } => {
                     decoder.gap();

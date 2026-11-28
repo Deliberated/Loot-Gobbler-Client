@@ -25,8 +25,8 @@ pub enum Flow {
 /// What the two streams produce, in the order it happened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamEvent {
-    /// Bytes of one stream, in order. `source`: the IPv4 address they came from.
-    Data { flow: Flow, bytes: Vec<u8>, source: [u8; 4] },
+    /// Bytes of one stream, in order. `server`: the game server's IPv4 address (where they came from, or went to).
+    Data { flow: Flow, bytes: Vec<u8>, server: [u8; 4] },
     /// A new connection began in this direction (a SYN): the decoder starts over.
     Reset { flow: Flow },
     /// Segments were missing for too long: the stream goes on after a gap of this many bytes.
@@ -58,7 +58,7 @@ impl Splitter {
         if tcp.src_port == GAME_PORT {
             self.incoming.segment(Flow::Incoming, &tcp, ip.src, out);
         } else if tcp.dst_port == GAME_PORT {
-            self.outgoing.segment(Flow::Outgoing, &tcp, ip.src, out);
+            self.outgoing.segment(Flow::Outgoing, &tcp, ip.dst, out);
         }
     }
 }
