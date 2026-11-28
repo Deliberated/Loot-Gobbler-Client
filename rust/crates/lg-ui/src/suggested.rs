@@ -603,6 +603,8 @@ pub fn suggested(
         let it = data.items.item(pk.id);
         // the text first, to centre it on the icon's height
         let mut lines: Vec<Vec<(String, Color32, Option<i32>)>> = Vec::new();
+        // a line's tooltip, by the line
+        let mut line_tips: std::collections::HashMap<usize, Vec<widgets::TipLine>> = std::collections::HashMap::new();
         let name = if pk.id > 0 {
             it.map_or(format!("Item {}", pk.id), |i| i.name.clone())
         } else {
@@ -636,6 +638,28 @@ pub fn suggested(
             }
             if !share.is_empty() {
                 lines.push(vec![(share.join("  ·  "), p.gold, Some(-1))]);
+            }
+            // the ability: what one use does, and kept up on your mana
+            if slot == 1
+                && let Some(a) = &s.ability
+            {
+                let tip = ability_tip(a, s.ability_now.as_ref(), settings.enemy_def);
+                if a.damage > 0.0 {
+                    line_tips.insert(lines.len(), tip.clone());
+                    lines.push(vec![
+                        ("Ability: ".to_string(), fixed::MUTED, Some(-1)),
+                        (format!("{} dmg a use", num(a.damage.round() as i64)), p.ink, Some(-1)),
+                        (format!("  ·  {} DPS", num(a.dps.round() as i64)), p.gold, Some(-1)),
+                    ]);
+                }
+                if a.heal > 0.0 {
+                    line_tips.insert(lines.len(), tip);
+                    lines.push(vec![
+                        ("Ability: ".to_string(), fixed::MUTED, Some(-1)),
+                        (format!("{} HP a use", num(a.heal.round() as i64)), p.ink, Some(-1)),
+                        (format!("  ·  {:.1} HP/s", a.hps), fixed::GREEN, Some(-1)),
+                    ]);
+                }
             }
         }
         // the enchantments: planned (green: it has it, gold: reroll for it), then what it keeps, then free slots;
@@ -811,6 +835,10 @@ pub fn suggested(
                 let a = jtext::draw(&painter, pos2(lx, ty), Align2::LEFT_TOP, &fitted, f, color);
                 lx = a.right();
             }
+            if let Some(tip) = line_tips.get(&k) {
+                let lr = Rect::from_min_max(pos2(start, ty), pos2(lx.max(start), ty + jtext::height(&painter, f)));
+                widgets::rich_tip(ui, lr, ("ability-tip", slot, k), tip);
+            }
             if k == 0 && pk.id > 0 {
                 // click the name: this item stays in the slot (local and global scope)
                 let nr = Rect::from_min_max(pos2(tx, ty), pos2(lx.max(start), ty + jtext::height(&painter, f)));
@@ -900,4 +928,53 @@ pub fn suggested(
     }
     let _ = c;
     (stats_h.max(iy - r.top()), change)
+}
+
+/// The ability line's tooltip: each part of one use, the mana it runs on, the stat it grows with, the worn one's.
+fn ability_tip(a: &lg_app::loadout::AbilityNumbers, now: Option<&lg_app::loadout::AbilityNumbers>, def: f64) -> Vec<widgets::TipLine> {
+    let line = |head: &str, rest: String| vec![(head.to_string(), None, true), (rest, None, false)];
+    let mut t = Vec::new();
+    if a.damage > 0.0 {
+        t.push(line("Damage per use", format!(": {} to one enemy (DEF {})", num(a.damage.round() as i64), num(def.round() as i64))));
+    }
+    if a.heal > 0.0 {
+        t.push(line("Healed per use", format!(": {} HP", num(a.heal.round() as i64))));
+    }
+    if a.parts.len() > 1 {
+        for (what, amount, _) in &a.parts {
+            t.push(vec![(format!("   {what}: {}", num(amount.round() as i64)), Some(fixed::MUTED), false)]);
+        }
+    }
+    if a.uses_per_second > 0.0 {
+        let every = 1.0 / a.uses_per_second;
+        t.push(line(
+            "Kept up",
+            format!(": a use every {every:.1} s on your mana regeneration ({} MP a use)", num(a.mp_cost.round() as i64)),
+        ));
+    }
+    if a.full_bar > 0.0 {
+        t.push(line("A full mana bar", format!(": {} uses", num(a.full_bar as i64))));
+    }
+    if let Some((stat, value, above)) = &a.stat {
+        let short = STAT_SHORT.get(STATS.iter().position(|x| x == stat).unwrap_or(99)).copied().unwrap_or(stat.as_str());
+        t.push(line("Grows with", format!(" {short}: {} here, {} above where it starts to count", num(*value as i64), num(*above as i64))));
+    }
+    if let Some(n) = now {
+        let mut parts = Vec::new();
+        if n.damage > 0.0 {
+            parts.push(format!("{} dmg, {} DPS", num(n.damage.round() as i64), num(n.dps.round() as i64)));
+        }
+        if n.heal > 0.0 {
+            parts.push(format!("{} HP, {:.1} HP/s", num(n.heal.round() as i64), n.hps));
+        }
+        if !parts.is_empty() {
+            t.push(vec![(format!("Now: {}", parts.join("  ·  ")), Some(fixed::MUTED), false)]);
+        }
+    }
+    t.push(vec![(
+        "From the game's data: a spell's shots all counted on the one enemy; poison and abilities that pierce armor ignore DEF".to_string(),
+        Some(fixed::MUTED),
+        false,
+    )]);
+    t
 }

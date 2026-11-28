@@ -10,6 +10,7 @@
 //! - `xml/enchantments.xml`: what enchantments do ([`enchants`])
 
 pub mod abilities;
+pub mod ability_facts;
 pub mod amulets;
 pub mod char_stats;
 pub mod difficulty;
@@ -125,6 +126,8 @@ pub struct GameData {
     /// In the file's order, which is the game's (Java: `CharacterClass.CHAR_CLASS_LIST`).
     pub classes: Vec<Class>,
     pub abilities: abilities::Abilities,
+    /// Each ability's damage and healing on one use.
+    pub ability_facts: HashMap<i32, ability_facts::AbilityFacts>,
     pub enchants: HashMap<i16, enchants::Enchant>,
     /// Enchantment names and icons as the views show them.
     pub enchant_looks: HashMap<i32, enchants::EnchantLook>,
@@ -178,6 +181,7 @@ impl GameData {
             let (a, problem) = abilities::parse(&s);
             d.abilities = a;
             d.problems.extend(problem);
+            d.ability_facts = ability_facts::parse(&s);
         }
         d.dyes = dyes::load(&assets.join("xml"));
         d.amulets = amulets::Amulets::load(&assets.join("xml"));

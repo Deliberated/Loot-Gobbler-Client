@@ -1471,6 +1471,9 @@ pub struct Summary {
     /// without that slot's item and its enchantments.
     pub share_dps: [f64; 4],
     pub share_hp_regen: [f64; 4],
+    /// The suggested ability's damage and healing with the suggestion's stats, and the worn one's as you are.
+    pub ability: Option<AbilityNumbers>,
+    pub ability_now: Option<AbilityNumbers>,
 }
 
 /// Java `ideal`'s numbers for the picks.
@@ -1572,5 +1575,119 @@ pub fn summary(app: &crate::App, en: &Enchantments, c: &crate::characters::Char,
             &sug_all,
         );
     }
+    let sug_stats: [f64; 8] = std::array::from_fn(|i| f64::from(max[i]) + sug_d[i] + s.enchanted[i]);
+    let now_stats: [f64; 8] = std::array::from_fn(total_now);
+    s.ability = ability_numbers(data, picks[1].id, &sug_stats, s.regen[1], def);
+    s.ability_now = equipment.get(1).and_then(|&w| ability_numbers(data, w, &now_stats, s.regen_now[1], def));
     s
+}
+
+// ---- the ability's damage and healing ----------------------------------------------------------------------------
+
+/// An ability's numbers with a character's stats: one use, and kept up on the mana regenerated.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AbilityNumbers {
+    /// Damage of one use to one enemy (against the enemy DEF set), and life healed.
+    pub damage: f64,
+    pub heal: f64,
+    pub mp_cost: f64,
+    /// Uses a second kept up on mana regeneration alone (at most one per cooldown).
+    pub uses_per_second: f64,
+    pub dps: f64,
+    pub hps: f64,
+    /// Uses a full mana bar holds.
+    pub full_bar: f64,
+    /// The stat it grows with, its value, the points above its minimum.
+    pub stat: Option<(String, f64, f64)>,
+    /// Each part of one use: what, and how much (damage first, then healing).
+    pub parts: Vec<(String, f64, bool)>,
+}
+
+/// One part's amount on one use with these stats: its hits, each less the DEF where it applies.
+fn part_amount(p: &lg_gamedata::ability_facts::Part, stats: &[f64; 8], def: f64) -> f64 {
+    let value = p.stat.as_ref().and_then(|s| STATS.iter().position(|x| x == s)).map_or(0.0, |i| stats[i]);
+    let above = p.above(value);
+    let hit = p.base + p.per_point * above;
+    let times = (p.times + p.times_per_point * above).floor().max(1.0);
+    let each = if p.def_applies { (hit - def).max(hit * 0.1) } else { hit };
+    each * times
+}
+
+/// The ability's numbers with these stats (in `STATS` order), mana regenerated a second, and enemy DEF. None: no
+/// damage or healing known for it.
+pub fn ability_numbers(data: &GameData, item: i32, stats: &[f64; 8], mp_regen: f64, def: f64) -> Option<AbilityNumbers> {
+    let f = data.ability_facts.get(&item)?;
+    let stat = f.stat.as_ref().and_then(|s| STATS.iter().position(|x| x == s).map(|i| (s.clone(), stats[i])));
+    let above = stat.as_ref().map_or(0.0, |(_, v)| (v - f.min).max(0.0));
+    let mut n = AbilityNumbers { mp_cost: f.mp_cost, ..Default::default() };
+    for p in &f.damage {
+        let a = part_amount(p, stats, def);
+        n.damage += a;
+        n.parts.push((p.label.clone(), a, true));
+    }
+    for p in &f.heal {
+        let a = part_amount(p, stats, 0.0);
+        n.heal += a;
+        n.parts.push((p.label.clone(), a, false));
+    }
+    let by_cooldown = if f.cooldown > 0.0 { 1.0 / f.cooldown } else { f64::INFINITY };
+    let by_mana = if f.mp_cost > 0.0 { mp_regen.max(0.0) / f.mp_cost } else { f64::INFINITY };
+    n.uses_per_second = by_cooldown.min(by_mana);
+    if !n.uses_per_second.is_finite() {
+        n.uses_per_second = 0.0;
+    }
+    n.dps = n.damage * n.uses_per_second;
+    n.hps = n.heal * n.uses_per_second;
+    n.full_bar = if f.mp_cost > 0.0 { (stats[1] / f.mp_cost).floor() } else { 0.0 };
+    n.stat = stat.map(|(s, v)| (s, v, above));
+    Some(n)
+}
+
+#[cfg(test)]
+mod ability_tests {
+    use super::*;
+    use lg_gamedata::ability_facts::{AbilityFacts, Part};
+
+    #[test]
+    fn a_spell_and_a_tome_on_your_mana() {
+        let mut data = GameData::default();
+        let shots = Part {
+            label: "Shots".into(),
+            base: 100.0,
+            per_point: 2.0,
+            times: 10.0,
+            times_per_point: 0.0,
+            def_applies: true,
+            stat: Some("WIS".into()),
+            min: 50.0,
+        };
+        data.ability_facts.insert(
+            1,
+            AbilityFacts { stat: Some("WIS".into()), min: 50.0, damage: vec![shots], mp_cost: 100.0, cooldown: 0.5, ..Default::default() },
+        );
+        let heal = Part {
+            label: "Heal".into(),
+            base: 160.0,
+            per_point: 1.0,
+            times: 1.0,
+            times_per_point: 0.0,
+            def_applies: false,
+            stat: Some("WIS".into()),
+            min: 70.0,
+        };
+        data.ability_facts.insert(
+            2,
+            AbilityFacts { stat: Some("WIS".into()), min: 70.0, heal: vec![heal], mp_cost: 50.0, cooldown: 0.5, ..Default::default() },
+        );
+        let mut stats = [0.0; 8];
+        (stats[1], stats[7]) = (250.0, 60.0);
+        // 10 shots of (100 + 2 × 10) − 20 DEF; 10 MP a second: a use every 10 s
+        let s = ability_numbers(&data, 1, &stats, 10.0, 20.0).unwrap();
+        assert_eq!((s.damage, s.uses_per_second, s.full_bar), (1000.0, 0.1, 2.0));
+        assert!((s.dps - 100.0).abs() < 1e-9);
+        // below the tome's minimum: its base only; mana enough for more than the cooldown allows
+        let t = ability_numbers(&data, 2, &stats, 500.0, 20.0).unwrap();
+        assert_eq!((t.heal, t.uses_per_second, t.hps), (160.0, 2.0, 320.0));
+        assert!(ability_numbers(&data, 3, &stats, 10.0, 0.0).is_none());
+    }
 }
