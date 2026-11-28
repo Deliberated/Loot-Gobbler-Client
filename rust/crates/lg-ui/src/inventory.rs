@@ -4140,6 +4140,7 @@ fn st_bar(
     let (f18, f16, fs) = (text(18.0), text(16.0), text(14.0));
     let lh16 = jtext::height(&painter, &f16);
     let colw = (bar.width() - 16.0) / pieces.len() as f32;
+    let colw_all = colw;
     let mut toggled = None;
     let mut shown: Option<(i32, usize, lg_app::loadout::Held)> = None;
     let mut plan_click: Option<Result<Planned, (i32, bool)>> = None;
@@ -4415,11 +4416,38 @@ fn st_bar(
             _ => one.is_some() && !focus,
         };
         if dim {
-            full.rect_filled(
-                Rect::from_min_max(pos2(x0 - 8.0, bar.top() + 3.0), pos2(x0 + colw + 8.0, bottom)),
-                0.0,
-                Color32::from_black_alpha(90),
-            );
+            // softly: fading in away from the column lit and down from the bar's top, so the card's colour flowing
+            // into the bar is not cut
+            let lit = match show {
+                Some(((_, col, _), st, _)) if st > 0.0 => Some(*col),
+                _ => one.and_then(|id| pieces.iter().position(|p| *p == id)),
+            };
+            let left = |j: usize| bar.left() + 8.0 + j as f32 * colw_all - 4.0;
+            let r = Rect::from_min_max(pos2(left(k), bar.top() + 3.0), pos2(left(k) + colw_all, bottom));
+            let edge = lit.map(|l| if k < l { left(l) } else { left(l) + colw_all });
+            let strength = |x: f32, y: f32| {
+                let across = edge.map_or(1.0, |e| ((x - e).abs() / 56.0).min(1.0));
+                let down = ((y - r.top()) / 70.0).clamp(0.0, 1.0);
+                (90.0 * across * down) as u8
+            };
+            let xs: Vec<f32> = (0..=((r.width() / 8.0).ceil() as usize)).map(|i| (r.left() + i as f32 * 8.0).min(r.right())).collect();
+            let ys: Vec<f32> =
+                [0.0, 14.0, 28.0, 42.0, 56.0, 70.0].iter().map(|d| r.top() + d).filter(|y| *y < r.bottom()).chain([r.bottom()]).collect();
+            let mut mesh = egui::Mesh::default();
+            for y in &ys {
+                for x in &xs {
+                    mesh.colored_vertex(pos2(*x, *y), Color32::from_black_alpha(strength(*x, *y)));
+                }
+            }
+            let n = xs.len() as u32;
+            for row in 0..ys.len().saturating_sub(1) as u32 {
+                for i in 0..n - 1 {
+                    let (a, b) = (row * n + i, row * n + i + 1);
+                    mesh.add_triangle(a, b, a + n);
+                    mesh.add_triangle(b, b + n, a + n);
+                }
+            }
+            full.add(egui::Shape::mesh(mesh));
         }
     }
     // the token flow: each place holding the set's tokens, its side, how many and how many pieces they make

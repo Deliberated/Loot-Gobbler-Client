@@ -15,3 +15,6 @@ v0.0.10:
 
 **Clicks:** 
 - Only the wagons and your balloon react to clicks (and the animal, for its vote); the items on the piles show their tips only
+
+**Sets:** 
+- A piece clicked darkens the other columns softly, so the card's colour flows into the bar without a hard edge
