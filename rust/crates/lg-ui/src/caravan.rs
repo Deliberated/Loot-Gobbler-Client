@@ -169,6 +169,12 @@ pub const BALLOON_COLOURS: [Color32; 9] = [
 ];
 const BALLOON_CREAM: Color32 = rgb(0xEDE6DA);
 
+/// The draft animal's strap: from its back (`from`, the scene's units) down to the bar to the first wagon (which
+/// starts at the animal's end, `OX_W` from its `x`, 40 above the road), so the two meet.
+fn harness(p: &egui::Painter, t: &T, from: (f32, f32), x: f32, ground: f32) {
+    p.line_segment([t.p(from.0, from.1), t.p(x + OX_W + 1.0, ground - 38.0)], Stroke::new(4.0 * t.f, INK));
+}
+
 /// A gear around `c`, its teeth reaching `r` out.
 fn gear(p: &egui::Painter, c: Pos2, r: f32, col: Color32) {
     for k in 0..8 {
@@ -312,6 +318,11 @@ pub struct CaravanView {
     custom: [usize; 7],
 }
 
+/// Mockups: the wheels in a style (0 four spokes, 1 six spokes, 2 a solid plank disc, 3 an iron rim with eight spokes)
+/// and the draft animal (0 ox, 1 horse, 2 llama, 3 camel).
+pub static WHEEL_STYLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub static ANIMAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// Mockup: the caravan's customization (a gear in the head opens it; nothing it picks is used yet).
 pub static CUSTOMIZE_MOCKUP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The mockup's wagon paints.
@@ -324,6 +335,8 @@ const PAINTS: [(&str, Color32); 6] = [
     ("Ebony", rgb(0x2E2620)),
 ];
 
+/// Whether the first look after a start zooms in on you (pictures of the whole caravan switch it off).
+pub static FOCUS_ON_START: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 /// How far in the first look after a start zooms on you.
 const FOCUS_ZOOM: f64 = 2.0;
 
@@ -573,6 +586,12 @@ impl Scene<'_> {
     }
 
     fn paint_ox(&self, p: &egui::Painter, t: &T, x: f32, ground: f32) {
+        match ANIMAL.load(std::sync::atomic::Ordering::Relaxed) {
+            1 => return self.paint_horse(p, t, x, ground),
+            2 => return self.paint_llama(p, t, x, ground),
+            3 => return self.paint_camel(p, t, x, ground),
+            _ => {}
+        }
         let half = (self.phase as i64 / 4 % 2) as f32;
         let y = ground - 96.0 - half * 2.0;
         let step = if self.phase as i64 / 4 % 2 == 0 { 3.0 } else { -3.0 };
@@ -584,19 +603,138 @@ impl Scene<'_> {
         block(p, t, x + 30.0 + step, y + 62.0, 10.0, 30.0, WOOD_DARK);
         block(p, t, x + 80.0 - step, y + 62.0, 10.0, 30.0, WOOD_DARK);
         block(p, t, x + 38.0, y + 18.0, 40.0, 10.0, BLANKET);
-        p.rect_filled(t.r(x + 98.0, y + 40.0, 22.0, 4.0), 0.0, INK);
+        harness(p, t, (x + 98.0, y + 42.0), x, ground);
     }
 
     fn wheel(&self, p: &egui::Painter, t: &T, cx: f32, cy: f32) {
         let c = t.p(cx, cy);
-        p.circle_filled(c, 19.0 * t.f, WOOD_DARK);
-        p.circle_stroke(c, 17.0 * t.f, Stroke::new(5.0 * t.f, INK));
         let a = -self.phase * 0.18;
-        for i in 0..2 {
-            let s = a + f64::from(i) * std::f64::consts::FRAC_PI_2;
-            let (dx, dy) = ((s.cos() * 14.0) as f32, (s.sin() * 14.0) as f32); // not rounded: they turn smoothly
-            p.line_segment([t.p(cx - dx, cy - dy), t.p(cx + dx, cy + dy)], Stroke::new(4.0 * t.f, INK));
+        // spokes turning: `n` across the wheel (each a line through the middle), `len` out from it
+        let spokes = |n: usize, len: f32, w: f32, col: Color32| {
+            for i in 0..n {
+                let s = a + i as f64 * std::f64::consts::PI / n as f64;
+                let (dx, dy) = ((s.cos() * f64::from(len)) as f32, (s.sin() * f64::from(len)) as f32); // not rounded: smooth
+                p.line_segment([t.p(cx - dx, cy - dy), t.p(cx + dx, cy + dy)], Stroke::new(w * t.f, col));
+            }
+        };
+        match WHEEL_STYLE.load(std::sync::atomic::Ordering::Relaxed) {
+            1 => {
+                // six thin spokes and a hub
+                p.circle_filled(c, 19.0 * t.f, WOOD_DARK);
+                p.circle_stroke(c, 17.0 * t.f, Stroke::new(5.0 * t.f, INK));
+                spokes(3, 14.0, 2.5, INK);
+                p.circle_filled(c, 4.5 * t.f, INK);
+                p.circle_filled(c, 2.0 * t.f, WOOD);
+            }
+            2 => {
+                // a solid disc of planks, an iron band round it, a square hub
+                p.circle_filled(c, 19.0 * t.f, WOOD);
+                p.circle_stroke(c, 17.5 * t.f, Stroke::new(4.0 * t.f, rgb(0x55524C)));
+                p.circle_stroke(c, 19.0 * t.f, Stroke::new(1.5 * t.f, INK));
+                spokes(1, 15.0, 1.5, WOOD_DARK);
+                let s = a + std::f64::consts::FRAC_PI_2;
+                for off in [-6.0f32, 6.0] {
+                    let (ux, uy) = (s.cos() as f32, s.sin() as f32);
+                    let (nx, ny) = (-uy * off, ux * off);
+                    p.line_segment(
+                        [t.p(cx + nx - ux * 13.0, cy + ny - uy * 13.0), t.p(cx + nx + ux * 13.0, cy + ny + uy * 13.0)],
+                        Stroke::new(1.5 * t.f, WOOD_DARK),
+                    );
+                }
+                p.rect_filled(Rect::from_center_size(c, vec2(8.0 * t.f, 8.0 * t.f)), 1.0, rgb(0x55524C));
+                p.rect_stroke(Rect::from_center_size(c, vec2(8.0 * t.f, 8.0 * t.f)), 1.0, Stroke::new(1.0 * t.f, INK), StrokeKind::Inside);
+            }
+            3 => {
+                // an iron rim with eight spokes and a brass hub
+                p.circle_filled(c, 19.0 * t.f, rgb(0x3A2E22));
+                spokes(4, 15.0, 2.0, rgb(0x9A958A));
+                p.circle_stroke(c, 16.5 * t.f, Stroke::new(5.0 * t.f, rgb(0x6E6A62)));
+                p.circle_stroke(c, 19.0 * t.f, Stroke::new(1.5 * t.f, INK));
+                p.circle_filled(c, 4.5 * t.f, rgb(0xC9A23A));
+                p.circle_stroke(c, 4.5 * t.f, Stroke::new(1.0 * t.f, INK));
+            }
+            _ => {
+                p.circle_filled(c, 19.0 * t.f, WOOD_DARK);
+                p.circle_stroke(c, 17.0 * t.f, Stroke::new(5.0 * t.f, INK));
+                spokes(2, 14.0, 4.0, INK);
+            }
         }
+    }
+
+    /// Mockup: a horse pulling, facing left (its head at `x`), trotting.
+    fn paint_horse(&self, p: &egui::Painter, t: &T, x: f32, ground: f32) {
+        const COAT: Color32 = rgb(0x7A4A2A);
+        const MANE: Color32 = rgb(0x2E1C12);
+        let half = (self.phase as i64 / 4 % 2) as f32;
+        let y = ground - 96.0 - half * 2.0;
+        let step = if self.phase as i64 / 4 % 2 == 0 { 4.0 } else { -4.0 };
+        // legs: long and thin
+        for (lx, s) in [(x + 34.0, step), (x + 44.0, -step), (x + 80.0, -step), (x + 90.0, step)] {
+            block(p, t, lx + s, y + 54.0, 8.0, 38.0, COAT);
+            p.rect_filled(t.r(lx + s, y + 86.0, 8.0, 6.0), 0.0, MANE);
+        }
+        block(p, t, x + 26.0, y + 26.0, 76.0, 34.0, COAT);
+        // the neck rising to the head, the mane along it
+        block(p, t, x + 14.0, y + 8.0, 22.0, 34.0, COAT);
+        block(p, t, x - 4.0, y + 2.0, 30.0, 16.0, COAT);
+        p.rect_filled(t.r(x + 26.0, y + 4.0, 8.0, 30.0), 0.0, MANE);
+        block(p, t, x + 18.0, y - 6.0, 6.0, 10.0, COAT);
+        p.rect_filled(t.r(x + 4.0, y + 7.0, 4.0, 4.0), 0.0, DARK);
+        // the tail and a saddle blanket
+        block(p, t, x + 100.0, y + 28.0, 8.0, 28.0, MANE);
+        block(p, t, x + 46.0, y + 22.0, 36.0, 10.0, BLANKET);
+        harness(p, t, (x + 100.0, y + 42.0), x, ground);
+    }
+
+    /// Mockup: a llama pulling, facing left, its long neck up and its blanket in many colours.
+    fn paint_llama(&self, p: &egui::Painter, t: &T, x: f32, ground: f32) {
+        const WOOL: Color32 = rgb(0xEDE2CC);
+        const SHADE: Color32 = rgb(0xC9B898);
+        let half = (self.phase as i64 / 4 % 2) as f32;
+        let y = ground - 96.0 - half * 2.0;
+        let step = if self.phase as i64 / 4 % 2 == 0 { 3.0 } else { -3.0 };
+        for (lx, s) in [(x + 36.0, step), (x + 48.0, -step), (x + 78.0, -step), (x + 90.0, step)] {
+            block(p, t, lx + s, y + 60.0, 8.0, 32.0, SHADE);
+        }
+        block(p, t, x + 30.0, y + 32.0, 72.0, 32.0, WOOL);
+        // the neck straight up, the head with its ears
+        block(p, t, x + 16.0, y - 8.0, 18.0, 50.0, WOOL);
+        block(p, t, x + 2.0, y - 14.0, 28.0, 14.0, WOOL);
+        block(p, t, x + 18.0, y - 24.0, 5.0, 12.0, WOOL);
+        block(p, t, x + 26.0, y - 24.0, 5.0, 12.0, WOOL);
+        p.rect_filled(t.r(x + 10.0, y - 9.0, 4.0, 4.0), 0.0, DARK);
+        // the blanket in stripes
+        for (k, c) in [rgb(0xC83A4A), rgb(0xE8A33A), rgb(0x3A9A8A), rgb(0x6A3AA0)].iter().enumerate() {
+            p.rect_filled(t.r(x + 46.0 + k as f32 * 10.0, y + 26.0, 10.0, 14.0), 0.0, *c);
+        }
+        p.rect_stroke(t.r(x + 46.0, y + 26.0, 40.0, 14.0), 0.0, Stroke::new(1.5 * t.f, INK), StrokeKind::Inside);
+        block(p, t, x + 100.0, y + 30.0, 8.0, 12.0, WOOL);
+        harness(p, t, (x + 100.0, y + 46.0), x, ground);
+    }
+
+    /// Mockup: a camel pulling, facing left, its hump high.
+    fn paint_camel(&self, p: &egui::Painter, t: &T, x: f32, ground: f32) {
+        const SAND: Color32 = rgb(0xC9A06A);
+        const SAND_DARK: Color32 = rgb(0x9A7448);
+        let half = (self.phase as i64 / 4 % 2) as f32;
+        let y = ground - 96.0 - half * 2.0;
+        let step = if self.phase as i64 / 4 % 2 == 0 { 4.0 } else { -4.0 };
+        for (lx, s) in [(x + 34.0, step), (x + 46.0, -step), (x + 84.0, -step), (x + 96.0, step)] {
+            block(p, t, lx + s, y + 56.0, 8.0, 36.0, SAND_DARK);
+        }
+        block(p, t, x + 28.0, y + 28.0, 80.0, 32.0, SAND);
+        // the hump
+        block(p, t, x + 50.0, y + 8.0, 36.0, 24.0, SAND);
+        block(p, t, x + 58.0, y + 2.0, 20.0, 10.0, SAND);
+        // the neck low and forward, the head
+        block(p, t, x + 14.0, y + 24.0, 22.0, 18.0, SAND);
+        block(p, t, x + 4.0, y + 8.0, 16.0, 26.0, SAND);
+        block(p, t, x - 8.0, y + 4.0, 24.0, 14.0, SAND);
+        p.rect_filled(t.r(x - 2.0, y + 8.0, 4.0, 4.0), 0.0, DARK);
+        // a saddle cloth over the hump's side
+        block(p, t, x + 44.0, y + 30.0, 48.0, 10.0, BLANKET);
+        block(p, t, x + 106.0, y + 30.0, 6.0, 20.0, SAND_DARK);
+        harness(p, t, (x + 106.0, y + 42.0), x, ground);
     }
 
     /// A faceted gem around (cx, cy), turned by angle.
@@ -1321,7 +1459,7 @@ impl CaravanView {
         }
         let me = app.server.user.as_ref().map_or(-1, |u| u.id);
         // the first look after a start: you picked and zoomed in on (not kept as the zoom wanted)
-        if self.focus == 0 && members.iter().any(|m| m.id == me) {
+        if self.focus == 0 && FOCUS_ON_START.load(std::sync::atomic::Ordering::Relaxed) && members.iter().any(|m| m.id == me) {
             self.focus = 1;
             self.picked = me;
             self.zoom = Some(FOCUS_ZOOM.clamp(MIN_ZOOM, MAX_ZOOM));

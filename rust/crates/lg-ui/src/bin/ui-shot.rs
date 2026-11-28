@@ -55,6 +55,17 @@ fn main() {
     if std::env::var("UI_SHOT_BURN").is_ok() {
         lg_ui::caravan::ALWAYS_BURN.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+    // UI_SHOT_NO_FOCUS=1: the loot caravan as a whole (no zooming in on you)
+    if std::env::var("UI_SHOT_NO_FOCUS").is_ok_and(|v| v.trim() == "1") {
+        lg_ui::caravan::FOCUS_ON_START.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+    // UI_SHOT_WHEEL=<n> / UI_SHOT_ANIMAL=<n>: the loot caravan's wheels and draft animal in that style (mockups)
+    if let Some(n) = std::env::var("UI_SHOT_WHEEL").ok().and_then(|v| v.trim().parse::<usize>().ok()) {
+        lg_ui::caravan::WHEEL_STYLE.store(n, std::sync::atomic::Ordering::Relaxed);
+    }
+    if let Some(n) = std::env::var("UI_SHOT_ANIMAL").ok().and_then(|v| v.trim().parse::<usize>().ok()) {
+        lg_ui::caravan::ANIMAL.store(n, std::sync::atomic::Ordering::Relaxed);
+    }
     // UI_SHOT_CUSTOMIZE=1: the loot caravan's customization (mockup), its panel open
     if std::env::var("UI_SHOT_CUSTOMIZE").is_ok_and(|v| v.trim() == "1") {
         lg_ui::caravan::CUSTOMIZE_MOCKUP.store(true, std::sync::atomic::Ordering::Relaxed);
