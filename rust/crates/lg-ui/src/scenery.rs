@@ -1,6 +1,6 @@
 //! The loot caravan's surroundings (mockup, switched on by [`SCENERY`]): the country it travels through passing by
 //! (trees of all heights, forests, deserts, the road changing with them; bushes in front) and a day and night that
-//! take 30 minutes, from the full hour on: dawn at :00 and :30, dusk at :15 and :45.
+//! take 30 minutes, from the full hour on: a morning dawn from :00 and :30, dusk at :15 and :45.
 //!
 //! Everything is placed by where it is along the way (the same for everyone), drawn in the backdrop's pixels: the
 //! road moves 2 px per animation step, the far trees at less than half of that, the bushes in front a little faster.
@@ -55,6 +55,8 @@ pub struct Light {
 }
 
 const NIGHT_SKY: Color32 = rgb(0x141B2B);
+/// How dark the morning is (0 broad day, 1 night).
+const MORNING: f32 = 0.3;
 const DAY_SKY: Color32 = rgb(0x6FA8DC);
 const GLOW_SKY: Color32 = rgb(0xE0885A);
 
@@ -88,8 +90,10 @@ pub fn light(now_ms: i64) -> Light {
     } else {
         1.0
     };
-    let glow = (1.0 - (t - 0.5).abs() / EDGE).max(0.0).max((1.0 - t.min(1.0 - t) / EDGE).max(0.0));
-    // the sky above stays day blue or night dark; dawn's and dusk's glow rises from the horizon (`sun` draws it)
+    // no plain day: the light half is a long morning dawn, a little dim, its glow at the horizon all through
+    let night = MORNING + (1.0 - MORNING) * night;
+    let glow = (1.0 - night) / (1.0 - MORNING);
+    // the sky above a soft morning blue (night dark after dusk); the glow rises from the horizon (`sun` draws it)
     let sky = mix(DAY_SKY, NIGHT_SKY, night);
     let sun = (t < 0.5).then_some(t / 0.5);
     Light { night, glow, sky, sun }
@@ -118,7 +122,8 @@ pub fn sun(p: &egui::Painter, r: Rect, l: &Light) {
     }
     let Some(u) = l.sun else { return };
     let x = r.left() + r.width() * (0.08 + 0.84 * u);
-    let y = r.top() + ROAD_TOP - 60.0 - (std::f32::consts::PI * u).sin() * 220.0;
+    // low over the hills all morning
+    let y = r.top() + ROAD_TOP - 40.0 - (std::f32::consts::PI * u).sin() * 70.0;
     let c = mix(rgb(0xFFE38A), rgb(0xFF9A4A), l.glow);
     p.circle_filled(pos2(x, y), 34.0, c.gamma_multiply(0.18));
     p.circle_filled(pos2(x, y), 22.0, c);
