@@ -1,4 +1,4 @@
-v0.0.10: 
+v0.0.10: Ability numbers and records of your own
 
 **Fix:** 
 - Starting Loot Gobbler before your profile was known could replace your profile on the server with an empty one, so you dropped out of your guild until you played again; it no longer can
