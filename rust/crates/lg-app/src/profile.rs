@@ -1,5 +1,12 @@
 //! Your player profile (Java: `lootgobbler.PlayerProfile`): name, guild and rank, for the Loot Gobbler server.
 
+/// How your loot caravan looks in one season: the balloon's colours and tether (more to come: the wagon's paint...).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Look {
+    pub balloon: Option<i32>,
+    pub tether: Option<i32>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Profile {
     pub ign: String,
@@ -17,6 +24,12 @@ pub struct Profile {
     pub balloon: Option<i32>,
     /// How your balloon is tied to your wagon (0-4); None: the first (two ropes).
     pub tether: Option<i32>,
+    /// Your caravan's look in each season (by the game's season id), kept: a new season starts with the latest one's
+    /// look, and changing it then changes only the new season's (the earlier ones stay, for their library).
+    /// `balloon` and `tether` are the current season's.
+    pub looks: std::collections::BTreeMap<String, Look>,
+    /// The season running now (its id), "" while not known: not saved.
+    pub season: String,
     /// Set when the file should be written.
     pub dirty: bool,
 }
@@ -52,6 +65,13 @@ impl Profile {
             }
             p.balloon = gson::int(v.get("balloon")).ok().flatten();
             p.tether = gson::int(v.get("tether")).ok().flatten();
+            if let Some(Json::Object(seasons)) = v.get("looks") {
+                for (k, l) in seasons {
+                    let look =
+                        Look { balloon: gson::int(l.get("balloon")).ok().flatten(), tether: gson::int(l.get("tether")).ok().flatten() };
+                    p.looks.insert(k.clone(), look);
+                }
+            }
             p.st_sets_done = match v.get("stSetsDone") {
                 None | Some(Json::Null) => None,
                 Some(Json::Array(a)) => Some(a.iter().map(|x| gson::long(Some(x)).ok().flatten()).collect::<Option<Vec<_>>>()?),
@@ -72,7 +92,11 @@ impl Profile {
         if theirs.updated_at <= self.updated_at {
             return Ok(false);
         }
+        // the season running stays known here (it is not synced)
+        let season = std::mem::take(&mut self.season);
         *self = Profile { dirty: true, ..theirs };
+        let now = self.updated_at;
+        self.set_season(&season, now);
         Ok(true)
     }
 
@@ -91,8 +115,51 @@ impl Profile {
             }
         };
         self.balloon = Some((colour + N * (side + 1)) as i32);
+        self.keep_look();
         self.updated_at = now;
         self.dirty = true;
+    }
+
+    /// The current look kept as this season's (the earlier seasons' stay as they were).
+    fn keep_look(&mut self) {
+        if !self.season.is_empty() {
+            self.looks.insert(self.season.clone(), Look { balloon: self.balloon, tether: self.tether });
+        }
+    }
+
+    /// The season running now (its id; "" not known). Its look is the current one; a season not seen before starts
+    /// with the latest earlier season's look (or the look as it is), a copy of its own.
+    pub fn set_season(&mut self, season: &str, now: i64) {
+        if season == self.season {
+            return;
+        }
+        self.season = season.to_string();
+        if season.is_empty() {
+            return;
+        }
+        let order = |k: &str| k.parse::<i64>().unwrap_or(0);
+        let look = match self.looks.get(season) {
+            Some(l) => l.clone(),
+            None => {
+                let inherited = self
+                    .looks
+                    .iter()
+                    .filter(|(k, _)| order(k) < order(season))
+                    .max_by_key(|(k, _)| order(k))
+                    .map(|(_, l)| l.clone())
+                    .unwrap_or(Look { balloon: self.balloon, tether: self.tether });
+                self.looks.insert(season.to_string(), inherited.clone());
+                self.updated_at = now;
+                self.dirty = true;
+                inherited
+            }
+        };
+        if look.balloon != self.balloon || look.tether != self.tether {
+            self.balloon = look.balloon;
+            self.tether = look.tether;
+            self.updated_at = now;
+            self.dirty = true;
+        }
     }
 
     /// How your balloon is tied to your wagon, picked: synced with the profile.
@@ -101,6 +168,7 @@ impl Profile {
             return;
         }
         self.tether = Some(style);
+        self.keep_look();
         self.updated_at = now;
         self.dirty = true;
     }
@@ -184,6 +252,35 @@ impl Profile {
             self.guild_rank,
             self.updated_at
         )
+    }
+}
+
+#[cfg(test)]
+mod season_look_tests {
+    use super::*;
+
+    /// A new season starts with the last one's look; changing it there leaves the last one's as it was.
+    #[test]
+    fn a_new_season_takes_the_last_look_and_keeps_its_own() {
+        let mut p = Profile::default();
+        p.set_season("55", 1);
+        p.set_tether(2, 2);
+        let in_55 = p.looks["55"].clone();
+        assert_eq!(in_55.tether, Some(2));
+        // the next season: the same look
+        p.set_season("58", 3);
+        assert_eq!((p.tether, p.looks["58"].clone()), (Some(2), in_55.clone()));
+        // changed there: season 55's stays
+        p.set_tether(4, 4);
+        p.set_balloon(1, 5);
+        assert_eq!(p.looks["55"], in_55);
+        assert_eq!((p.looks["58"].tether, p.looks["58"].balloon.is_some()), (Some(4), true));
+        // back in season 55 (another PC's clock): its own look
+        p.set_season("55", 6);
+        assert_eq!(p.tether, Some(2));
+        // saved and read back
+        let back = Profile::parse(&crate::files::profile(&p)).flatten().expect("profile");
+        assert_eq!(back.looks, p.looks);
     }
 }
 

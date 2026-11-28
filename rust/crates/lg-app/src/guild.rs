@@ -92,6 +92,8 @@ impl CaravanItem {
 /// (epoch ms; 0: no season before it is known, so everything so far is in it) and when it ends (0: not known yet).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CaravanSeason {
+    /// The game's ids of the season (its tracks ending together).
+    pub ids: Vec<i64>,
     pub names: Vec<String>,
     pub start: i64,
     pub end: i64,
@@ -233,9 +235,12 @@ pub fn caravan_of(j: &Json) -> Caravan {
         guild: text(j.get("guild")),
         range: text(j.get("range")),
         season: match j.get("season") {
-            Some(s @ Json::Object(_)) => {
-                CaravanSeason { names: list(s.get("names"), |n| text(Some(n))), start: long(s.get("start")), end: long(s.get("end")) }
-            }
+            Some(s @ Json::Object(_)) => CaravanSeason {
+                ids: list(s.get("ids"), |n| long(Some(n))),
+                names: list(s.get("names"), |n| text(Some(n))),
+                start: long(s.get("start")),
+                end: long(s.get("end")),
+            },
             _ => CaravanSeason::default(),
         },
         members: list(j.get("members"), |m| CaravanMember {
@@ -972,6 +977,11 @@ impl GuildState {
         let Some(Ok(c)) = &mut self.caravan else { return };
         add_item(c, me_id, me_ign, item);
         self.version += 1;
+    }
+
+    /// The season running now, as the server knows it: its key (its lowest id), None while not known.
+    pub fn season_key(&self) -> Option<String> {
+        self.caravan_raw.as_ref().and_then(|c| c.season.ids.iter().min()).map(|id| id.to_string())
     }
 
     /// Your drops the server does not have yet onto the caravan built from its answers; those it has are let go.

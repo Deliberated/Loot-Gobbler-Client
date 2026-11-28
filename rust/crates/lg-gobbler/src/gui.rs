@@ -500,6 +500,10 @@ impl Gui {
         if let Some(defs) = &self.app.missions.defs {
             self.app.server.seasons_tick(defs, now);
         }
+        // the season running: your caravan's look is that season's
+        if let Some(season) = self.app.server.guild.season_key() {
+            self.app.profile.set_season(&season, now);
+        }
         self.app.server.watch(now);
         self.app.server.mates_tick(now);
         // gUPE trades: checked against the partner's report; the verdicts go into the runs

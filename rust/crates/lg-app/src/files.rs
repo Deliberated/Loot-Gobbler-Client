@@ -283,6 +283,18 @@ pub(crate) fn profile(p: &crate::profile::Profile) -> String {
         .int("updatedAt", p.updated_at)
         .raw("balloon", p.balloon.map(|b| b.to_string()))
         .raw("tether", p.tether.map(|b| b.to_string()))
+        .raw(
+            "looks",
+            (!p.looks.is_empty()).then(|| {
+                let mut o = Obj::new();
+                for (season, l) in &p.looks {
+                    let look =
+                        Obj::new().raw("balloon", l.balloon.map(|b| b.to_string())).raw("tether", l.tether.map(|t| t.to_string())).end();
+                    o = o.raw(season, Some(look));
+                }
+                o.end()
+            }),
+        )
         .raw("stSetsDone", p.st_sets_done.as_deref().map(gson_out::longs))
         .raw("exaltChanges", p.exalt_changes.as_ref().map(|c| array(c.iter().map(exalt_change))))
         .end()
