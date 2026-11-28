@@ -138,6 +138,8 @@ pub struct Caravan {
     pub range: String,
     /// The season running now (servers from before seasons: none, so all of it).
     pub season: CaravanSeason,
+    /// The animal pulling the guild's caravan (0 ox, 1 horse, 2 llama, 3 camel), as voted.
+    pub animal: i32,
     pub members: Vec<CaravanMember>,
 }
 
@@ -232,10 +234,37 @@ pub fn profile_of(j: &Json) -> MemberProfile {
     }
 }
 
+/// The guild's vote for the animal pulling its caravan (per battle pass): the one pulling now, the votes so far in
+/// the period running (ox, horse, llama, camel), yours, and when the period ends (0: not known yet).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AnimalVote {
+    pub animal: i32,
+    pub votes: [i64; 4],
+    pub mine: Option<i32>,
+    pub ends: i64,
+}
+
+pub fn animal_vote_of(j: &Json) -> AnimalVote {
+    let votes = match j.get("votes") {
+        Some(Json::Array(a)) => std::array::from_fn(|k| long(a.get(k))),
+        _ => [0; 4],
+    };
+    AnimalVote {
+        animal: int(j.get("animal"), 0),
+        votes,
+        mine: match j.get("mine") {
+            Some(Json::Number(_)) => Some(int(j.get("mine"), 0)),
+            _ => None,
+        },
+        ends: long(j.get("period").and_then(|p| p.get("end"))),
+    }
+}
+
 pub fn caravan_of(j: &Json) -> Caravan {
     Caravan {
         guild: text(j.get("guild")),
         range: text(j.get("range")),
+        animal: int(j.get("animal"), 0),
         season: match j.get("season") {
             Some(s @ Json::Object(_)) => CaravanSeason {
                 ids: list(s.get("ids"), |n| long(Some(n))),
@@ -886,6 +915,8 @@ pub struct GuildState {
     /// The server's last caravan to save (with whose it is), and whether it is new.
     pub caravan_saved: Option<String>,
     pub caravan_dirty: bool,
+    /// The vote for the caravan's animal, as last asked (None until then).
+    pub animal_vote: Option<AnimalVote>,
     /// The season end the caravan was asked again for (once it has passed: the new season's caravan).
     pub(crate) season_reload: i64,
     /// Your drops put onto your wagon that the server's answers do not have yet: (your id, name, the drop).
@@ -1121,6 +1152,14 @@ mod tests {
         assert_eq!((score(&data, &w, 1, "", 0), score(&data, &w, 1, "", -1)), (5.0, 5.0));
         assert_eq!((score(&data, &w, 2, "", 0), score(&data, &w, 2, "", 3)), (0.0, 6.0));
         assert_eq!(breakdown(&data, 1, "", 0)[2].1, "Cannot be enchanted (2.5)");
+    }
+
+    #[test]
+    fn reads_the_animal_vote() {
+        let j = lg_world::json::parse(r#"{"animal":3,"period":{"start":5,"end":99},"votes":[1,0,2,4],"mine":2}"#).expect("json");
+        assert_eq!(animal_vote_of(&j), AnimalVote { animal: 3, votes: [1, 0, 2, 4], mine: Some(2), ends: 99 });
+        let none = lg_world::json::parse(r#"{"animal":0,"period":{"start":0,"end":0},"votes":[0,0,0,0],"mine":null}"#).expect("json");
+        assert_eq!(animal_vote_of(&none).mine, None);
     }
 
     #[test]

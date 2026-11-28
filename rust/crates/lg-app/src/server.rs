@@ -1088,6 +1088,10 @@ impl Connection {
                     self.caravan_load();
                 }
             }
+            "animal" => {
+                self.guild.animal_vote = Some(crate::guild::animal_vote_of(&j));
+                self.guild.version += 1;
+            }
             "upe" => self.upe_done(Ok(crate::guild::upe_board_of(&j))),
             t if t.starts_with("gupe:") => self.gupe_done(t[5..].parse().unwrap_or(0), Some(crate::guild::guild_upe_of(&j))),
             "pg-caravan" | "pg-maps" | "pg-facts" => self.profile_guild_done(tag, Ok(j)),
@@ -1224,6 +1228,21 @@ impl Connection {
     }
 
     /// Java `CaravanView.load`: the guild's loot caravan (all time); asked while loading: once more afterwards.
+    /// The vote for the caravan's animal (the palette asks when it opens).
+    pub fn animal_load(&mut self) {
+        if self.user.is_some() && self.state == State::Online {
+            self.call("GET", "/guild/animal", None, "animal");
+        }
+    }
+
+    /// Your vote for the animal to pull the caravan next (0 ox, 1 horse, 2 llama, 3 camel).
+    pub fn animal_vote(&mut self, animal: i32) {
+        if self.user.is_some() && self.state == State::Online {
+            let body = crate::gson_out::Obj::new().int("animal", i64::from(animal)).end();
+            self.call("POST", "/guild/animal/vote", Some(body), "animal");
+        }
+    }
+
     pub fn caravan_load(&mut self) {
         if self.guild.caravan_loading {
             self.guild.caravan_again = true;

@@ -510,6 +510,7 @@ fn main() {
                 guild: "Gilded Goblins".into(),
                 range: "all".into(),
                 season: Default::default(),
+                animal: 0,
                 members: vec![
                     first,
                     member(2, "Valhirs", 30, 2, 90, 1),
@@ -518,6 +519,12 @@ fn main() {
                     member(5, "Orrbrix", 0, 9, 3, 4),
                 ],
             }));
+            // UI_SHOT_VOTE=1: the vote for the next animal open, some votes in it (yours for the llama)
+            if std::env::var("UI_SHOT_VOTE").is_ok_and(|v| v.trim() == "1") {
+                app.server.guild.animal_vote =
+                    Some(lg_app::guild::AnimalVote { animal: 0, votes: [1, 3, 2, 0], mine: Some(2), ends: now + 4 * 86_400_000 });
+                lg_ui::caravan::VOTE_PREVIEW.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             // UI_SHOT_CARAVAN_FROM=<data dir>: instead, the caravan and the guild's drop log kept in that folder, as the
             // app shows them at start (you: account 1)
             if let Ok(dir) = std::env::var("UI_SHOT_CARAVAN_FROM") {

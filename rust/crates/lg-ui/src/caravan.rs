@@ -343,6 +343,8 @@ pub struct CaravanView {
     palette: Option<egui::Pos2>,
     /// Your wagon clicked: its paints open there.
     paint_palette: Option<egui::Pos2>,
+    /// The draft animal clicked: the vote open there.
+    vote_palette: Option<egui::Pos2>,
     zoom_anchor: Option<egui::Vec2>,
     asked_at: i64,
     /// The first look after the app started: zoomed in on you (0 not yet, 1 zoomed, finding your wagon, 2 done), and
@@ -359,7 +361,11 @@ pub struct CaravanView {
 /// Mockups: the wheels in a style (0 four spokes, 1 six spokes, 2 a solid plank disc, 3 an iron rim with eight spokes)
 /// and the draft animal (0 ox, 1 horse, 2 llama, 3 camel).
 pub static WHEEL_STYLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-pub static ANIMAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub static ANIMAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
+/// Pictures: the vote for the next animal open (at the animal).
+pub static VOTE_PREVIEW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The draft animals, by the server's numbers.
+pub const ANIMALS: [&str; 4] = ["Ox", "Horse", "Llama", "Camel"];
 
 /// Mockup: the caravan's customization (a gear in the head opens it; nothing it picks is used yet).
 pub static CUSTOMIZE_MOCKUP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -555,6 +561,8 @@ fn block(painter: &egui::Painter, t: &T, x: f32, y: f32, w: f32, h: f32, fill: C
 /// What was drawn where: the wagons and walkers, the pile items.
 #[derive(Default)]
 struct Hits {
+    /// Where the draft animal is (none yet: nothing).
+    animal: Option<Rect>,
     members: Vec<(Rect, i64)>,
     /// The balloons' envelopes, by whose they are.
     balloons: Vec<(Rect, i64)>,
@@ -563,6 +571,8 @@ struct Hits {
 
 struct Scene<'a> {
     data: &'a GameData,
+    /// The guild's draft animal (0 ox, 1 horse, 2 llama, 3 camel).
+    animal: usize,
     weights: &'a lg_app::server::ScoreWeights,
     riders: Vec<&'a CaravanMember>,
     walkers: Vec<&'a CaravanMember>,
@@ -633,16 +643,27 @@ impl Scene<'_> {
         if up >= 1.0 { up } else { by_height.clamp(0.7, 1.0) }
     }
 
+    /// The guild's draft animal pulling (pictures may pick one).
     fn paint_ox(&self, p: &egui::Painter, t: &T, x: f32, ground: f32) {
-        match ANIMAL.load(std::sync::atomic::Ordering::Relaxed) {
-            1 => return self.paint_horse(p, t, x, ground),
-            2 => return self.paint_llama(p, t, x, ground),
-            3 => return self.paint_camel(p, t, x, ground),
-            _ => {}
+        let pick = ANIMAL.load(std::sync::atomic::Ordering::Relaxed);
+        let kind = if pick != usize::MAX { pick } else { self.animal };
+        Self::draw_animal(kind, self.phase, p, t, x, ground);
+    }
+
+    /// A draft animal (0 ox, 1 horse, 2 llama, 3 camel) at `x`, its feet on `ground`, at the animation's `phase`.
+    fn draw_animal(kind: usize, phase: f64, p: &egui::Painter, t: &T, x: f32, ground: f32) {
+        match kind {
+            1 => Self::paint_horse(phase, p, t, x, ground),
+            2 => Self::paint_llama(phase, p, t, x, ground),
+            3 => Self::paint_camel(phase, p, t, x, ground),
+            _ => Self::paint_plain_ox(phase, p, t, x, ground),
         }
-        let half = (self.phase as i64 / 4 % 2) as f32;
+    }
+
+    fn paint_plain_ox(phase: f64, p: &egui::Painter, t: &T, x: f32, ground: f32) {
+        let half = (phase as i64 / 4 % 2) as f32;
         let y = ground - 96.0 - half * 2.0;
-        let step = if self.phase as i64 / 4 % 2 == 0 { 3.0 } else { -3.0 };
+        let step = if phase as i64 / 4 % 2 == 0 { 3.0 } else { -3.0 };
         block(p, t, x + 22.0, y + 22.0, 76.0, 40.0, WOOD);
         block(p, t, x, y + 10.0, 30.0, 28.0, WOOD);
         p.rect_filled(t.r(x + 6.0, y + 18.0, 5.0, 5.0), 0.0, DARK);
@@ -711,12 +732,12 @@ impl Scene<'_> {
 
     /// Mockup: a horse pulling, facing left (its head at `x`): a round body, its neck curving up to the head, a mane
     /// along it, two legs as the ox's.
-    fn paint_horse(&self, p: &egui::Painter, t: &T, x: f32, ground: f32) {
+    fn paint_horse(phase: f64, p: &egui::Painter, t: &T, x: f32, ground: f32) {
         const COAT: Color32 = rgb(0x7A4A2A);
         const MANE: Color32 = rgb(0x2E1C12);
-        let half = (self.phase as i64 / 4 % 2) as f32;
+        let half = (phase as i64 / 4 % 2) as f32;
         let y = ground - 96.0 - half * 2.0;
-        let step = if self.phase as i64 / 4 % 2 == 0 { 3.0 } else { -3.0 };
+        let step = if phase as i64 / 4 % 2 == 0 { 3.0 } else { -3.0 };
         legs(p, t, x, y, step, COAT, MANE);
         // the neck: a smooth curve up and forward to the head, the mane on its back
         limb(p, t, &curve((x + 38.0, y + 38.0), (x + 22.0, y + 22.0), (x + 18.0, y + 6.0)), 18.0, COAT);
@@ -732,12 +753,12 @@ impl Scene<'_> {
     }
 
     /// Mockup: a llama pulling, facing left, its long neck curving up, its blanket in many colours; two legs.
-    fn paint_llama(&self, p: &egui::Painter, t: &T, x: f32, ground: f32) {
+    fn paint_llama(phase: f64, p: &egui::Painter, t: &T, x: f32, ground: f32) {
         const WOOL: Color32 = rgb(0xEDE2CC);
         const SHADE: Color32 = rgb(0xC9B898);
-        let half = (self.phase as i64 / 4 % 2) as f32;
+        let half = (phase as i64 / 4 % 2) as f32;
         let y = ground - 96.0 - half * 2.0;
-        let step = if self.phase as i64 / 4 % 2 == 0 { 3.0 } else { -3.0 };
+        let step = if phase as i64 / 4 % 2 == 0 { 3.0 } else { -3.0 };
         legs(p, t, x, y, step, SHADE, rgb(0x5A4A38));
         // the neck: long, up from the chest in a soft curve
         limb(p, t, &curve((x + 38.0, y + 40.0), (x + 22.0, y + 22.0), (x + 22.0, y - 4.0)), 18.0, WOOL);
@@ -764,12 +785,12 @@ impl Scene<'_> {
     }
 
     /// Mockup: a camel pulling, facing left, its round hump high, its neck dipping low and up to the head; two legs.
-    fn paint_camel(&self, p: &egui::Painter, t: &T, x: f32, ground: f32) {
+    fn paint_camel(phase: f64, p: &egui::Painter, t: &T, x: f32, ground: f32) {
         const SAND: Color32 = rgb(0xC9A06A);
         const SAND_DARK: Color32 = rgb(0x9A7448);
-        let half = (self.phase as i64 / 4 % 2) as f32;
+        let half = (phase as i64 / 4 % 2) as f32;
         let y = ground - 96.0 - half * 2.0;
-        let step = if self.phase as i64 / 4 % 2 == 0 { 3.0 } else { -3.0 };
+        let step = if phase as i64 / 4 % 2 == 0 { 3.0 } else { -3.0 };
         legs(p, t, x, y, step, SAND_DARK, rgb(0x5A4028));
         // the neck: forward and low from the chest, then up to the head
         limb(p, t, &curve((x + 36.0, y + 42.0), (x + 6.0, y + 46.0), (x + 6.0, y + 14.0)), 16.0, SAND);
@@ -1292,6 +1313,7 @@ pub fn small_wagon(
     let painter = ui.painter();
     let scene = Scene {
         data,
+        animal: 0,
         weights,
         riders: vec![m],
         walkers: Vec::new(),
@@ -1534,6 +1556,7 @@ impl CaravanView {
         let own_paint = c.app.profile.paint;
         let mut palette_at: Option<egui::Pos2> = None;
         let mut paint_at: Option<egui::Pos2> = None;
+        let mut vote_at: Option<egui::Pos2> = None;
         let (road_was, anchor) = (self.road, self.zoom_anchor);
         let mut road_now = None;
         let mut anchor_set: Option<egui::Vec2> = None;
@@ -1592,6 +1615,7 @@ impl CaravanView {
                     let walkers: Vec<&CaravanMember> = members.iter().copied().filter(|m| m.total < WALK_BELOW).collect();
                     let scene = Scene {
                         data,
+                        animal: caravan.map_or(0, |c| c.animal.clamp(0, 3) as usize),
                         weights,
                         riders,
                         walkers,
@@ -1691,6 +1715,7 @@ impl CaravanView {
                         }
                         let mut xx = PAD;
                         scene.paint_ox(&p2, &t, xx, ground);
+                        hits.animal = Some(t.r(xx - 10.0, ground - 126.0, OX_W + 10.0, 126.0));
                         xx += OX_W;
                         let plate_w =
                             scene.riders.iter().map(|m| jtext::width(&p2, &scene.plate(m), &text(19.0)) + 10.0).fold(0.0, f32::max);
@@ -1737,6 +1762,12 @@ impl CaravanView {
                                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                                 if resp.clone().on_hover_text("Click: pick your balloon's colour").clicked() {
                                     palette_at = Some(pos);
+                                }
+                            } else if hits.animal.is_some_and(|r| r.contains(pos)) {
+                                // the draft animal: click to vote for the next one
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                if resp.clone().on_hover_text("Click: vote for the animal to pull the caravan next").clicked() {
+                                    vote_at = Some(pos);
                                 }
                             } else if hits.members.iter().any(|h| h.1 == me && h.0.contains(pos)) {
                                 // your own wagon: click for its paint (and its card below)
@@ -1954,6 +1985,101 @@ impl CaravanView {
         }
         // the palette of balloon colours and tethers: one clicked is yours (synced with your profile); it stays open
         // until a click anywhere else
+        // pictures: the vote open
+        if VOTE_PREVIEW.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            self.vote_palette = Some(pos2(body.left() + 160.0, body.bottom() - 220.0));
+        }
+        // the vote for the next animal: the four with their votes so far, yours framed; open until a click elsewhere
+        if vote_at.is_some() {
+            self.vote_palette = vote_at;
+            self.palette = None;
+            self.paint_palette = None;
+            c.asks.push(Ask::Server(ServerAsk::AnimalLoad));
+        } else if let Some(at) = self.vote_palette {
+            let vote = guild.animal_vote.clone();
+            let pulling = caravan.map_or(0, |c| c.animal);
+            let phase = phase(ui);
+            let mut chosen = None;
+            let shown = egui::Area::new(egui::Id::unique("lg-animal-vote"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(at + vec2(16.0, -150.0))
+                .constrain(true)
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::new().fill(p.paper).stroke(Stroke::new(2.0, p.gold)).corner_radius(6.0).inner_margin(10.0).show(
+                        ui,
+                        |ui| {
+                            const TILE: f32 = 96.0;
+                            let w = 4.0 * TILE + 3.0 * 8.0;
+                            ui.label(egui::RichText::new("Vote for the next animal").font(text(18.0)).color(p.ink));
+                            let note = match &vote {
+                                None => "Asking the server...".to_string(),
+                                Some(v) if v.ends > 0 => {
+                                    let left = (v.ends - c.now).max(0) / 86_400_000;
+                                    format!("The most votes pull the caravan from the next battle pass on ({left} days left)")
+                                }
+                                Some(_) => "The most votes pull the caravan from the next battle pass on".to_string(),
+                            };
+                            ui.label(egui::RichText::new(note).font(text(15.0)).color(fixed::MUTED));
+                            ui.add_space(6.0);
+                            let (row, _) = ui.allocate_exact_size(vec2(w, TILE + 22.0), Sense::hover());
+                            for (k, name) in ANIMALS.iter().enumerate() {
+                                let tr = Rect::from_min_size(row.min + vec2(k as f32 * (TILE + 8.0), 0.0), vec2(TILE, TILE));
+                                let resp = ui
+                                    .interact(tr, ui.scope_id().with(("animal-vote", k)), Sense::click())
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .on_hover_text(format!("Vote for the {}", name.to_lowercase()));
+                                let painter = ui.painter().with_clip_rect(tr);
+                                painter.rect_filled(tr, 4.0, rgb(0x2A2418));
+                                // the animal, small, its feet near the tile's bottom
+                                let f = 0.62;
+                                let t = T { o: pos2(tr.left(), 0.0), start: 6.0, ground: 100.0, f, gy: tr.bottom() - 8.0 };
+                                Scene::draw_animal(k, phase, &painter, &t, PAD, 100.0);
+                                let mine = vote.as_ref().and_then(|v| v.mine) == Some(k as i32);
+                                let ring = if mine {
+                                    Stroke::new(3.0, p.gold)
+                                } else if resp.hovered() {
+                                    Stroke::new(2.0, p.ink)
+                                } else {
+                                    Stroke::new(1.0, Color32::from_black_alpha(140))
+                                };
+                                ui.painter().rect_stroke(tr, 4.0, ring, StrokeKind::Outside);
+                                let n = vote.as_ref().map_or(0, |v| v.votes[k]);
+                                let label = if k as i32 == pulling { format!("{name} (now)") } else { name.to_string() };
+                                jtext::draw(
+                                    ui.painter(),
+                                    pos2(tr.center().x, tr.bottom() + 4.0),
+                                    Align2::CENTER_TOP,
+                                    &label,
+                                    &text(15.0),
+                                    p.ink,
+                                );
+                                let badge = format!("{n}");
+                                let br = Rect::from_min_size(pos2(tr.right() - 26.0, tr.top() + 4.0), vec2(22.0, 18.0));
+                                ui.painter().rect_filled(br, 4.0, if n > 0 { p.gold } else { Color32::from_black_alpha(120) });
+                                jtext::draw(
+                                    ui.painter(),
+                                    br.center(),
+                                    Align2::CENTER_CENTER,
+                                    &badge,
+                                    &text(15.0),
+                                    if n > 0 { p.on_accent } else { p.ink_muted },
+                                );
+                                if resp.clicked() {
+                                    chosen = Some(k as i32);
+                                }
+                            }
+                        },
+                    );
+                });
+            if phase.fract() >= 0.0 {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(70));
+            }
+            if let Some(k) = chosen {
+                c.asks.push(Ask::Server(ServerAsk::AnimalVote(k)));
+            } else if ui.input(|i| i.pointer.any_click() && i.pointer.interact_pos().is_some_and(|q| !shown.response.rect.contains(q))) {
+                self.vote_palette = None;
+            }
+        }
         // the wagon's paints: one clicked is yours (this season's, synced); open until a click anywhere else
         if paint_at.is_some() {
             self.paint_palette = paint_at;

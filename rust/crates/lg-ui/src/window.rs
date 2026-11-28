@@ -126,6 +126,9 @@ pub enum ServerAsk {
     GuildRefresh,
     /// The loot caravan again (the minute's check while it is shown, a click on Refresh).
     CaravanLoad,
+    /// The vote for the caravan's animal; your vote (0-3).
+    AnimalLoad,
+    AnimalVote(i32),
     /// The quest maps again.
     MapsLoad,
     /// The Profile's guild card again.

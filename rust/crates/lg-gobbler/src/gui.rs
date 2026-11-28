@@ -623,6 +623,8 @@ impl Gui {
             S::RunLooks(d, start, dur) => server.run_looks(&d, start, dur),
             S::RetryLooks(key) => server.retry_looks(&key),
             S::CaravanLoad => server.caravan_load(),
+            S::AnimalLoad => server.animal_load(),
+            S::AnimalVote(k) => server.animal_vote(k),
             S::MapsLoad => server.maps_load(),
             S::ProfileGuildLoad => server.profile_guild_load(),
             S::OpenMember(id) => server.open_member(id),
