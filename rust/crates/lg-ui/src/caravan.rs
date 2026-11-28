@@ -35,7 +35,7 @@ const POLL_MS: i64 = 60_000;
 /// road.
 const STREET: f32 = 140.0;
 const SKY_ROOM: f32 = 180.0;
-const GROUND_ROOM: f32 = 40.0;
+const GROUND_ROOM: f32 = 110.0;
 const GROUND: Color32 = rgb(0x4A3522);
 /// How many rows of items a wagon is piled up to: then they go up onto a hot air balloon tied to it (its driver
 /// riding up there with them), and the wagon fills up again below, wider now that its seat is free; and so on.
@@ -1012,6 +1012,9 @@ impl Scene<'_> {
         }
         // the bed (in the member's paint) with the score plate and the name
         let (wood, wood_dark) = self.wood(m);
+        // the name light on a dark paint, so it reads
+        let luma = 0.299 * f32::from(wood.r()) + 0.587 * f32::from(wood.g()) + 0.114 * f32::from(wood.b());
+        let name_ink = if luma < 105.0 { BONE } else { DARK };
         block(p, t, x, bed_y, WAGON_W, BED_H, wood);
         p.rect_filled(t.r(x + 3.0, bed_y + BED_H - 9.0, WAGON_W - 6.0, 6.0), 0.0, wood_dark);
         let pf = text(19.0);
@@ -1023,7 +1026,7 @@ impl Scene<'_> {
                 name.pop();
             }
             let name: String = name.into_iter().collect();
-            jtext::draw(p, t.p(x + WAGON_W / 2.0, bed_y + 15.5), Align2::CENTER_CENTER, &name, &sf, DARK);
+            jtext::draw(p, t.p(x + WAGON_W / 2.0, bed_y + 15.5), Align2::CENTER_CENTER, &name, &sf, name_ink);
             Self::wheel(self.phase, self.wheels_of(m), p, t, x + 15.0 + 19.0, ground - 19.0);
             Self::wheel(self.phase, self.wheels_of(m), p, t, x + WAGON_W - 15.0 - 19.0, ground - 19.0);
             hits.members.push((t.r(x, bed_y, WAGON_W, ground - bed_y), m.id));
@@ -1046,7 +1049,7 @@ impl Scene<'_> {
             name.pop();
         }
         let name: String = name.into_iter().collect();
-        jtext::draw(p, t.p(x + rw + 10.0 + free / 2.0, bed_y + 15.5), Align2::CENTER_CENTER, &name, &sf, DARK);
+        jtext::draw(p, t.p(x + rw + 10.0 + free / 2.0, bed_y + 15.5), Align2::CENTER_CENTER, &name, &sf, name_ink);
         if m.id == self.picked {
             p.rect_stroke(
                 t.r(x - 3.0, bed_y - 3.0, WAGON_W + 5.0, BED_H + 5.0),
@@ -1251,7 +1254,8 @@ impl Scene<'_> {
         self.driver(ui, icons, p, m, t.r(bx + 6.0, by - RIDER + 9.0 + bob, RIDER, RIDER), Color32::WHITE);
         // the deck: planks over a beam, a post at each end
         block(p, t, bx + 12.0, by + PLATFORM_H - 3.0, plat_w - 24.0, 7.0, WOOD_DARK);
-        block(p, t, bx, by, plat_w, PLATFORM_H, self.wood(m).0);
+        // the balloon's deck in its own wood (not the wagon's paint)
+        block(p, t, bx, by, plat_w, PLATFORM_H, WOOD);
         let mut px = bx + 22.0;
         while px < bx + plat_w - 6.0 {
             p.rect_filled(t.r(px, by + 3.0, 2.0, PLATFORM_H - 6.0), 0.0, WOOD_DARK);

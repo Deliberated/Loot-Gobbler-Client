@@ -4,6 +4,11 @@ v0.0.10:
 - The country now drifts past the caravan the right way, backwards as it travels
 - Bigger bushes in front, now and then hiding a wheel
 - The stars stay behind the trees
+- More ground below the road
+
+**Your wagon:** 
+- On a dark paint the name is written light, so it reads
+- The balloon's deck keeps its own wood, whatever the wagon's paint
 
 **Clicks:** 
 - Only the wagons and your balloon react to clicks (and the animal, for its vote); the items on the piles show their tips only
