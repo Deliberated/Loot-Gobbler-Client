@@ -31,6 +31,8 @@ pub enum Ask {
     BalloonTether(i32),
     /// Your wagon's paint picked (0-5).
     WagonPaint(i32),
+    /// Your wagon's wheels picked (0-3).
+    WagonWheels(i32),
     /// Nothing (what a message's button asks).
     Nothing,
     /// Play a sound: a bundled file ("pm.wav"), "item:<setting key>" or "startup:<id>" (Settings' previews).

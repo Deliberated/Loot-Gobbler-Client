@@ -7,6 +7,8 @@ pub struct Look {
     pub tether: Option<i32>,
     /// The wagon's paint (0-5); None: the first (oak).
     pub paint: Option<i32>,
+    /// The wagon's wheels (0-3); None: the first (four spokes).
+    pub wheels: Option<i32>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -28,6 +30,8 @@ pub struct Profile {
     pub tether: Option<i32>,
     /// Your wagon's paint (0-5); None: the first (oak).
     pub paint: Option<i32>,
+    /// Your wagon's wheels (0-3); None: the first (four spokes).
+    pub wheels: Option<i32>,
     /// Your caravan's look in each season (by the game's season id), kept: a new season starts with the latest one's
     /// look, and changing it then changes only the new season's (the earlier ones stay, for their library).
     /// `balloon` and `tether` are the current season's.
@@ -70,12 +74,14 @@ impl Profile {
             p.balloon = gson::int(v.get("balloon")).ok().flatten();
             p.tether = gson::int(v.get("tether")).ok().flatten();
             p.paint = gson::int(v.get("paint")).ok().flatten();
+            p.wheels = gson::int(v.get("wheels")).ok().flatten();
             if let Some(Json::Object(seasons)) = v.get("looks") {
                 for (k, l) in seasons {
                     let look = Look {
                         balloon: gson::int(l.get("balloon")).ok().flatten(),
                         tether: gson::int(l.get("tether")).ok().flatten(),
                         paint: gson::int(l.get("paint")).ok().flatten(),
+                        wheels: gson::int(l.get("wheels")).ok().flatten(),
                     };
                     p.looks.insert(k.clone(), look);
                 }
@@ -128,10 +134,26 @@ impl Profile {
         self.dirty = true;
     }
 
+    /// The look as it is now.
+    fn look(&self) -> Look {
+        Look { balloon: self.balloon, tether: self.tether, paint: self.paint, wheels: self.wheels }
+    }
+
+    /// Your wagon's wheels picked: synced with the profile (this season's).
+    pub fn set_wheels(&mut self, wheels: i32, now: i64) {
+        if self.wheels == Some(wheels) {
+            return;
+        }
+        self.wheels = Some(wheels);
+        self.keep_look();
+        self.updated_at = now;
+        self.dirty = true;
+    }
+
     /// The current look kept as this season's (the earlier seasons' stay as they were).
     fn keep_look(&mut self) {
         if !self.season.is_empty() {
-            self.looks.insert(self.season.clone(), Look { balloon: self.balloon, tether: self.tether, paint: self.paint });
+            self.looks.insert(self.season.clone(), self.look());
         }
     }
 
@@ -155,17 +177,18 @@ impl Profile {
                     .filter(|(k, _)| order(k) < order(season))
                     .max_by_key(|(k, _)| order(k))
                     .map(|(_, l)| l.clone())
-                    .unwrap_or(Look { balloon: self.balloon, tether: self.tether, paint: self.paint });
+                    .unwrap_or_else(|| self.look());
                 self.looks.insert(season.to_string(), inherited.clone());
                 self.updated_at = now;
                 self.dirty = true;
                 inherited
             }
         };
-        if look.balloon != self.balloon || look.tether != self.tether || look.paint != self.paint {
+        if look != self.look() {
             self.balloon = look.balloon;
             self.tether = look.tether;
             self.paint = look.paint;
+            self.wheels = look.wheels;
             self.updated_at = now;
             self.dirty = true;
         }
@@ -297,7 +320,9 @@ mod season_look_tests {
         assert_eq!((p.looks["58"].tether, p.looks["58"].balloon.is_some()), (Some(4), true));
         // the wagon's paint too: this season's only
         p.set_paint(3, 6);
+        p.set_wheels(2, 6);
         assert_eq!((p.looks["58"].paint, p.looks["55"].paint), (Some(3), None));
+        assert_eq!((p.looks["58"].wheels, p.looks["55"].wheels), (Some(2), None));
         // back in season 55 (another PC's clock): its own look
         p.set_season("55", 7);
         assert_eq!((p.tether, p.paint), (Some(2), None));

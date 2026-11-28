@@ -130,6 +130,8 @@ pub struct CaravanMember {
     pub tether: Option<i32>,
     /// Their wagon's paint (0-5), if they picked one.
     pub paint: Option<i32>,
+    /// Their wagon's wheels (0-3), if they picked them.
+    pub wheels: Option<i32>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -311,6 +313,10 @@ pub fn caravan_of(j: &Json) -> Caravan {
             },
             paint: match m.get("paint") {
                 Some(Json::Number(_)) => Some(int(m.get("paint"), 0)),
+                _ => None,
+            },
+            wheels: match m.get("wheels") {
+                Some(Json::Number(_)) => Some(int(m.get("wheels"), 0)),
                 _ => None,
             },
         }),

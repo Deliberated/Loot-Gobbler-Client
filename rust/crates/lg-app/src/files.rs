@@ -284,6 +284,7 @@ pub(crate) fn profile(p: &crate::profile::Profile) -> String {
         .raw("balloon", p.balloon.map(|b| b.to_string()))
         .raw("tether", p.tether.map(|b| b.to_string()))
         .raw("paint", p.paint.map(|b| b.to_string()))
+        .raw("wheels", p.wheels.map(|b| b.to_string()))
         .raw(
             "looks",
             (!p.looks.is_empty()).then(|| {
@@ -293,6 +294,7 @@ pub(crate) fn profile(p: &crate::profile::Profile) -> String {
                         .raw("balloon", l.balloon.map(|b| b.to_string()))
                         .raw("tether", l.tether.map(|t| t.to_string()))
                         .raw("paint", l.paint.map(|t| t.to_string()))
+                        .raw("wheels", l.wheels.map(|t| t.to_string()))
                         .end();
                     o = o.raw(season, Some(look));
                 }

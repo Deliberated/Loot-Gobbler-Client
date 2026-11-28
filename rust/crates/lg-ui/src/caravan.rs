@@ -366,7 +366,9 @@ pub struct CaravanView {
 
 /// Mockups: the wheels in a style (0 four spokes, 1 six spokes, 2 a solid plank disc, 3 an iron rim with eight spokes)
 /// and the draft animal (0 ox, 1 horse, 2 llama, 3 camel).
-pub static WHEEL_STYLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub static WHEEL_STYLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
+/// The wheels a player picks from (by their numbers).
+pub const WHEELS: [&str; 4] = ["Four spokes", "Six spokes", "Plank disc", "Iron rim"];
 pub static ANIMAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
 /// Pictures: the vote for the next animal open (at the animal).
 pub static VOTE_PREVIEW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -590,6 +592,7 @@ struct Scene<'a> {
     own_balloon: Option<i32>,
     own_tether: Option<i32>,
     own_paint: Option<i32>,
+    own_wheels: Option<i32>,
     gold: Color32,
     gold_hover: Color32,
     /// The Profile's own wagon: no score plate, the name in the middle.
@@ -670,20 +673,32 @@ impl Scene<'_> {
         let half = (phase as i64 / 4 % 2) as f32;
         let y = ground - 96.0 - half * 2.0;
         let step = if phase as i64 / 4 % 2 == 0 { 3.0 } else { -3.0 };
-        block(p, t, x + 22.0, y + 22.0, 76.0, 40.0, WOOD);
-        block(p, t, x, y + 10.0, 30.0, 28.0, WOOD);
+        // round as the other animals: its body, its head with curved horns, its two legs and blanket
+        block(p, t, x + 30.0 + step, y + 58.0, 10.0, 34.0, WOOD_DARK);
+        block(p, t, x + 80.0 - step, y + 58.0, 10.0, 34.0, WOOD_DARK);
+        rblock(p, t, x + 20.0, y + 20.0, 80.0, 44.0, 18.0, WOOD);
+        limb(p, t, &curve((x + 6.0, y + 12.0), (x - 2.0, y + 4.0), (x + 2.0, y - 4.0)), 4.0, BONE);
+        limb(p, t, &curve((x + 24.0, y + 12.0), (x + 32.0, y + 4.0), (x + 28.0, y - 4.0)), 4.0, BONE);
+        rblock(p, t, x - 2.0, y + 8.0, 34.0, 30.0, 12.0, WOOD);
         p.rect_filled(t.r(x + 6.0, y + 18.0, 5.0, 5.0), 0.0, DARK);
-        block(p, t, x + 4.0, y + 2.0, 6.0, 10.0, BONE);
-        block(p, t, x + 20.0, y + 2.0, 6.0, 10.0, BONE);
-        block(p, t, x + 30.0 + step, y + 62.0, 10.0, 30.0, WOOD_DARK);
-        block(p, t, x + 80.0 - step, y + 62.0, 10.0, 30.0, WOOD_DARK);
-        block(p, t, x + 38.0, y + 18.0, 40.0, 10.0, BLANKET);
+        rblock(p, t, x + 40.0, y + 15.0, 40.0, 11.0, 4.0, BLANKET);
         harness(p, t, (x + 98.0, y + 42.0), x, ground);
     }
 
-    fn wheel(&self, p: &egui::Painter, t: &T, cx: f32, cy: f32) {
+    /// A member's wheels (yours as picked here; pictures may pick one for all).
+    fn wheels_of(&self, m: &CaravanMember) -> usize {
+        let pick = WHEEL_STYLE.load(std::sync::atomic::Ordering::Relaxed);
+        if pick != usize::MAX {
+            return pick;
+        }
+        let picked = if m.id == self.me { self.own_wheels.or(m.wheels) } else { m.wheels };
+        picked.map_or(0, |w| w.clamp(0, WHEELS.len() as i32 - 1) as usize)
+    }
+
+    /// A wheel in a style, its middle at (cx, cy), turning with the animation's `phase`.
+    fn wheel(phase: f64, style: usize, p: &egui::Painter, t: &T, cx: f32, cy: f32) {
         let c = t.p(cx, cy);
-        let a = -self.phase * 0.18;
+        let a = -phase * 0.18;
         // spokes turning: `n` across the wheel (each a line through the middle), `len` out from it
         let spokes = |n: usize, len: f32, w: f32, col: Color32| {
             for i in 0..n {
@@ -692,7 +707,7 @@ impl Scene<'_> {
                 p.line_segment([t.p(cx - dx, cy - dy), t.p(cx + dx, cy + dy)], Stroke::new(w * t.f, col));
             }
         };
-        match WHEEL_STYLE.load(std::sync::atomic::Ordering::Relaxed) {
+        match style {
             1 => {
                 // six thin spokes and a hub
                 p.circle_filled(c, 19.0 * t.f, WOOD_DARK);
@@ -1009,8 +1024,8 @@ impl Scene<'_> {
             }
             let name: String = name.into_iter().collect();
             jtext::draw(p, t.p(x + WAGON_W / 2.0, bed_y + 15.5), Align2::CENTER_CENTER, &name, &sf, DARK);
-            self.wheel(p, t, x + 15.0 + 19.0, ground - 19.0);
-            self.wheel(p, t, x + WAGON_W - 15.0 - 19.0, ground - 19.0);
+            Self::wheel(self.phase, self.wheels_of(m), p, t, x + 15.0 + 19.0, ground - 19.0);
+            Self::wheel(self.phase, self.wheels_of(m), p, t, x + WAGON_W - 15.0 - 19.0, ground - 19.0);
             hits.members.push((t.r(x, top, WAGON_W, ground - top), m.id));
             return;
         }
@@ -1040,8 +1055,8 @@ impl Scene<'_> {
                 StrokeKind::Middle,
             );
         }
-        self.wheel(p, t, x + 15.0 + 19.0, ground - 19.0);
-        self.wheel(p, t, x + WAGON_W - 15.0 - 19.0, ground - 19.0);
+        Self::wheel(self.phase, self.wheels_of(m), p, t, x + 15.0 + 19.0, ground - 19.0);
+        Self::wheel(self.phase, self.wheels_of(m), p, t, x + WAGON_W - 15.0 - 19.0, ground - 19.0);
         hits.members.push((t.r(x, top, WAGON_W, ground - top), m.id));
     }
 
@@ -1329,6 +1344,7 @@ pub fn small_wagon(
         own_balloon: None,
         own_tether: None,
         own_paint: None,
+        own_wheels: None,
         gold,
         gold_hover: gold,
         small: true,
@@ -1560,6 +1576,7 @@ impl CaravanView {
         let own_colour = c.app.profile.balloon;
         let own_tether = c.app.profile.tether;
         let own_paint = c.app.profile.paint;
+        let own_wheels = c.app.profile.wheels;
         let mut palette_at: Option<egui::Pos2> = None;
         let mut paint_at: Option<egui::Pos2> = None;
         let mut vote_at: Option<egui::Pos2> = None;
@@ -1631,6 +1648,7 @@ impl CaravanView {
                         own_balloon: own_colour,
                         own_tether,
                         own_paint,
+                        own_wheels,
                         gold: p.gold,
                         gold_hover: p.gold_hover,
                         small: false,
@@ -1702,13 +1720,14 @@ impl CaravanView {
                         if extra > 0.0 {
                             p2.rect_filled(Rect::from_min_size(sr.min, vec2(sw, extra)), 0.0, light.sky);
                         }
+                        // how far along the way (as the road's dashes)
+                        let dist = (scene.phase * 2.0) as f32;
                         crate::guild::backdrop_lit(&p2, land, scene.phase, 1.0, false, light.sky, light.night, |p| {
                             if crate::scenery::on() {
                                 crate::scenery::sun(p, land, &light);
+                                crate::scenery::clouds(p, land, dist, &light);
                             }
                         });
-                        // the country passing by behind (as far along as the road's dashes)
-                        let dist = (scene.phase * 2.0) as f32;
                         if crate::scenery::on() {
                             crate::scenery::back(&p2, land, dist, &light);
                         }
@@ -1788,7 +1807,7 @@ impl CaravanView {
                             } else if hits.members.iter().any(|h| h.1 == me && h.0.contains(pos)) {
                                 // your own wagon: click for its paint (and its card below)
                                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                                if resp.clone().on_hover_text("Click: paint your wagon").clicked() {
+                                if resp.clone().on_hover_text("Click: your wagon's paint and wheels").clicked() {
                                     picked = me;
                                     paint_at = Some(pos);
                                 }
@@ -2102,6 +2121,8 @@ impl CaravanView {
             self.palette = None;
         } else if let Some(at) = self.paint_palette {
             let mut chosen = None;
+            let mut chosen_wheels = None;
+            let wheel_phase = phase(ui);
             let shown = egui::Area::new(egui::Id::unique("lg-wagon-paint"))
                 .order(egui::Order::Foreground)
                 .fixed_pos(at + vec2(12.0, -80.0))
@@ -2111,6 +2132,7 @@ impl CaravanView {
                         ui,
                         |ui| {
                             ui.label(egui::RichText::new("Your wagon").font(text(18.0)).color(p.ink));
+                            let full = PAINTS.len() as f32 * 40.0 - 6.0;
                             ui.add_space(6.0);
                             let (row, _) = ui.allocate_exact_size(vec2(PAINTS.len() as f32 * 40.0 - 6.0, 34.0), Sense::hover());
                             for (i, (name, col)) in PAINTS.iter().enumerate() {
@@ -2140,10 +2162,42 @@ impl CaravanView {
                                     chosen = Some(i as i32);
                                 }
                             }
+                            // its wheels: the four drawn, turning
+                            ui.add_space(8.0);
+                            ui.label(egui::RichText::new("Wheels").font(text(18.0)).color(p.ink));
+                            ui.add_space(6.0);
+                            let cell = (full - 3.0 * 6.0) / 4.0;
+                            let (row, _) = ui.allocate_exact_size(vec2(full, cell), Sense::hover());
+                            for (k, name) in WHEELS.iter().enumerate() {
+                                let r = Rect::from_min_size(row.min + vec2(k as f32 * (cell + 6.0), 0.0), vec2(cell, cell));
+                                let resp = ui
+                                    .interact(r, ui.scope_id().with(("wagon-wheels", k)), Sense::click())
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .on_hover_text(*name);
+                                ui.painter().rect_filled(r, 4.0, rgb(0x2A2418));
+                                let f = (cell - 8.0) / 40.0;
+                                let t = T { o: pos2(r.center().x, 0.0), start: 0.0, ground: 0.0, f, gy: r.center().y };
+                                Scene::wheel(wheel_phase, k, ui.painter(), &t, PAD, 0.0);
+                                let on = own_wheels.unwrap_or(0) == k as i32;
+                                let ring = if on {
+                                    Stroke::new(3.0, p.gold)
+                                } else if resp.hovered() {
+                                    Stroke::new(2.0, p.ink)
+                                } else {
+                                    Stroke::new(1.0, Color32::from_black_alpha(140))
+                                };
+                                ui.painter().rect_stroke(r, 4.0, ring, StrokeKind::Outside);
+                                if resp.clicked() {
+                                    chosen_wheels = Some(k as i32);
+                                }
+                            }
                         },
                     );
                 });
-            if let Some(k) = chosen {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(70));
+            if let Some(k) = chosen_wheels {
+                c.asks.push(Ask::WagonWheels(k));
+            } else if let Some(k) = chosen {
                 c.asks.push(Ask::WagonPaint(k));
             } else if ui.input(|i| i.pointer.any_click() && i.pointer.interact_pos().is_some_and(|q| !shown.response.rect.contains(q))) {
                 self.paint_palette = None;

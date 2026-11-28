@@ -124,6 +124,46 @@ pub fn sun(p: &egui::Painter, r: Rect, l: &Light) {
     p.circle_filled(pos2(x, y), 22.0, c);
 }
 
+/// The day's clouds, far away and slow, behind the hills: white puffs of all sizes, fading out at dusk.
+pub fn clouds(p: &egui::Painter, r: Rect, dist: f32, l: &Light) {
+    let day = 1.0 - l.night;
+    if day <= 0.02 {
+        return;
+    }
+    const SPEED: f32 = 0.12;
+    const CHUNK: f32 = 300.0;
+    let from = dist * SPEED;
+    let first = ((from - 200.0) / CHUNK).floor() as i64;
+    let last = ((from + r.width() + 200.0) / CHUNK).ceil() as i64;
+    let white = mix(Color32::WHITE, GLOW_SKY, l.glow * 0.5);
+    for c in first..=last {
+        let mut rnd = lg_app::java::JavaRandom::new(c.wrapping_mul(97_531) ^ 0xC10D);
+        if rnd.next_int(5) < 2 {
+            continue;
+        }
+        let x = r.left() + c as f32 * CHUNK + rnd.next_int(CHUNK as i32) as f32 - from;
+        let y = r.top() + ROAD_TOP - 150.0 - rnd.next_int(170) as f32;
+        let size = 18.0 + rnd.next_int(26) as f32;
+        let puffs = 3 + rnd.next_int(3);
+        let shade = white.gamma_multiply(0.85 * day);
+        let body = white.gamma_multiply(day);
+        // a flat bottom, puffs on top: a shade below, the white over it
+        for (col, dy) in [(mix(white, rgb(0x9AB0C8), 0.5).gamma_multiply(0.7 * day), 4.0), (shade, 1.0), (body, 0.0)] {
+            for k in 0..puffs {
+                let fx = (k as f32 - (puffs - 1) as f32 / 2.0) * size * 0.9;
+                let rr = size * (0.75 + 0.35 * ((k * 7 + c as i32).rem_euclid(3)) as f32 / 2.0);
+                p.circle_filled(pos2(x + fx, y + dy - rr * 0.35), rr, col);
+            }
+            let w = size * 0.9 * puffs as f32;
+            p.rect_filled(
+                Rect::from_min_max(pos2(x - w / 2.0, y + dy - size * 0.4), pos2(x + w / 2.0, y + dy + size * 0.35)),
+                size * 0.35,
+                col,
+            );
+        }
+    }
+}
+
 /// What passes behind the caravan, after the hills: the far trees (or cacti and rocks), and the road in its
 /// country's colour with its dashes. `dist`: how far along the way (road pixels).
 pub fn back(p: &egui::Painter, r: Rect, dist: f32, l: &Light) {
@@ -146,7 +186,9 @@ pub fn back(p: &egui::Painter, r: Rect, dist: f32, l: &Light) {
         };
         for _ in 0..n {
             let x = r.left() + base + rnd.next_int(CHUNK as i32) as f32 - from;
-            let size = 0.6 + rnd.next_int(100) as f32 / 100.0 * 0.8;
+            // all heights: most smaller, some towering
+            let r = rnd.next_int(1000) as f32 / 1000.0;
+            let size = 0.4 + 1.5 * r * r;
             let kind = rnd.next_int(10);
             match biome {
                 Biome::Forest if kind < 6 => pine(p, pos2(x, horizon + 2.0), 115.0 * size, l),
