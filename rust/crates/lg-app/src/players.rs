@@ -53,9 +53,10 @@ impl crate::App {
         };
     }
 
-    /// The game server packets come from or go to (the live capture's).
-    pub fn game_server(&mut self, ip: [u8; 4]) {
-        if self.env.server_seen(ip) && self.env.env != crate::environment::Env::Unknown {
+    /// The game server packets come from or go to (the live capture's), and the game client talking to it if known.
+    pub fn game_server(&mut self, ip: [u8; 4], client: Option<crate::environment::Env>) {
+        let was = self.env.env;
+        if self.env.server_seen(ip, client) || self.env.env != was {
             self.log_env();
         }
     }
@@ -75,7 +76,7 @@ impl crate::App {
         let what = match self.env.env {
             crate::environment::Env::Production => "the live game",
             crate::environment::Env::Testing => "the testing game: nothing is tracked there",
-            crate::environment::Env::Unknown => "in neither of the game's server lists: tracked as the live game",
+            crate::environment::Env::Unknown => "not known which game: tracked as the live game",
         };
         crate::applog::line("app", &format!("game server {}: {what}", self.env.server_text()));
     }

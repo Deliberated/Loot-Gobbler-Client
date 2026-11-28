@@ -1,11 +1,13 @@
-//! Which game you play on: the live game (production) or the testing one, told by the game server's address. The
-//! game servers of each are listed by their sites (`account/servers`, asked with your login token); a server in
-//! neither list is not known (and played as the live game).
+//! Which game you play on: the live game (production) or the testing one. Told first by the game client talking
+//! to the server (the launcher keeps the two in folders of their own), else by the game server's address: each
+//! site lists its game servers (`account/servers`, asked with your login token). A server known neither way (a
+//! realm, whose servers are not listed) is the game of the server before it; at the very start, not known (and
+//! played as the live game).
 //!
 //! On the testing game nothing is tracked for now: anything can be summoned there. What it plays is still told
 //! apart, so it may get records of its own later.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::ToSocketAddrs;
 
 /// Asked again at most this often while a server stays unknown.
@@ -15,7 +17,7 @@ const GAME_PORT: u16 = 2050;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Env {
-    /// Not in either list (yet): played as the live game.
+    /// Not known: played as the live game.
     #[default]
     Unknown,
     Production,
@@ -30,21 +32,27 @@ pub struct Environment {
     pub env: Env,
     production: BTreeSet<[u8; 4]>,
     testing: BTreeSet<[u8; 4]>,
+    /// The servers whose game client was seen, and which game it was.
+    clients: BTreeMap<[u8; 4], Env>,
     asked_at: Option<i64>,
 }
 
 impl Environment {
-    /// Packets to or from a game server. True when it is another one than before.
-    pub fn server_seen(&mut self, ip: [u8; 4]) -> bool {
+    /// Packets to or from a game server, by the game client (if known). True when it is another server than before.
+    pub fn server_seen(&mut self, ip: [u8; 4], client: Option<Env>) -> bool {
+        if let Some(c) = client {
+            self.clients.insert(ip, c);
+        }
         if self.server == Some(ip) {
+            self.env = self.judge(self.env);
             return false;
         }
         self.server = Some(ip);
-        self.env = self.judge();
+        self.env = self.judge(self.env);
         true
     }
 
-    /// Whether the lists should be asked for (the server played on is in neither, and they were not asked lately).
+    /// Whether the lists should be asked for (the server played on is not known, and they were not asked lately).
     pub fn wants_lists(&self, now: i64) -> bool {
         self.server.is_some() && self.env == Env::Unknown && self.asked_at.is_none_or(|a| now - a >= ASK_EVERY_MS)
     }
@@ -60,14 +68,20 @@ impl Environment {
         }
         // a server in both: the live game's
         self.testing.retain(|a| !self.production.contains(a));
-        self.env = self.judge();
+        self.env = self.judge(self.env);
     }
 
-    fn judge(&self) -> Env {
-        match self.server {
-            Some(s) if self.production.contains(&s) => Env::Production,
-            Some(s) if self.testing.contains(&s) => Env::Testing,
-            _ => Env::Unknown,
+    /// The server's game: by its client, its site's list, else the game before.
+    fn judge(&self, before: Env) -> Env {
+        let Some(s) = self.server else { return Env::Unknown };
+        if let Some(c) = self.clients.get(&s) {
+            *c
+        } else if self.production.contains(&s) {
+            Env::Production
+        } else if self.testing.contains(&s) {
+            Env::Testing
+        } else {
+            before
         }
     }
 
@@ -122,18 +136,36 @@ mod tests {
     fn tells_the_games_apart() {
         let mut e = Environment::default();
         assert!(!e.wants_lists(0), "no server yet");
-        e.server_seen([10, 9, 0, 1]);
+        e.server_seen([10, 9, 0, 1], None);
         assert_eq!(e.env, Env::Unknown);
         assert!(e.wants_lists(0));
         e.lists(Some(LIVE), Some(TEST), 0);
         assert!(e.testing());
         assert!(!e.wants_lists(1));
-        // back on a live server: known at once
-        assert!(e.server_seen([10, 0, 0, 2]));
+        // a realm (in no list): still the testing game
+        assert!(e.server_seen([10, 9, 7, 7], None));
+        assert!(e.testing());
+        // back on a live server: known at once, and its realms with it
+        assert!(e.server_seen([10, 0, 0, 2], None));
         assert_eq!(e.env, Env::Production);
-        // a server in neither: asked again only after a while
-        e.server_seen([10, 5, 5, 5]);
-        assert!(!e.wants_lists(60_000));
-        assert!(e.wants_lists(ASK_EVERY_MS));
+        e.server_seen([10, 5, 5, 5], None);
+        assert_eq!(e.env, Env::Production);
+    }
+
+    #[test]
+    fn the_client_tells_first() {
+        let mut e = Environment::default();
+        e.server_seen([10, 0, 0, 1], None);
+        e.lists(Some(LIVE), None, 0);
+        assert_eq!(e.env, Env::Production);
+        // the testing client on it after all
+        assert!(!e.server_seen([10, 0, 0, 1], Some(Env::Testing)));
+        assert!(e.testing());
+        // nothing known at the start: not known, asked for
+        let mut f = Environment::default();
+        f.server_seen([10, 5, 5, 5], None);
+        assert!(f.wants_lists(0) && !f.testing());
+        f.server_seen([10, 5, 5, 5], Some(Env::Testing));
+        assert!(f.testing());
     }
 }

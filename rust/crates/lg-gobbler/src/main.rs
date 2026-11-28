@@ -15,6 +15,7 @@
 //! `--no-window`: no window; captures at once until Ctrl+C.
 
 mod capture_setup;
+mod game_client;
 mod gui;
 mod net;
 mod sound;
@@ -264,6 +265,8 @@ fn own_assets(own: &Path, o: &Options) -> PathBuf {
 /// One frame: the packets it completes go to the app, and what changed is written.
 struct Feeder {
     session: Option<Session>,
+    /// The game server last seen.
+    server: Option<[u8; 4]>,
     items: Vec<Item>,
     map: Option<String>,
 }
@@ -273,7 +276,10 @@ impl Feeder {
         let session = self.session.get_or_insert_with(|| Session::new(link_type));
         session.frame(0, data, &mut self.items);
         if let Some(ip) = session.server() {
-            app.game_server(ip);
+            // a new server: which game client talks to it (the testing game's is not tracked)
+            let client = if self.server != Some(ip) { game_client::of(ip) } else { None };
+            self.server = Some(ip);
+            app.game_server(ip, client);
         }
         for item in self.items.drain(..) {
             let Item::Packet { packet, .. } = item else { continue };
@@ -343,7 +349,7 @@ fn show_running() {
 }
 
 fn feeder() -> Feeder {
-    Feeder { session: None, items: Vec::new(), map: None }
+    Feeder { session: None, server: None, items: Vec::new(), map: None }
 }
 
 fn capture(app: &mut lg_app::App, own: &Path) -> ExitCode {
