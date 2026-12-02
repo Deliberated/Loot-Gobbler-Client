@@ -1000,19 +1000,14 @@ fn add_rewards(r: &mut GoalReward, m: &lg_app::missions::Mission) {
     }
 }
 
-/// "+7.5%, +3,000 Fame": the share of the base fame and the fame on top.
+/// "+7.5%, +3,000 Fame": the share of the base fame and the fame on top (its thousands written with commas).
 fn parse_bonus(t: &str) -> (f64, i64) {
-    let mut pct = 0.0;
-    let mut flat = 0;
-    for part in t.split(',') {
-        let part = part.trim().trim_start_matches('+');
-        if let Some(v) = part.strip_suffix('%') {
-            pct = v.trim().parse().unwrap_or(0.0);
-        } else if let Some(v) = part.strip_suffix("Fame") {
-            flat = v.trim().replace(',', "").parse().unwrap_or(0);
-        }
-    }
-    (pct, flat)
+    let (pct, rest) = match t.split_once('%') {
+        Some((a, b)) => (a.trim().trim_start_matches('+').parse().unwrap_or(0.0), b),
+        None => (0.0, t),
+    };
+    let digits: String = rest.chars().filter(char::is_ascii_digit).collect();
+    (pct, digits.parse().unwrap_or(0))
 }
 
 /// A goal's box: its rewards (a choice as a stack, all of it on hover), the points or fame below; its name on hover.
@@ -1183,4 +1178,14 @@ fn item_panel(
         }
     });
     ui.ctx().request_repaint();
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn reads_a_fame_bonus() {
+        assert_eq!(super::parse_bonus("+7.5%, +3,000 Fame"), (7.5, 3000));
+        assert_eq!(super::parse_bonus("+25%, +10,000 Fame"), (25.0, 10000));
+        assert_eq!(super::parse_bonus("+2.5%, +100 Fame"), (2.5, 100));
+    }
 }
