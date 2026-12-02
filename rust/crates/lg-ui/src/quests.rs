@@ -530,8 +530,8 @@ impl QuestsView {
                                 if !chain.contains(pk) {
                                     continue;
                                 }
-                                // out a little above the middle, in a little below: a row both gets and gives one
-                                lane_arrow(&painter, x0, lx, py + ph / 2.0 - 7.0, ky + kh / 2.0 + 7.0, color);
+                                // out of and into each row at its middle, the same point
+                                lane_arrow(&painter, x0, lx, py + ph / 2.0, ky + kh / 2.0, color);
                             }
                         }
                     }
@@ -955,7 +955,6 @@ fn lane_arrow(painter: &egui::Painter, x0: f32, lx: f32, from_y: f32, to_y: f32,
         })
         .collect();
     painter.extend(egui::Shape::dashed_line(&pts, Stroke::new(2.0, color), 6.0, 4.0));
-    painter.circle_filled(pos2(x0 - 1.0, from_y), 2.5, color);
     painter.add(egui::Shape::convex_polygon(
         vec![pos2(tip, to_y), pos2(tip - 8.0, to_y - 5.0), pos2(tip - 8.0, to_y + 5.0)],
         color,

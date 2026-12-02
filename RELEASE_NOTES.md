@@ -2,7 +2,7 @@ v0.0.11:
 
 **Quest route:** 
 - Click a mission under Quests to track it: it and every mission it needs first are marked, and clicking it again stops tracking it
-- Each mission you track has its own colour, kept while it is tracked: dashed arrows in its colour bow left of the list from every mission it needs first into the ones that need it
+- Each mission you track has its own colour, kept while it is tracked: dashed arrows in its colour bow left of the list from every mission it needs first into the ones that need it, out of and into each mission at the same point
 - A tracked mission that needs another one you track joins its chain and colour
 - Where two missions lead into one (either opens it), the way with fewer runs left is taken; such a mission counts as open as soon as either is done
 - The Overview shows the way there in a box of its own: the dungeons flow from left to right in the order the missions open, those in one column open at the same time
@@ -15,3 +15,5 @@ v0.0.11:
 **Fix:** 
 - Starting the sniffer in the holiday Nexus no longer takes it for Santa's Workshop
 
+**Battles:** 
+- With a character in focus, the Dungeons page lists only the dungeons that character did (told by when each character was played)

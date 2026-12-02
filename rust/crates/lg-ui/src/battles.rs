@@ -178,8 +178,15 @@ impl BattlesView {
         let app = c.app;
         let data = app.world.data();
         let zone = &app.zone;
-        let now = app.dungeon_visits.current.as_ref();
-        let mut visits: Vec<&Visit> = app.dungeon_visits.visits.iter().filter(|v| !v.hidden).collect();
+        // with a character in focus: only the dungeons it did
+        let focus = crate::focus::focused_char(app, c.props).map(|ch| ch.char_id);
+        let its = |v: &Visit| focus.is_none_or(|id| v.character(&app.characters) == Some(id));
+        let now = app
+            .dungeon_visits
+            .current
+            .as_ref()
+            .filter(|v| focus.is_none_or(|id| app.characters.playing().is_some_and(|p| p.char_id == id)) || its(v));
+        let mut visits: Vec<&Visit> = app.dungeon_visits.visits.iter().filter(|v| !v.hidden && its(v)).collect();
         if !self.example {
             self.example_visit = None;
         } else if self.example_visit.is_none() {

@@ -113,6 +113,30 @@ pub struct Visit {
 }
 
 impl Visit {
+    /// The character that made it: of its class, the one whose fame readings (taken at least every 5 minutes
+    /// while played) come nearest its start, within 20 minutes; None if no character's do.
+    pub fn character(&self, chars: &Characters) -> Option<i32> {
+        const NEAR_MS: i64 = 20 * 60_000;
+        let class = self.look.as_ref().map(|l| l.class_type);
+        let mut best: Option<(i64, i32)> = None;
+        for c in chars.all() {
+            if class.is_some_and(|k| k != c.class_type) {
+                continue;
+            }
+            // the readings are in time order: the nearest is beside where the start would go
+            let i = c.samples.partition_point(|s| s.t < self.start);
+            let near =
+                [i.checked_sub(1), Some(i)].into_iter().flatten().filter_map(|j| c.samples.get(j)).map(|s| (s.t - self.start).abs()).min();
+            if let Some(d) = near
+                && d <= NEAR_MS
+                && best.is_none_or(|(b, _)| d < b)
+            {
+                best = Some((d, c.char_id));
+            }
+        }
+        best.map(|(_, id)| id)
+    }
+
     pub fn new(dungeon: &str, start: i64) -> Visit {
         Visit {
             dungeon: dungeon.to_string(),
@@ -847,6 +871,31 @@ pub fn fame_gained(v: &Visit, chars: &crate::characters::Characters) -> i64 {
 #[cfg(test)]
 mod remove_tests {
     use super::*;
+
+    #[test]
+    fn a_visit_knows_its_character_by_when_it_was_played() {
+        use crate::characters::Sample;
+        let mut chars = Characters::default();
+        let ch = |id: i32, class: i32, ts: &[i64]| Char {
+            char_id: id,
+            class_type: class,
+            samples: ts.iter().map(|t| Sample { t: *t, fame: 0 }).collect(),
+            ..Default::default()
+        };
+        chars.chars.insert(1, ch(1, 768, &[0, 300_000, 600_000]));
+        chars.chars.insert(2, ch(2, 768, &[5_000_000, 5_300_000]));
+        chars.chars.insert(3, ch(3, 782, &[5_100_000]));
+        chars.order = vec![1, 2, 3];
+        let mut v = Visit::new("Pirate Cave", 450_000);
+        v.look = Some(Look { player: "Me".into(), class_type: 768, skin: 0, tex1: 0, tex2: 0 });
+        assert_eq!(v.character(&chars), Some(1));
+        // later: the other rogue (the priest played nearer, but is no rogue)
+        v.start = 5_120_000;
+        assert_eq!(v.character(&chars), Some(2));
+        // nobody played then
+        v.start = 50_000_000;
+        assert_eq!(v.character(&chars), None);
+    }
 
     #[test]
     fn remove_marks_hidden_and_clear_empties() {
