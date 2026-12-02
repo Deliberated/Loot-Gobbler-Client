@@ -569,15 +569,58 @@ fn flow(
     // same box meeting there; the higher box further left), the dashed and dotted lines' (near the side they leave
     // or enter)
     let gaps = cols.saturating_sub(1);
+    // boxes leading to the very same boxes (two or more each way): their lines join one shared upright stretch in the
+    // gap first and split to the boxes from there (no crossing of each other's)
+    let mut buses: Vec<(usize, Vec<usize>, Vec<usize>)> = Vec::new();
+    for c in 0..gaps {
+        // each box's targets; the boxes sharing two or more of them the most (boxes × targets) first
+        let mut us: Vec<usize> = segs.iter().filter(|s| col_of[s.0] == c).map(|s| s.0).collect();
+        us.sort_unstable();
+        us.dedup();
+        let mut left: Vec<(usize, Vec<usize>)> = us
+            .into_iter()
+            .map(|u| {
+                let mut vs: Vec<usize> = segs.iter().filter(|s| s.0 == u).map(|s| s.1).collect();
+                vs.sort_unstable();
+                (u, vs)
+            })
+            .collect();
+        for _ in 0..4 {
+            let mut best: Option<(Vec<usize>, Vec<usize>)> = None;
+            for i in 0..left.len() {
+                for j in i + 1..left.len() {
+                    let common: Vec<usize> = left[i].1.iter().copied().filter(|v| left[j].1.contains(v)).collect();
+                    if common.len() < 2 {
+                        continue;
+                    }
+                    let from: Vec<usize> = left.iter().filter(|(_, vs)| common.iter().all(|v| vs.contains(v))).map(|(u, _)| *u).collect();
+                    if best.as_ref().is_none_or(|(f, t)| from.len() * common.len() > f.len() * t.len()) {
+                        best = Some((from, common));
+                    }
+                }
+            }
+            let Some((from, common)) = best else { break };
+            for (u, vs) in left.iter_mut() {
+                if from.contains(u) {
+                    vs.retain(|v| !common.contains(v));
+                }
+            }
+            buses.push((c, from, common));
+        }
+    }
+    let on_bus = |u: usize, v: usize| buses.iter().any(|(_, from, to)| from.contains(&u) && to.contains(&v));
     let mut solid_v: Vec<Vec<usize>> = vec![Vec::new(); gaps];
     for (c, list) in solid_v.iter_mut().enumerate() {
-        let mut vs: Vec<usize> = segs.iter().filter(|s| col_of[s.0] == c && (mid_of(s.0) - mid_of(s.1)).abs() > 1.0).map(|s| s.1).collect();
+        let mut vs: Vec<usize> =
+            segs.iter().filter(|s| col_of[s.0] == c && !on_bus(s.0, s.1) && (mid_of(s.0) - mid_of(s.1)).abs() > 1.0).map(|s| s.1).collect();
         vs.sort_by(|a, b| mid_of(*a).total_cmp(&mid_of(*b)));
         vs.dedup();
         // the order of the turns crossing the fewest: each lane's lines come in level at their heights, turn up or
         // down there, and go on level at the box's height
-        let froms: Vec<Vec<f32>> =
-            vs.iter().map(|v| segs.iter().filter(|s| col_of[s.0] == c && s.1 == *v).map(|s| mid_of(s.0)).collect()).collect();
+        let froms: Vec<Vec<f32>> = vs
+            .iter()
+            .map(|v| segs.iter().filter(|s| col_of[s.0] == c && s.1 == *v && !on_bus(s.0, s.1)).map(|s| mid_of(s.0)).collect())
+            .collect();
         let tos: Vec<f32> = vs.iter().map(|v| mid_of(*v)).collect();
         let cost = |order: &[usize]| -> usize {
             let mut k = 0;
@@ -665,8 +708,10 @@ fn flow(
         }
     }
     // a gap as wide as its lanes need (at least the usual)
-    let gap_w: Vec<f32> =
-        (0..gaps).map(|c| 110.0f32.max((near_left[c].len() + solid_v[c].len() + near_right[c].len() + 1) as f32 * 16.0)).collect();
+    let n_bus = |c: usize| buses.iter().filter(|b| b.0 == c).count();
+    let gap_w: Vec<f32> = (0..gaps)
+        .map(|c| 110.0f32.max((near_left[c].len() + n_bus(c) + solid_v[c].len() + near_right[c].len() + 1) as f32 * 16.0))
+        .collect();
     let w = col_w.iter().sum::<f32>() + gap_w.iter().sum::<f32>();
     let top_h = 22.0;
     let (area, _) = ui.allocate_exact_size(vec2(w.max(ui.available_width()), top_h + tallest + 16.0), Sense::hover());
@@ -679,14 +724,22 @@ fn flow(
     // each lane's x: the gap's lanes spread evenly, left to right
     let mut lane: std::collections::HashMap<(usize, usize), f32> = std::collections::HashMap::new();
     let mut link_x: std::collections::HashMap<(usize, u8, u8), f32> = std::collections::HashMap::new();
+    let mut bus_x: std::collections::HashMap<usize, f32> = std::collections::HashMap::new();
     for c in 0..gaps {
         let x0 = col_x[c] + col_w[c];
-        let m = near_left[c].len() + solid_v[c].len() + near_right[c].len();
+        let m = near_left[c].len() + n_bus(c) + solid_v[c].len() + near_right[c].len();
         let at = |i: usize| x0 + (i + 1) as f32 * gap_w[c] / (m + 1) as f32;
         let mut i = 0;
         for k in &near_left[c] {
             link_x.insert(*k, at(i));
             i += 1;
+        }
+        // (a shared stretch first: lines join it right after leaving)
+        for (bi, b) in buses.iter().enumerate() {
+            if b.0 == c {
+                bus_x.insert(bi, at(i));
+                i += 1;
+            }
         }
         for v in &solid_v[c] {
             lane.insert((c, *v), at(i));
@@ -721,6 +774,9 @@ fn flow(
     // into each box: how many lines arrive (the last stretch and the arrowhead as wide as they are together)
     let mut arriving: std::collections::HashMap<usize, (usize, Color32, f32, f32)> = std::collections::HashMap::new();
     for &(u, v) in &segs {
+        if on_bus(u, v) {
+            continue;
+        }
         let n_uv = seg_n.get(&(u, v)).copied().unwrap_or(1);
         let a = pos2(rects[u].right(), mid_y(u));
         // one line into a box nearly at its height goes in at its own (no little jog)
@@ -740,6 +796,34 @@ fn flow(
         let colour = seg(u, v);
         let from = came(u).filter(|c| *c != colour);
         lines.push(RouteLine { pts, colour, width: width(n_uv), style: 0, from });
+    }
+    // the shared stretches: the lines in (in the colour they come with) join it at the middle of their heights, the
+    // lines out leave it at their boxes' heights (keeping that colour until they turn off, then fading into their own)
+    for (bi, (_, from, to)) in buses.iter().enumerate() {
+        let x = bus_x.get(&bi).copied().unwrap_or(0.0);
+        let join = from.iter().map(|&u| mid_y(u)).sum::<f32>() / from.len() as f32;
+        let bus_colour = came(from[0]).unwrap_or_else(|| seg(from[0], to[0]));
+        for &u in from {
+            let a = pos2(rects[u].right(), mid_y(u));
+            let n_u: usize = to.iter().map(|&v| seg_n.get(&(u, v)).copied().unwrap_or(1)).sum();
+            let pts = if (a.y - join).abs() <= 1.0 { vec![a, pos2(x, a.y)] } else { rounded(&[a, pos2(x, a.y), pos2(x, join)], 10.0) };
+            lines.push(RouteLine { pts, colour: bus_colour, width: width(n_u), style: 0, from: None });
+        }
+        for &v in to {
+            let yv = mid_y(v);
+            let n_v: usize = from.iter().map(|&u| seg_n.get(&(u, v)).copied().unwrap_or(1)).sum();
+            let b = if is_pass(v) { pos2(rects[v].left(), yv) } else { pos2(rects[v].left() - 3.0, yv) };
+            let mut pts = if (join - yv).abs() <= 1.0 { vec![pos2(x, join), b] } else { rounded(&[pos2(x, join), pos2(x, yv), b], 10.0) };
+            if is_pass(v) {
+                pts.push(pos2(rects[v].right(), yv));
+            } else {
+                let e = arriving.entry(v).or_insert((0, seg(from[0], v), x, yv));
+                e.0 += n_v;
+                e.2 = e.2.max(x);
+            }
+            let colour = seg(from[0], v);
+            lines.push(RouteLine { pts, colour, width: width(n_v), style: 0, from: Some(bus_colour).filter(|c| *c != colour) });
+        }
     }
     // the last stretch into a box several lines arrive at: as wide as they are together; every arrowhead sized to its
     // line, the lines stopping a little inside it
@@ -815,7 +899,34 @@ fn flow(
             let xa = x0.unwrap_or(col_x[ca] + col_w[ca] + 20.0);
             let end = pos2(tip.x - head_size(w).0 + 3.0, yb);
             if cb == ca + 1 {
-                (vec![pos2(ra.right(), ya), pos2(xa, ya), pos2(xa, yb), end], tip, false)
+                // the turn where it crosses the fewest lines (then the nearest its lane), clear of the other upright
+                // stretches there
+                let (g0, g1) = (col_x[ca] + col_w[ca] + 8.0, end.x - 12.0);
+                let uprights: Vec<f32> = lane
+                    .iter()
+                    .filter(|((c, _), _)| *c == ca)
+                    .map(|(_, x)| *x)
+                    .chain(bus_x.values().copied())
+                    .chain(link_x.values().copied())
+                    .filter(|x| (*x - xa).abs() > 0.5)
+                    .collect();
+                let mut xs: Vec<f32> = vec![xa];
+                let mut x = g0;
+                while x <= g1 {
+                    if uprights.iter().all(|u| (u - x).abs() > 6.0) {
+                        xs.push(x);
+                    }
+                    x += 6.0;
+                }
+                let way = |x: f32| vec![pos2(ra.right(), ya), pos2(x, ya), pos2(x, yb), end];
+                let x = xs
+                    .into_iter()
+                    .min_by(|p, q| {
+                        let cost = |x: f32| crossings(&rounded(&way(x), 8.0), &lines) as f32 * 1000.0 + (x - xa).abs();
+                        cost(*p).total_cmp(&cost(*q))
+                    })
+                    .unwrap_or(xa);
+                (way(x), tip, false)
             } else {
                 let xb = x1.unwrap_or(col_x[cb] - 20.0);
                 let way = |yc: f32| vec![pos2(ra.right(), ya), pos2(xa, ya), pos2(xa, yc), pos2(xb, yc), pos2(xb, yb), end];
@@ -1463,7 +1574,8 @@ fn draw_lines(painter: &egui::Painter, ls: &[RouteLine]) {
             0 => match l.from {
                 // from the colour it comes from into its own over its first ~7 mm
                 Some(c0) => {
-                    const FADE: f32 = 26.0;
+                    // ~3 mm
+                    const FADE: f32 = 12.0;
                     let mix = |t: f32| {
                         let m = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
                         Color32::from_rgba_unmultiplied(
@@ -1475,13 +1587,20 @@ fn draw_lines(painter: &egui::Painter, ls: &[RouteLine]) {
                     };
                     // it runs with the line it forks from until its first corner: in that colour up to there, then
                     // fading into its own
+                    // (the distance to the first point where it bends away)
                     let mut fork = 0.0;
+                    let mut run = 0.0;
                     for k in 1..out.len().saturating_sub(1) {
-                        let (d0, d1) = ((out[k] - out[k - 1]).normalized(), (out[k + 1] - out[k]).normalized());
+                        run += (out[k] - out[k - 1]).length();
+                        let (d0, d1) = (out[k] - out[k - 1], out[k + 1] - out[k]);
+                        if d0.length() < 1e-3 || d1.length() < 1e-3 {
+                            continue;
+                        }
+                        let (d0, d1) = (d0.normalized(), d1.normalized());
                         if (d0.x * d1.y - d0.y * d1.x).abs() > 0.05 {
+                            fork = run;
                             break;
                         }
-                        fork += (out[k] - out[k - 1]).length();
                     }
                     let mut d = 0.0;
                     let mut k = 0;
