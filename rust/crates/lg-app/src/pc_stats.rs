@@ -24,6 +24,19 @@ pub fn dungeon_counts(pc_stats: &str) -> Option<Vec<i32>> {
 /// The flag the game starts the statistics with now: a 32-byte mask follows.
 const MAGIC: u32 = 0xBAAD_F00E;
 
+/// The counts by dungeon name. Each name is found by the statistic's number: the counts' order and the order of
+/// the names do not match (the Spider Den's count once showed as the Spectral Penitentiary's, and the other way).
+pub fn named(counts: &[i32]) -> Vec<(&'static str, i32)> {
+    PARSE_ORDER
+        .iter()
+        .filter(|(_, at)| *at >= 0)
+        .filter_map(|&(id, at)| {
+            let name = lg_gamedata::char_stats::CHARACTER_STATISTICS.iter().find(|s| s.0 == id)?.2;
+            Some((name, counts.get(at as usize).copied().unwrap_or(0)))
+        })
+        .collect()
+}
+
 fn read(data: &[u8], counts: &mut [i32], mask: usize) -> Option<()> {
     let mut at = 0;
     let mut byte = || -> Option<u8> {
@@ -85,5 +98,26 @@ mod tests {
         let c = dungeon_counts(s).unwrap();
         // the counts' indices (pc_stats_table): Tomb 66, Ocean Trench 40, Manor 36, The Nest 61
         assert_eq!((c[66], c[40], c[36], c[61]), (2, 5, 1, 1));
+    }
+
+    #[test]
+    fn names_each_count_by_its_statistic() {
+        // a priest (2026-12-02) with one Spider Den and no Spectral Penitentiary
+        let s = "DvCtuhFwH_8YCSAEB_zwYAO9SNAAAAAAAAAAAAAAAAAAAAAAmNsGkmu6DJ6QGzmbAaYLlAOXAgUmBCyEAgIFAQEBAQEBAQ0CAgI1LASyAboBvAEmECErGgOXAQUDCAIFowENB4EBCgME";
+        let all = named(&dungeon_counts(s).unwrap());
+        let of = |d: &str| all.iter().find(|(n, _)| *n == d).map_or(0, |x| x.1);
+        assert_eq!((of("Tomb of the Ancients"), of("Ocean Trench"), of("The Nest")), (2, 5, 1));
+        // every count has its own name, and every one of them a dungeon's
+        let mut names: Vec<&str> = all.iter().map(|x| x.0).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), all.len());
+        assert!(names.iter().all(|n| lg_gamedata::char_stats::dungeon_names().any(|d| d == *n)));
+        // the two that were swapped: Spider Den (statistic 9) and Spectral Penitentiary (125)
+        let spider = crate::pc_stats_table::PARSE_ORDER.iter().find(|s| s.0 == 9).unwrap().1 as usize;
+        let mut counts = vec![0; crate::pc_stats_table::DUNGEON_COUNTS];
+        counts[spider] = 1;
+        let n = named(&counts);
+        assert_eq!(n.iter().filter(|x| x.1 > 0).map(|x| x.0).collect::<Vec<_>>(), vec!["Spider Den"]);
     }
 }

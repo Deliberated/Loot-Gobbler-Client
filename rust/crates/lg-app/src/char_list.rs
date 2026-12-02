@@ -52,7 +52,7 @@ fn extender(r: &RealmCharacter) -> bool {
 
 fn dungeons_done(r: &RealmCharacter) -> Option<BTreeMap<String, i32>> {
     let counts = r.dungeon_counts.as_ref()?;
-    Some(lg_gamedata::char_stats::dungeon_names().zip(counts).filter(|(_, n)| **n > 0).map(|(name, n)| (name.to_string(), *n)).collect())
+    Some(crate::pc_stats::named(counts).into_iter().filter(|(_, n)| *n > 0).map(|(name, n)| (name.to_string(), n)).collect())
 }
 
 fn maxed(data: &GameData, class_type: i32, stats: [i32; 8]) -> i32 {
