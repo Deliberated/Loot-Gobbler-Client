@@ -515,7 +515,9 @@ fn stack_panel(
     let id = ui.scope_id().with(("route-stack", col, d.name.as_str()));
     let was_open: bool = ui.data(|m| m.get_temp(id)).unwrap_or(false);
     let on_stack = hover.is_some_and(|q| ir.expand(6.0).contains(q));
-    let open = on_stack || (was_open && hover.is_some_and(|q| panel.union(ir).expand(6.0).contains(q)));
+    // open while the mouse is on the icon, on the panel, or crossing the gap between them; closed once it leaves
+    let gap = Rect::from_min_max(pos2(ir.left(), panel.bottom() - 2.0), pos2(ir.right(), ir.top() + 2.0));
+    let open = on_stack || (was_open && hover.is_some_and(|q| panel.contains(q) || gap.contains(q) || ir.expand(6.0).contains(q)));
     ui.data_mut(|m| m.insert_temp(id, open));
     let t = ui.ctx().animate_bool_with_time(id.with("t"), open, 0.2);
     if t <= 0.0 {
