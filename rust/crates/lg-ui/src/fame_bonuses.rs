@@ -21,9 +21,12 @@ const CARD_GAP: f32 = 14.0;
 const CELL_W: f32 = 300.0;
 const CELL_H: f32 = 92.0;
 const GAP: f32 = 12.0;
-const TILE_W: f32 = 230.0;
-const TILE_H: f32 = 46.0;
+const TILE_W: f32 = 124.0;
+const TILE_H: f32 = 102.0;
+const TILE_GAP: f32 = 8.0;
 const PORTAL: f32 = 32.0;
+/// The Wizard, standing for "a character" on Pick a Character.
+const WIZARD: i32 = 782;
 
 #[derive(Default)]
 pub struct FameBonusesView {
@@ -118,9 +121,23 @@ impl FameBonusesView {
                     let data = app.world.data();
                     let mut y = top.y + 14.0;
 
-                    // the top: Pick a Character, a gold divider, your favourites (the one shown framed in gold)
-                    let n = favs.len().max(1);
-                    let row_w = CARD + 24.0 + n as f32 * CARD + (n - 1) as f32 * CARD_GAP;
+                    // the top: Pick a Character; the characters in the focus row; your other favourites (a gold
+                    // divider before each group; the one shown framed in gold)
+                    let in_row: Vec<&Char> =
+                        crate::focus::chars(props).into_iter().filter_map(|id| app.characters.get(id).filter(|x| x.alive)).collect();
+                    let mut focused: Vec<&Char> = in_row;
+                    if let Some(f) = focus.and_then(|id| app.characters.get(id))
+                        && !focused.iter().any(|x| x.char_id == f.char_id)
+                    {
+                        focused.insert(0, f);
+                    }
+                    let other_favs: Vec<&Char> = favs.iter().copied().filter(|f| !focused.iter().any(|x| x.char_id == f.char_id)).collect();
+                    let groups: Vec<&Vec<&Char>> = [&focused, &other_favs].into_iter().filter(|g| !g.is_empty()).collect();
+                    let cards: usize = groups.iter().map(|g| g.len()).sum();
+                    let row_w = CARD
+                        + groups.len().max(1) as f32 * 24.0
+                        + cards as f32 * CARD
+                        + cards.saturating_sub(groups.len()) as f32 * CARD_GAP;
                     let mut x = (mid - row_w / 2.0).max(top.x + 8.0);
                     let pick_r = Rect::from_min_size(pos2(x, y), vec2(CARD, CARD));
                     let resp = ui
@@ -129,20 +146,11 @@ impl FameBonusesView {
                         .on_hover_text("Pick the character to show the fame bonuses for: focus it with its eye under Characters");
                     painter.rect_filled(pick_r, 5.0, Color32::from_rgb(0x1A, 0x14, 0x20));
                     let ink = if resp.hovered() { p.gold } else { p.ink_soft };
-                    crate::characters::eye(
-                        &painter,
-                        Rect::from_center_size(pick_r.center() - vec2(0.0, 6.0), vec2(32.0, 32.0)),
-                        ink,
-                        Color32::from_rgb(0x1A, 0x14, 0x20),
-                    );
-                    jtext::draw(
-                        &painter,
-                        pos2(pick_r.center().x, pick_r.bottom() - 22.0),
-                        Align2::CENTER_CENTER,
-                        "+",
-                        &crate::theme::head(18.0),
-                        ink,
-                    );
+                    // the Wizard as "a character"
+                    if let Some(t) = icons.skin(ui.ctx(), data, WIZARD, 0, 0, 74) {
+                        let tint = if resp.hovered() { Color32::WHITE } else { Color32::from_gray(170) };
+                        painter.image(t.id(), Rect::from_center_size(pick_r.center(), vec2(74.0, 74.0)), crate::detail::uv(), tint);
+                    }
                     painter.rect_stroke(pick_r, 5.0, Stroke::new(if resp.hovered() { 2.0 } else { 1.0 }, ink), StrokeKind::Inside);
                     jtext::draw(
                         &painter,
@@ -156,62 +164,68 @@ impl FameBonusesView {
                         crate::window::open_later(ui.ctx(), "Characters:pick-focus");
                     }
                     x += CARD;
-                    crate::quests::divider(&painter, x + 12.0, y + 2.0, y + CARD + 20.0, p.gold.gamma_multiply(0.67));
-                    x += 24.0;
-                    if favs.is_empty() {
+                    if groups.is_empty() {
+                        crate::quests::divider(&painter, x + 12.0, y + 2.0, y + CARD + 20.0, p.gold.gamma_multiply(0.67));
                         jtext::draw(
                             &painter,
-                            pos2(x, y + CARD / 2.0),
+                            pos2(x + 24.0, y + CARD / 2.0),
                             Align2::LEFT_CENTER,
-                            "Star your favourite characters in the game: they show here.",
+                            "Focus a character, or star your favourites in the game: they show here.",
                             &text(15.0),
                             fixed::MUTED,
                         );
                     }
-                    for f in &favs {
-                        let cr = Rect::from_min_size(pos2(x, y), vec2(CARD, CARD));
-                        let shown = ch.is_some_and(|x| x.char_id == f.char_id);
-                        let resp = ui
-                            .interact(cr, ui.scope_id().with(("fame-fav", f.char_id)), Sense::click())
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .on_hover_text(if focus == Some(f.char_id) {
-                                format!("{}: in focus", f.class_name)
-                            } else {
-                                format!("{}: click to focus it", f.class_name)
-                            });
-                        painter.rect_filled(cr, 5.0, Color32::from_rgb(0x1A, 0x14, 0x20));
-                        let skin = if f.skin > 0 { f.skin } else { f.class_type };
-                        if let Some(t) = icons.skin(ui.ctx(), data, skin, f.tex1, f.tex2, 74) {
-                            let tint = if shown || resp.hovered() { Color32::WHITE } else { Color32::from_gray(150) };
-                            painter.image(t.id(), Rect::from_center_size(cr.center(), vec2(74.0, 74.0)), crate::detail::uv(), tint);
-                        }
-                        let (sw, sc) = if shown { (2.5, crate::quests::CLAIMABLE) } else { (1.0, fixed::MUTED) };
-                        painter.rect_stroke(cr, 5.0, Stroke::new(sw, sc), StrokeKind::Inside);
-                        if focus == Some(f.char_id) {
-                            crate::characters::eye(
-                                &painter,
-                                Rect::from_center_size(cr.right_top() + vec2(-14.0, 12.0), vec2(32.0, 32.0)),
-                                p.gold,
-                                Color32::from_rgb(0x1A, 0x14, 0x20),
-                            );
-                        }
-                        jtext::draw(
-                            &painter,
-                            pos2(cr.center().x, cr.bottom() + 4.0),
-                            Align2::CENTER_TOP,
-                            &widgets::fit(&painter, &f.class_name, &text(14.0), CARD + CARD_GAP),
-                            &text(14.0),
-                            if shown { p.gold } else { fixed::MUTED },
-                        );
-                        if resp.clicked() && focus != Some(f.char_id) {
-                            let mut ids = crate::focus::chars(props);
-                            if !ids.contains(&f.char_id) {
-                                ids.push(f.char_id);
+                    for group in &groups {
+                        crate::quests::divider(&painter, x + 12.0, y + 2.0, y + CARD + 20.0, p.gold.gamma_multiply(0.67));
+                        x += 24.0;
+                        for (k, f) in group.iter().enumerate() {
+                            if k > 0 {
+                                x += CARD_GAP;
                             }
-                            asks.push(crate::window::Ask::Set(crate::focus::CHARS_KEY.into(), crate::focus::chars_value(&ids)));
-                            asks.push(crate::window::Ask::Set(crate::focus::KEY.into(), format!("char:{}", f.char_id)));
+                            let cr = Rect::from_min_size(pos2(x, y), vec2(CARD, CARD));
+                            let shown = ch.is_some_and(|x| x.char_id == f.char_id);
+                            let resp = ui
+                                .interact(cr, ui.scope_id().with(("fame-char", f.char_id)), Sense::click())
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .on_hover_text(if focus == Some(f.char_id) {
+                                    format!("{}: in focus", f.class_name)
+                                } else {
+                                    format!("{}: click to focus it", f.class_name)
+                                });
+                            painter.rect_filled(cr, 5.0, Color32::from_rgb(0x1A, 0x14, 0x20));
+                            let skin = if f.skin > 0 { f.skin } else { f.class_type };
+                            if let Some(t) = icons.skin(ui.ctx(), data, skin, f.tex1, f.tex2, 74) {
+                                let tint = if shown || resp.hovered() { Color32::WHITE } else { Color32::from_gray(150) };
+                                painter.image(t.id(), Rect::from_center_size(cr.center(), vec2(74.0, 74.0)), crate::detail::uv(), tint);
+                            }
+                            let (sw, sc) = if shown { (2.5, crate::quests::CLAIMABLE) } else { (1.0, fixed::MUTED) };
+                            painter.rect_stroke(cr, 5.0, Stroke::new(sw, sc), StrokeKind::Inside);
+                            if focus == Some(f.char_id) {
+                                crate::characters::eye(
+                                    &painter,
+                                    Rect::from_center_size(cr.right_top() + vec2(-14.0, 12.0), vec2(32.0, 32.0)),
+                                    p.gold,
+                                    Color32::from_rgb(0x1A, 0x14, 0x20),
+                                );
+                            }
+                            jtext::draw(
+                                &painter,
+                                pos2(cr.center().x, cr.bottom() + 4.0),
+                                Align2::CENTER_TOP,
+                                &widgets::fit(&painter, &f.class_name, &text(14.0), CARD + CARD_GAP),
+                                &text(14.0),
+                                if shown { p.gold } else { fixed::MUTED },
+                            );
+                            if resp.clicked() && focus != Some(f.char_id) {
+                                let mut ids = crate::focus::chars(props);
+                                if !ids.contains(&f.char_id) {
+                                    ids.push(f.char_id);
+                                }
+                                asks.push(crate::window::Ask::Set(crate::focus::CHARS_KEY.into(), crate::focus::chars_value(&ids)));
+                                asks.push(crate::window::Ask::Set(crate::focus::KEY.into(), crate::focus::value_for(app, Some(f.char_id))));
+                            }
+                            x += CARD;
                         }
-                        x += CARD + CARD_GAP;
                     }
                     y += CARD + 4.0 + jtext::height(&painter, &text(14.0)) + 12.0;
                     painter.rect_filled(Rect::from_min_size(pos2(top.x, y), vec2(w, 2.0)), 0.0, p.gold.gamma_multiply(0.85));
@@ -271,7 +285,7 @@ impl FameBonusesView {
                             }
                         }) {
                             ui.data_mut(|d| d.insert_temp(id, set.name));
-                            let full = bar_height(set, grid_w);
+                            let full = bar_height(set, grid_w, counts);
                             let br = Rect::from_min_size(pos2(left, y), vec2(grid_w, full * t));
                             if t > 0.0 {
                                 let is_tracked = tracked.iter().any(|x| x == set.name);
@@ -415,14 +429,28 @@ fn route_mark(painter: &egui::Painter, c: egui::Pos2, on: bool, hover: bool, p: 
     }
 }
 
-fn bar_height(set: &Set, w: f32) -> f32 {
-    let per_row = (((w - 24.0 + GAP) / (TILE_W + GAP)).floor() as usize).max(1);
-    let rows = set.dungeons.len().div_ceil(per_row);
-    50.0 + rows as f32 * (TILE_H + 8.0) + 8.0
+/// A set's dungeon with its place in the set.
+type Placed<'a> = (usize, &'a (&'static str, f64));
+
+/// A set's dungeons: those still to do first, then (from a new row) those done.
+fn bar_order<'a>(set: &'a Set, counts: Option<&std::collections::BTreeMap<String, i32>>) -> (Vec<Placed<'a>>, Vec<Placed<'a>>) {
+    set.dungeons.iter().enumerate().partition(|(_, (d, _))| fame_bonus::completed(counts, d).is_none_or(|n| n == 0))
 }
 
-/// A set's dungeons, unfolding under its row: each with its portal, difficulty and how often the character did it,
-/// those still to do bright. Whether its track button was clicked.
+fn bar_per_row(w: f32) -> usize {
+    (((w - 24.0 + TILE_GAP) / (TILE_W + TILE_GAP)).floor() as usize).max(1)
+}
+
+fn bar_height(set: &Set, w: f32, counts: Option<&std::collections::BTreeMap<String, i32>>) -> f32 {
+    let per_row = bar_per_row(w);
+    let (open, done) = bar_order(set, counts);
+    let rows = open.len().div_ceil(per_row) + done.len().div_ceil(per_row);
+    let split = if !open.is_empty() && !done.is_empty() { 12.0 } else { 0.0 };
+    50.0 + rows as f32 * (TILE_H + 8.0) + split + 8.0
+}
+
+/// A set's dungeons, unfolding under its row: each its portal, its difficulty below, its name below that; framed in
+/// gold once done. Those still to do on top, those done below. Whether its track button was clicked.
 #[allow(clippy::too_many_arguments)]
 fn bar(
     ui: &Ui,
@@ -444,57 +472,83 @@ fn bar(
     let label = if tracked { "Take off the quest route" } else { "Track on the quest route" };
     let bw = jtext::width(&painter, &label.to_uppercase(), &widgets::small()) + 32.0;
     let br = Rect::from_min_size(pos2(r.right() - 12.0 - bw, r.top() + 10.0), vec2(bw, 28.0));
-    let clicked = r.height() >= full - 1.0 && crate::inventory::button(ui, p, br, label, false, &format!("fame-bar-track-{}", set.name));
-    let per_row = (((r.width() - 24.0 + GAP) / (TILE_W + GAP)).floor() as usize).max(1);
-    let grid_w = per_row as f32 * TILE_W + (per_row - 1) as f32 * GAP;
-    let left = r.left() + ((r.width() - grid_w) / 2.0).max(12.0);
-    for (k, (name, diff)) in set.dungeons.iter().enumerate() {
-        let tr = Rect::from_min_size(
-            pos2(left + (k % per_row) as f32 * (TILE_W + GAP), r.top() + 50.0 + (k / per_row) as f32 * (TILE_H + 8.0)),
-            vec2(TILE_W, TILE_H),
-        );
-        let n = fame_bonus::completed(counts, name);
-        let todo = n.is_none_or(|n| n == 0);
-        painter.rect_filled(tr, 6.0, p.header);
-        painter.rect_stroke(tr, 6.0, Stroke::new(1.0, if todo { p.gold.gamma_multiply(0.6) } else { p.line }), StrokeKind::Inside);
-        let portal = portal_id(data, name);
-        if let Some(t) = portal.and_then(|id| icons.object(ui.ctx(), data, id, PORTAL as u32)) {
-            let ir = Rect::from_center_size(
-                pos2(tr.left() + 8.0 + PORTAL / 2.0, tr.center().y),
-                vec2(PORTAL, PORTAL) * crate::icons::portal_scale(name),
+    let ready = r.height() >= full - 1.0;
+    let clicked = ready && crate::inventory::button(ui, p, br, label, false, &format!("fame-bar-track-{}", set.name));
+    let per_row = bar_per_row(r.width());
+    let (open, finished) = bar_order(set, counts);
+    let mut y = r.top() + 50.0;
+    for (gi, group) in [open, finished].iter().enumerate() {
+        if group.is_empty() {
+            continue;
+        }
+        if gi == 1 && y > r.top() + 50.0 {
+            y += 12.0;
+        }
+        let n_row = group.len().min(per_row);
+        let row_w = n_row as f32 * TILE_W + (n_row - 1) as f32 * TILE_GAP;
+        let left = r.left() + ((r.width() - row_w) / 2.0).max(12.0);
+        for (j, (k, (name, diff))) in group.iter().enumerate() {
+            let tr = Rect::from_min_size(
+                pos2(left + (j % per_row) as f32 * (TILE_W + TILE_GAP), y + (j / per_row) as f32 * (TILE_H + 8.0)),
+                vec2(TILE_W, TILE_H),
             );
-            painter.image(t.id(), ir, crate::detail::uv(), if todo { Color32::WHITE } else { Color32::from_gray(130) });
+            let n = fame_bonus::completed(counts, name);
+            let solved = n.is_some_and(|n| n > 0);
+            if solved {
+                painter.rect_stroke(tr, 6.0, Stroke::new(2.0, crate::quests::CLAIMABLE), StrokeKind::Inside);
+            }
+            // the portal, the difficulty below it, the name below that
+            let ic = pos2(tr.center().x, tr.top() + 6.0 + PORTAL / 2.0);
+            if let Some(t) = portal_id(data, name).and_then(|id| icons.object(ui.ctx(), data, id, PORTAL as u32)) {
+                let ir = Rect::from_center_size(ic, vec2(PORTAL, PORTAL) * crate::icons::portal_scale(name));
+                painter.image(t.id(), ir, crate::detail::uv(), Color32::WHITE);
+            }
+            let dr = Rect::from_center_size(pos2(tr.center().x, tr.top() + 6.0 + PORTAL + 12.0), vec2(30.0, 14.0));
+            painter.rect_stroke(dr, 3.0, Stroke::new(1.0, p.gold.gamma_multiply(0.9)), StrokeKind::Inside);
+            let dt = if (diff - diff.round()).abs() < 1e-9 { format!("{}", diff.round() as i64) } else { format!("{diff}") };
+            jtext::draw(&painter, dr.center(), Align2::CENTER_CENTER, &dt, &text(11.0), p.gold);
+            let f = text(14.0);
+            let mut ny = dr.bottom() + 5.0;
+            for line in name_lines(&painter, name, &f, TILE_W - 8.0) {
+                jtext::draw(&painter, pos2(tr.center().x, ny), Align2::CENTER_TOP, &line, &f, if solved { p.ink } else { p.ink_soft });
+                ny += 15.0;
+            }
+            if ready {
+                let tip = match n {
+                    None => format!("{name} (difficulty {dt}): the game does not count it for a character"),
+                    Some(0) => format!("{name} (difficulty {dt}): not done on this character yet"),
+                    Some(n) => format!("{name} (difficulty {dt}): done {n} time{}", if n == 1 { "" } else { "s" }),
+                };
+                widgets::tip(ui, tr, ("fame-dungeon", set.name, *k), &tip);
+            }
         }
-        let tx = tr.left() + 8.0 + PORTAL + 8.0;
-        let status = match n {
-            None => ("not counted".to_string(), fixed::MUTED),
-            Some(0) => ("to do".to_string(), p.gold),
-            Some(n) => (format!("✓ {n}"), fixed::GREEN),
-        };
-        jtext::draw(
-            &painter,
-            pos2(tx, tr.top() + 6.0),
-            Align2::LEFT_TOP,
-            &widgets::fit(&painter, name, &text(15.0), TILE_W - PORTAL - 28.0),
-            &text(15.0),
-            if todo { p.ink } else { fixed::MUTED },
-        );
-        // its difficulty in a small frame, the status at the right
-        let dr = Rect::from_min_size(pos2(tx, tr.bottom() - 19.0), vec2(30.0, 14.0));
-        painter.rect_stroke(dr, 3.0, Stroke::new(1.0, p.gold.gamma_multiply(if todo { 0.9 } else { 0.45 })), StrokeKind::Inside);
-        let dt = if (diff - diff.round()).abs() < 1e-9 { format!("{}", diff.round() as i64) } else { format!("{diff}") };
-        jtext::draw(&painter, dr.center(), Align2::CENTER_CENTER, &dt, &text(11.0), if todo { p.gold } else { fixed::MUTED });
-        jtext::draw(&painter, pos2(tr.right() - 10.0, tr.bottom() - 12.0), Align2::RIGHT_CENTER, &status.0, &text(13.0), status.1);
-        if r.height() >= full - 1.0 {
-            let tip = match n {
-                None => format!("{name} (difficulty {dt}): the game does not count it for a character"),
-                Some(0) => format!("{name} (difficulty {dt}): not done on this character yet"),
-                Some(n) => format!("{name} (difficulty {dt}): done {n} time{}", if n == 1 { "" } else { "s" }),
-            };
-            widgets::tip(ui, tr, ("fame-dungeon", set.name, k), &tip);
-        }
+        y += group.len().div_ceil(per_row) as f32 * (TILE_H + 8.0);
     }
     clicked
+}
+
+/// A name in up to two lines that fit the width (the second cut short if it must).
+fn name_lines(painter: &egui::Painter, name: &str, f: &egui::FontId, w: f32) -> Vec<String> {
+    if jtext::width(painter, name, f) <= w {
+        return vec![name.to_string()];
+    }
+    let words: Vec<&str> = name.split(' ').collect();
+    let mut first = String::new();
+    let mut i = 0;
+    while i < words.len() {
+        let next = if first.is_empty() { words[i].to_string() } else { format!("{first} {}", words[i]) };
+        if !first.is_empty() && jtext::width(painter, &next, f) > w {
+            break;
+        }
+        first = next;
+        i += 1;
+    }
+    let rest = words[i..].join(" ");
+    if rest.is_empty() {
+        vec![widgets::fit(painter, &first, f, w)]
+    } else {
+        vec![widgets::fit(painter, &first, f, w), widgets::fit(painter, &rest, f, w)]
+    }
 }
 
 /// A dungeon's portal by its name as the sets write it ("Oryx's Castle", "Santa's Workshop").

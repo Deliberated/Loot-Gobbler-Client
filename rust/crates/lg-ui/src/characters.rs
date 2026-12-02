@@ -528,15 +528,18 @@ impl CharactersView {
             let (area, _) = aui.allocate_exact_size(r.size(), Sense::hover());
             let painter = aui.painter();
             painter.rect(area, 8.0, p.paper, Stroke::new(2.0, p.gold), StrokeKind::Inside);
-            // the cross, the clock left of it
-            let xr = Rect::from_center_size(pos2(area.right() - 20.0, area.top() + 20.0), vec2(18.0, 18.0));
+            // the cross on the clock (as the stats windows' pin)
+            let xr = Rect::from_min_size(pos2(area.right() - 34.0, area.top() + 8.0), vec2(26.0, 26.0));
             let xresp = aui.interact(xr, id.with("close"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-            let col = if xresp.hovered() { p.ink } else { fixed::MUTED };
-            let (a, b) = (xr.shrink(3.0).min, xr.shrink(3.0).max);
+            countdown(painter, xr.center(), 17.0, (h.left / 5.0).clamp(0.0, 1.0));
+            let col = if xresp.hovered() { Color32::WHITE } else { Color32::from_gray(215) };
+            let (a, b) = (xr.shrink(7.0).min, xr.shrink(7.0).max);
+            let shade = Stroke::new(4.0, Color32::from_black_alpha(150));
+            painter.line_segment([a, b], shade);
+            painter.line_segment([pos2(a.x, b.y), pos2(b.x, a.y)], shade);
             painter.line_segment([a, b], Stroke::new(2.0, col));
             painter.line_segment([pos2(a.x, b.y), pos2(b.x, a.y)], Stroke::new(2.0, col));
             close |= xresp.clicked();
-            countdown(painter, pos2(xr.left() - 16.0, xr.center().y), 9.0, (h.left / 5.0).clamp(0.0, 1.0));
             eye(painter, Rect::from_center_size(pos2(area.left() + 34.0, area.top() + 42.0), vec2(32.0, 32.0)), p.gold, p.paper);
             let f = text(18.0);
             jtext::draw(
@@ -825,8 +828,9 @@ impl CharactersView {
             } else {
                 p.ink_soft
             };
-            if self.pick.is_some() {
-                // picking for the fame bonuses: every eye lit, pulsing
+            let lit = self.pick.is_some() && !added;
+            if lit {
+                // picking for the fame bonuses: the eyes of those not in the focus row yet lit, pulsing
                 let t = ui.input(|i| i.time) as f32;
                 let pulse = 0.5 + 0.5 * (t * 4.0).sin();
                 for k in 0..3 {
@@ -839,7 +843,7 @@ impl CharactersView {
                 }
                 ui.ctx().request_repaint();
             }
-            let ink = if self.pick.is_some() { p.gold } else { ink };
+            let ink = if lit { p.gold } else { ink };
             eye(&painter, er.shrink(1.0), ink, card_fill);
             if resp.clicked() {
                 let mut ids = self.focus_chars.clone();

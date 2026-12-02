@@ -34,7 +34,7 @@ const LANE_W: f32 = 24.0;
 const BOW: f32 = 46.0;
 const CLAIMED: Color32 = Color32::from_rgb(0x5F, 0xB0, 0x4A);
 const NOT_FOR_YOU: Color32 = Color32::from_rgb(0xE0, 0x67, 0x9C);
-const ONE_OF: Color32 = Color32::from_rgb(0x3F, 0xC4, 0xD6);
+pub(crate) const ONE_OF: Color32 = Color32::from_rgb(0x3F, 0xC4, 0xD6);
 const TINKERER_KEY: &str = "tinkerer";
 /// The Tinkerer's object type (his sprite).
 const TINKERER: i32 = 0x1754;

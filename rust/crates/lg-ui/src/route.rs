@@ -14,6 +14,8 @@ use lg_app::quest_route::{self, BonusTask, RangeTask, RouteDungeon, Step};
 const COL_W: f32 = 232.0;
 const GAP: f32 = 52.0;
 const NODE_H: f32 = 50.0;
+/// A goal's box: its rewards, the points below.
+const GOAL_H: f32 = 58.0;
 const SMALL_H: f32 = 28.0;
 const NODE_GAP: f32 = 8.0;
 const ICON: f32 = 30.0;
@@ -43,7 +45,8 @@ impl Node<'_> {
             Node::Dungeon(d) if d.choice.as_ref().is_some_and(|c| c.shown.len() > 1) => {
                 d.choice.as_ref().map_or(NODE_H, |c| (c.shown.len() as f32 * CHOICE_ROW + 10.0).max(NODE_H))
             }
-            Node::Dungeon(_) | Node::Range(..) | Node::Goal(..) | Node::Bonus(..) => NODE_H,
+            Node::Dungeon(_) | Node::Range(..) | Node::Bonus(..) => NODE_H,
+            Node::Goal(..) => GOAL_H,
             Node::Text(..) => SMALL_H,
             Node::Pass => 2.0,
         }
@@ -139,7 +142,8 @@ pub fn section(
             );
             ui.add_space(12.0);
             egui::ScrollArea::horizontal().id_salt("quest-route").show(ui, |ui| {
-                untrack = flow(ui, p, app, icons, &steps, &pool, props.get(quest_route::CHOICES_KEY).unwrap_or(""));
+                let rewards = goal_rewards(app, props, &steps, now / 1000);
+                untrack = flow(ui, p, app, icons, &steps, &pool, props.get(quest_route::CHOICES_KEY).unwrap_or(""), &rewards);
             });
         })],
     );
@@ -155,7 +159,17 @@ pub fn section(
 
 /// The columns, the boxes in lanes (a box sits level with the one it follows, so missions open side by side run in
 /// lanes of their own), and their lines; the goal whose cross was clicked.
-fn flow(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, steps: &[Step], pool: &[String], choices_value: &str) -> Option<String> {
+#[allow(clippy::too_many_arguments)]
+fn flow(
+    ui: &mut Ui,
+    p: &Palette,
+    app: &App,
+    icons: &mut Icons,
+    steps: &[Step],
+    pool: &[String],
+    choices_value: &str,
+    rewards: &std::collections::HashMap<String, GoalReward>,
+) -> Option<String> {
     let data = app.world.data();
     let last = steps.len();
     // every box with its column and the missions ("season:mission") it serves; the goals at the end
@@ -416,20 +430,7 @@ fn flow(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, steps: &[Step], 
                 widgets::tip(ui, tr, ("route-text", c, i), t);
             }
             Node::Goal(k, name) => {
-                painter.rect_filled(r, 8.0, p.gold.gamma_multiply(0.16));
-                painter.rect_stroke(r, 8.0, Stroke::new(2.0, p.gold), StrokeKind::Inside);
-                jtext::draw(&painter, pos2(r.left() + 12.0, r.center().y), Align2::LEFT_CENTER, "★", &text(18.0), p.gold);
-                let f = text(16.0);
-                let tr = jtext::draw(
-                    &painter,
-                    pos2(r.left() + 40.0, r.center().y),
-                    Align2::LEFT_CENTER,
-                    &widgets::fit(&painter, name, &f, COL_W - 72.0),
-                    &f,
-                    p.ink,
-                );
-                let tip = if k.starts_with("bonus:") { "A fame bonus you track (Profile › Fame Bonuses)" } else { "A mission you track" };
-                widgets::tip(ui, tr, ("route-goal", *k), tip);
+                goal_node(ui, &painter, p, app, icons, r, k, name, rewards.get(*k));
                 // its cross: no longer tracked
                 let xr = Rect::from_center_size(pos2(r.right() - 16.0, r.center().y), vec2(16.0, 16.0));
                 let resp = ui
@@ -904,4 +905,282 @@ fn open_mission(ui: &Ui, r: Rect, id: impl std::hash::Hash + std::fmt::Debug, ke
             None => crate::window::open_later(ui.ctx(), format!("Profile:quests:{key}")),
         }
     }
+}
+
+/// What a goal brings: the items (the same item from several missions added up), the choices (one item of each),
+/// the battle pass points; for a fame bonus the fame the character gains with it, and how.
+#[derive(Default)]
+struct GoalReward {
+    items: Vec<(i32, i64)>,
+    choices: Vec<Vec<(i32, i64)>>,
+    points: i64,
+    fame: Option<(i64, String)>,
+    /// The missions counted in (the goal and those on the way to it no other goal takes).
+    missions: Vec<String>,
+}
+
+/// Each goal's rewards: a mission's own and those of the missions the route completes on the way to it (each counted
+/// for the first goal it leads to; claimed ones not at all); a fame bonus's fame for the character it is for.
+fn goal_rewards(
+    app: &App,
+    props: &lg_app::properties::Properties,
+    steps: &[Step],
+    now_s: i64,
+) -> std::collections::HashMap<String, GoalReward> {
+    let views = app.missions.views(now_s);
+    let by: std::collections::HashMap<String, &lg_app::missions::Mission> =
+        views.iter().flat_map(|(s, l)| l.iter().map(move |v| (format!("{}:{}", s.id, v.mission.id), v.mission))).collect();
+    let after: std::collections::HashMap<&String, &String> = steps.iter().flat_map(|s| s.after.iter()).collect();
+    let finished: Vec<&String> = steps.iter().flat_map(|s| s.finished.iter()).collect();
+    let name_of: std::collections::HashMap<&String, &String> =
+        steps.iter().flat_map(|s| s.missions.iter().map(|(k, n, _)| (k, n))).collect();
+    let goals: Vec<&String> = steps.iter().flat_map(|s| s.missions.iter()).filter(|m| m.2).map(|m| &m.0).collect();
+    let mut taken: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut out = std::collections::HashMap::new();
+    let ch = crate::fame_bonuses::character(app, props);
+    for g in &goals {
+        let mut r = GoalReward::default();
+        if let Some(name) = g.strip_prefix("bonus:") {
+            if let Some(set) = lg_app::fame_bonus::SETS.iter().find(|s| s.name == name) {
+                let (pct, flat) = parse_bonus(set.bonus);
+                let base = ch.map_or(0, |c| c.fame);
+                let gain = flat + (base as f64 * pct / 100.0).round() as i64;
+                let how = format!("{}% of {} base fame + {}", trim(pct), crate::profile::num(base), crate::profile::num(flat));
+                r.fame = Some((gain, how));
+            }
+            out.insert(g.to_string(), r);
+            continue;
+        }
+        // the goal, then back along the missions it waits for
+        let mut at = Some(*g);
+        let mut depth = 0;
+        while let Some(k) = at {
+            depth += 1;
+            if depth > 64 {
+                break;
+            }
+            let own = k == *g;
+            let other_goal = !own && goals.contains(&k);
+            let done = name_of.get(k).is_some_and(|n| finished.contains(n));
+            if !other_goal
+                && !done
+                && taken.insert(k.clone())
+                && let Some(m) = by.get(k)
+            {
+                add_rewards(&mut r, m);
+                r.missions.push(name_of.get(k).map_or_else(|| k.clone(), |n| n.to_string()));
+            }
+            if other_goal {
+                break;
+            }
+            at = after.get(k).copied();
+        }
+        out.insert(g.to_string(), r);
+    }
+    out
+}
+
+/// A mission's rewards into a goal's: one item: added up; several: a choice; points.
+fn add_rewards(r: &mut GoalReward, m: &lg_app::missions::Mission) {
+    for group in m.reward_groups() {
+        let group: Vec<&lg_app::missions::Reward> = group.iter().flat_map(|x| x.as_ref()).collect();
+        if group.len() == 1 && group[0].kind == 1 {
+            r.points += group[0].amount;
+            continue;
+        }
+        let items: Vec<(i32, i64)> = group.iter().filter(|x| x.kind == 2 && x.item_id() > 0).map(|x| (x.item_id(), x.amount)).collect();
+        match items.len() {
+            0 => {}
+            1 => match r.items.iter_mut().find(|(id, _)| *id == items[0].0) {
+                Some(e) => e.1 += items[0].1,
+                None => r.items.push(items[0]),
+            },
+            _ => r.choices.push(items),
+        }
+    }
+}
+
+/// "+7.5%, +3,000 Fame": the share of the base fame and the fame on top.
+fn parse_bonus(t: &str) -> (f64, i64) {
+    let mut pct = 0.0;
+    let mut flat = 0;
+    for part in t.split(',') {
+        let part = part.trim().trim_start_matches('+');
+        if let Some(v) = part.strip_suffix('%') {
+            pct = v.trim().parse().unwrap_or(0.0);
+        } else if let Some(v) = part.strip_suffix("Fame") {
+            flat = v.trim().replace(',', "").parse().unwrap_or(0);
+        }
+    }
+    (pct, flat)
+}
+
+/// A goal's box: its rewards (a choice as a stack, all of it on hover), the points or fame below; its name on hover.
+#[allow(clippy::too_many_arguments)]
+fn goal_node(
+    ui: &Ui,
+    painter: &egui::Painter,
+    p: &Palette,
+    app: &App,
+    icons: &mut Icons,
+    r: Rect,
+    k: &str,
+    name: &str,
+    rw: Option<&GoalReward>,
+) {
+    painter.rect_filled(r, 8.0, p.gold.gamma_multiply(0.16));
+    painter.rect_stroke(r, 8.0, Stroke::new(2.0, p.gold), StrokeKind::Inside);
+    jtext::draw(painter, pos2(r.left() + 12.0, r.center().y), Align2::LEFT_CENTER, "★", &text(18.0), p.gold);
+    let data = app.world.data();
+    let x0 = r.left() + 36.0;
+    let right = r.right() - 30.0;
+    let mut tip = if k.starts_with("bonus:") {
+        format!("{name}: a fame bonus you track (Profile › Fame Bonuses)")
+    } else {
+        format!("{name}: a mission you track")
+    };
+    match rw {
+        Some(GoalReward { fame: Some((gain, how)), .. }) => {
+            jtext::draw(
+                painter,
+                pos2(x0, r.top() + 8.0),
+                Align2::LEFT_TOP,
+                &format!("+{} Fame", crate::profile::num(*gain)),
+                &crate::theme::head(20.0),
+                p.gold,
+            );
+            let sub = widgets::fit(painter, name, &text(13.0), right - x0);
+            jtext::draw(painter, pos2(x0, r.bottom() - 8.0), Align2::LEFT_BOTTOM, &sub, &text(13.0), fixed::MUTED);
+            tip += &format!("\nOn death this character gains about {} fame more ({how})", crate::profile::num(*gain));
+        }
+        Some(rw) => {
+            let size = 30.0;
+            let iy = if rw.points > 0 { r.top() + 5.0 } else { r.center().y - size / 2.0 };
+            let mut x = x0;
+            let mut more = 0;
+            let count_w = |n: i64| if n > 1 { 2.0 + jtext::width(painter, &format!("x{n}"), &text(14.0)) } else { 0.0 };
+            for (id, n) in &rw.items {
+                let w = size + count_w(*n) + 6.0;
+                if x + w > right {
+                    more += 1;
+                    continue;
+                }
+                let ir = Rect::from_min_size(pos2(x, iy), vec2(size, size));
+                if let Some(t) = icons.object(ui.ctx(), data, *id, size as u32) {
+                    painter.image(t.id(), ir, crate::detail::uv(), Color32::WHITE);
+                }
+                widgets::item_tip(ui, ir, data, *id, None, data.items.item(*id).map_or("", |it| it.slot_name()));
+                if *n > 1 {
+                    jtext::draw(
+                        painter,
+                        pos2(ir.right() + 2.0, ir.center().y),
+                        Align2::LEFT_CENTER,
+                        &format!("x{n}"),
+                        &text(14.0),
+                        fixed::MUTED,
+                    );
+                }
+                x += w;
+            }
+            for (j, options) in rw.choices.iter().enumerate() {
+                let w = size + 12.0;
+                if x + w > right {
+                    more += 1;
+                    continue;
+                }
+                let ir = Rect::from_min_size(pos2(x + 6.0, iy), vec2(size, size));
+                // a stack: the options behind the first, all of them on hover
+                for (b, (id, _)) in options.iter().enumerate().skip(1).take(2).rev() {
+                    if let Some(t) = icons.object(ui.ctx(), data, *id, size as u32) {
+                        let o = 4.0 * b as f32;
+                        painter.image(t.id(), ir.translate(vec2(-o, -o)), crate::detail::uv(), Color32::from_gray(170));
+                    }
+                }
+                if let Some(t) = icons.object(ui.ctx(), data, options[0].0, size as u32) {
+                    painter.image(t.id(), ir, crate::detail::uv(), Color32::WHITE);
+                }
+                item_panel(ui, p, app, icons, ir, ("route-reward", k, j), options);
+                x += w;
+            }
+            if more > 0 {
+                jtext::draw(painter, pos2(x + 2.0, iy + size / 2.0), Align2::LEFT_CENTER, &format!("+{more}"), &text(14.0), fixed::MUTED);
+            }
+            if rw.points > 0 {
+                let t = format!("+{} BXP", crate::profile::num(rw.points));
+                let f = if rw.items.is_empty() && rw.choices.is_empty() { crate::theme::head(18.0) } else { text(13.0) };
+                let at = if rw.items.is_empty() && rw.choices.is_empty() { pos2(x0, r.center().y) } else { pos2(x0, r.bottom() - 12.0) };
+                jtext::draw(painter, at, Align2::LEFT_CENTER, &t, &f, p.gold);
+            }
+            if rw.missions.len() > 1 {
+                tip += &format!("\nThe rewards of {} missions on the way: {}", rw.missions.len(), rw.missions.join(", "));
+            }
+        }
+        None => {
+            jtext::draw(
+                painter,
+                pos2(x0, r.center().y),
+                Align2::LEFT_CENTER,
+                &widgets::fit(painter, name, &text(16.0), right - x0),
+                &text(16.0),
+                p.ink,
+            );
+        }
+    }
+    widgets::tip(ui, Rect::from_min_max(r.min, pos2(r.left() + 34.0, r.bottom())), ("route-goal", k), &tip);
+}
+
+/// A choice of items folded open above its stack while the mouse is on the stack or the panel (or crossing the gap).
+fn item_panel(
+    ui: &Ui,
+    p: &Palette,
+    app: &App,
+    icons: &mut Icons,
+    ir: Rect,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    options: &[(i32, i64)],
+) {
+    const CELL: f32 = 46.0;
+    let data = app.world.data();
+    let (w, h) = (options.len() as f32 * CELL + 16.0, CELL + 30.0);
+    let panel = Rect::from_min_size(pos2(ir.center().x - 20.0, ir.top() - 8.0 - h), vec2(w, h));
+    let hover = ui.input(|i| i.pointer.hover_pos());
+    let id = ui.scope_id().with(id);
+    let was_open: bool = ui.data(|m| m.get_temp(id)).unwrap_or(false);
+    let on_stack = hover.is_some_and(|q| ir.expand(6.0).contains(q));
+    let gap = Rect::from_min_max(pos2(ir.left(), panel.bottom() - 2.0), pos2(ir.right(), ir.top() + 2.0));
+    let open = on_stack || (was_open && hover.is_some_and(|q| panel.contains(q) || gap.contains(q)));
+    ui.data_mut(|m| m.insert_temp(id, open));
+    let t = ui.ctx().animate_bool_with_time(id.with("t"), open, 0.2);
+    if t <= 0.0 {
+        return;
+    }
+    egui::Area::new(id.with("panel")).order(egui::Order::Foreground).fixed_pos(panel.min).show(ui.ctx(), |aui| {
+        let (area, _) = aui.allocate_exact_size(panel.size(), Sense::hover());
+        let mut painter = aui.painter().clone();
+        painter.set_opacity(t);
+        let ground = Color32::from_rgb(p.header.r(), p.header.g(), p.header.b());
+        painter.rect(area, 6.0, ground, Stroke::new(1.0, p.gold.gamma_multiply(0.6)), StrokeKind::Inside);
+        jtext::draw(
+            &painter,
+            pos2(area.left() + 8.0, area.top() + 6.0),
+            Align2::LEFT_TOP,
+            "One of these",
+            &text(12.0),
+            crate::quests::ONE_OF,
+        );
+        for (k, (item, n)) in options.iter().enumerate() {
+            let cell = Rect::from_min_size(pos2(area.left() + 8.0 + k as f32 * CELL, area.top() + 22.0), vec2(CELL, CELL));
+            let icon = Rect::from_center_size(cell.center(), vec2(34.0, 34.0));
+            if let Some(tex) = icons.object(aui.ctx(), data, *item, 34) {
+                painter.image(tex.id(), icon, crate::detail::uv(), Color32::WHITE);
+            }
+            if *n > 1 {
+                jtext::draw(&painter, icon.right_bottom(), Align2::RIGHT_BOTTOM, &format!("x{n}"), &text(12.0), p.ink);
+            }
+            if t > 0.99 {
+                widgets::item_tip(aui, icon, data, *item, None, data.items.item(*item).map_or("", |it| it.slot_name()));
+            }
+        }
+    });
+    ui.ctx().request_repaint();
 }
