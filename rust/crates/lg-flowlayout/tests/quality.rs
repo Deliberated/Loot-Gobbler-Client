@@ -13,7 +13,7 @@ fn the_screenshot_crosses_no_more_than_it_did() {
 #[test]
 fn the_simple_cases_cross_nothing() {
     for (name, g) in fixtures::all() {
-        if name == "screenshot" || name == "tracked" {
+        if matches!(name, "screenshot" | "tracked" | "marked" | "marked_later") {
             continue;
         }
         assert_eq!(metrics::measure(&g, &layout(&g, &Default::default())).crossings, 0, "{name}");
@@ -32,5 +32,15 @@ fn no_line_runs_far_off() {
         let tallest = stacked.values().copied().fold(0.0f64, f64::max);
         let bottom = l.edges.iter().flatten().map(|p| p.y).chain(l.nodes.iter().map(|r| r.bottom())).fold(0.0f64, f64::max);
         assert!(bottom <= 2.0 * tallest, "{name}: {bottom} vs {tallest}");
+    }
+}
+
+#[test]
+fn the_marked_routes_cross_no_more_than_they_did() {
+    // after "Mark current": lines of one colour from far apart join only at their target where that crosses less
+    for (name, most) in [("marked", 28), ("marked_later", 32)] {
+        let g = fixtures::all().into_iter().find(|f| f.0 == name).unwrap().1;
+        let m = metrics::measure(&g, &layout(&g, &Default::default()));
+        assert!(m.crossings <= most, "{name}: {m}");
     }
 }

@@ -1,6 +1,7 @@
 //! Crossing minimisation: the order of the vertices in each layer. Sweeps forth and back sort each layer by the
 //! barycentre of its neighbours in the layer before (after); then neighbouring vertices are swapped where that crosses
-//! fewer lines (transposes). The order crossing the fewest is kept. Ties go by index, so the result depends only on
+//! fewer lines (transposes). The order crossing the fewest is kept, then each vertex is moved to the place in its layer
+//! crossing the fewest (sifting: it may jump past several others, which no single swap would pay for). Ties go by index, so the result depends only on
 //! the input.
 
 use crate::Graph;
@@ -117,7 +118,56 @@ pub(crate) fn minimise_from(g: &Graph, l: &Layered, seed: u64) -> Vec<Vec<usize>
             best = order.clone();
         }
     }
+    sift(&mut best, &st, n);
     best
+}
+
+/// Moves each vertex to the place in its layer where the lines to the layers around cross the fewest (the first such
+/// place; where none is better it stays), until no move helps.
+fn sift(order: &mut [Vec<usize>], st: &[Vec<(usize, usize, u32)>], n: usize) {
+    let mut pos = positions(order, n);
+    let local = |pos: &[usize], ly: usize| {
+        let before = if ly > 0 { crossings(&st[ly - 1], pos) } else { 0 };
+        before + crossings(&st[ly], pos)
+    };
+    for _ in 0..4 {
+        let mut better = false;
+        for (ly, row) in order.iter_mut().enumerate() {
+            let len = row.len();
+            for v in row.clone() {
+                let was = local(&pos, ly);
+                let from = pos[v];
+                let mut layer = row.clone();
+                layer.remove(from);
+                let (mut best_at, mut best_c) = (from, was);
+                for at in 0..len {
+                    if at == from {
+                        continue;
+                    }
+                    let mut trial = layer.clone();
+                    trial.insert(at, v);
+                    for (i, &u) in trial.iter().enumerate() {
+                        pos[u] = i;
+                    }
+                    let c = local(&pos, ly);
+                    if c < best_c {
+                        (best_at, best_c) = (at, c);
+                    }
+                }
+                layer.insert(best_at, v);
+                for (i, &u) in layer.iter().enumerate() {
+                    pos[u] = i;
+                }
+                if best_at != from {
+                    better = true;
+                }
+                *row = layer;
+            }
+        }
+        if !better {
+            break;
+        }
+    }
 }
 
 /// Swaps neighbouring vertices of a layer wherever that crosses fewer lines with the layers around, until none does.

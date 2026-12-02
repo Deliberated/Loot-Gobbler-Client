@@ -205,6 +205,13 @@ pub(crate) fn assign(g: &Graph, l: &Layered, order: &[Vec<usize>], gap: f64) -> 
     let st = steps(g, l);
     let pt = ports(g, l, order);
     let room = |a: usize, b: usize| (l.vertices[a].h + l.vertices[b].h) / 2.0 + gap;
+    // each vertex's steps (indices into `st`): arriving at it, leaving it
+    let mut arriving: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut leaving: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (k, &(a, b, _)) in st.iter().enumerate() {
+        arriving[b].push(k);
+        leaving[a].push(k);
+    }
     // to start: stacked
     let mut y = vec![0.0f64; n];
     for layer in order {
@@ -223,21 +230,16 @@ pub(crate) fn assign(g: &Graph, l: &Layered, order: &[Vec<usize>], gap: f64) -> 
         for &v in layer {
             let mut wishes: Vec<(f64, f64)> = Vec::new();
             let mut w = 0.0;
-            for &(a, b, f) in &st {
+            let ups = if up { arriving[v].as_slice() } else { &[] };
+            let downs = if down { leaving[v].as_slice() } else { &[] };
+            for &k in ups.iter().chain(downs) {
+                let (a, b, f) = st[k];
                 // where this vertex's centre must be for the step's two ports to be level
                 let (o_out, o_in) = (pt.out[&(a, b, f)], pt.into[&(a, b, f)]);
-                let at = if up && b == v {
-                    Some(y[a] + o_out - o_in)
-                } else if down && a == v {
-                    Some(y[b] + o_in - o_out)
-                } else {
-                    None
-                };
-                if let Some(t) = at {
-                    let p = pull(l, a, b);
-                    wishes.push((t, p));
-                    w += p;
-                }
+                let t = if b == v { y[a] + o_out - o_in } else { y[b] + o_in - o_out };
+                let p = pull(l, a, b);
+                wishes.push((t, p));
+                w += p;
             }
             if w > 0.0 {
                 want.push(median(wishes));

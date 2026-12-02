@@ -1,6 +1,7 @@
-//! Which lines of the screenshot's route cross (a debugging aid).
+//! Which lines of a fixture cross (a debugging aid): `crossings [fixture]`, the screenshot by default.
 fn main() {
-    let g = lg_flowlayout::fixtures::screenshot();
+    let which = std::env::args().nth(1).unwrap_or("screenshot".into());
+    let g = lg_flowlayout::fixtures::all().into_iter().find(|f| f.0 == which).expect("fixture").1;
     let l = lg_flowlayout::layout(&g, &Default::default());
     let name = |k: usize| {
         format!("{}->{} ({:?}, goal {})", g.nodes[g.edges[k].from].name, g.nodes[g.edges[k].to].name, g.edges[k].kind, g.edges[k].tag)

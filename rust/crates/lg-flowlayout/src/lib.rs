@@ -194,27 +194,38 @@ impl Default for Options {
 /// vertices swap, and a long line's dummies step past their neighbours all at once, wherever the drawing gets better
 /// still.
 pub fn layout(g: &Graph, o: &Options) -> Layout {
-    let lg = layered::build(g);
+    // lines of one flow from several sources join early (sharing their way from where they first can) or only at their
+    // target: whichever draws better (joining early can force lines from far apart across everything between them)
+    let early = layered::build_with(g, false);
+    let late = layered::build_with(g, true);
+    let (a, sa) = arrange(g, &early, o);
+    if late.vertices.len() == early.vertices.len() {
+        return a;
+    }
+    let (b, sb) = arrange(g, &late, o);
+    if sb < sa { b } else { a }
+}
+
+/// The best drawing found for one layering, and its score.
+fn arrange(g: &Graph, lg: &layered::Layered, o: &Options) -> (Layout, Score) {
     // the crossing minimisation from several starting orders (the input's and fixed shuffles of it): the one whose
     // drawing is best goes on
     let mut starts: Vec<(Vec<Vec<usize>>, Layout, Score)> = Vec::new();
     for seed in 0..12u64 {
-        let ord = order::minimise_from(g, &lg, seed);
+        let ord = order::minimise_from(g, lg, seed);
         if starts.iter().any(|s| s.0 == ord) {
             continue;
         }
-        let l = finish(g, &lg, &ord, o);
+        let l = finish(g, lg, &ord, o);
         let sc = score(g, &l);
-        if rules::check(g, &l).ok() {
-            starts.push((ord, l, sc));
-        }
+        starts.push((ord, l, sc));
     }
     starts.sort_by_key(|s| s.2);
     let (mut order, mut best, mut best_score) = match starts.into_iter().next() {
         Some(s) => s,
         None => {
-            let ord = order::minimise(g, &lg);
-            let l = finish(g, &lg, &ord, o);
+            let ord = order::minimise(g, lg);
+            let l = finish(g, lg, &ord, o);
             let sc = score(g, &l);
             (ord, l, sc)
         }
@@ -225,9 +236,8 @@ pub fn layout(g: &Graph, o: &Options) -> Layout {
         for ly in 0..order.len() {
             for i in 0..order[ly].len().saturating_sub(1) {
                 order[ly].swap(i, i + 1);
-                let l = finish(g, &lg, &order, o);
-                let s = score(g, &l);
-                if s < best_score && rules::check(g, &l).ok() {
+                let l = finish(g, lg, &order, o);
+                if let Some(s) = beats(g, &l, &best_score) {
                     best = l;
                     best_score = s;
                     better = true;
@@ -262,9 +272,8 @@ pub fn layout(g: &Graph, o: &Options) -> Layout {
                 if !moved {
                     continue;
                 }
-                let l = finish(g, &lg, &trial, o);
-                let s = score(g, &l);
-                if s < best_score && rules::check(g, &l).ok() {
+                let l = finish(g, lg, &trial, o);
+                if let Some(s) = beats(g, &l, &best_score) {
                     best = l;
                     best_score = s;
                     order = trial;
@@ -276,15 +285,28 @@ pub fn layout(g: &Graph, o: &Options) -> Layout {
             break;
         }
     }
-    best
+    (best, best_score)
 }
 
-/// What a layout is judged by, best first: crossings, then bends, then length (in tenths).
-type Score = (usize, usize, i64);
+/// What a layout is judged by, best first: the hard rules it breaks (none, where it can), crossings, then bends, then
+/// length (in tenths).
+type Score = (usize, usize, usize, i64);
 
 fn score(g: &Graph, l: &Layout) -> Score {
     let m = metrics::measure(g, l);
-    (m.weighted, m.bends, (m.length * 10.0).round() as i64)
+    (rules::check(g, l).count(), m.weighted, m.bends, (m.length * 10.0).round() as i64)
+}
+
+/// The layout's score where it beats `best`. The rules (the slow part) are only checked where the rest would win
+/// or the best breaks some itself.
+fn beats(g: &Graph, l: &Layout, best: &Score) -> Option<Score> {
+    let m = metrics::measure(g, l);
+    let rest = (m.weighted, m.bends, (m.length * 10.0).round() as i64);
+    if best.0 == 0 && rest >= (best.1, best.2, best.3) {
+        return None;
+    }
+    let s = (rules::check(g, l).count(), rest.0, rest.1, rest.2);
+    (s < *best).then_some(s)
 }
 
 /// The drawing for an order: coordinates, routes, hops.

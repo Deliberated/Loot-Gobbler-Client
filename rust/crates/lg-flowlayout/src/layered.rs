@@ -123,14 +123,21 @@ pub(crate) fn assign_layers(g: &Graph, rev: &[bool]) -> Vec<u32> {
 
 /// The proper layered graph: boxes in their layers, and a dummy in each layer a long edge skips. Edges of one flow
 /// (going the same way) share their dummies, so they run on one trunk until one of them ends.
+#[cfg(test)]
 pub(crate) fn build(g: &Graph) -> Layered {
+    build_with(g, false)
+}
+
+/// As [`build`]; `late`: the lines of one flow from several sources keep their own dummies all the way and only meet
+/// at their target's port (else they share them from the first layer they both pass, joining early).
+pub(crate) fn build_with(g: &Graph, late: bool) -> Layered {
     let rev = break_cycles(g);
     let layer = assign_layers(g, &rev);
     let mut l = Layered { reversed: rev.clone(), ..Default::default() };
     for (i, nd) in g.nodes.iter().enumerate() {
         l.vertices.push(Vertex { node: Some(i), layer: layer[i], w: nd.w, h: nd.h });
     }
-    let mut dummies: BTreeMap<(u32, bool, u32), usize> = BTreeMap::new();
+    let mut dummies: BTreeMap<(u32, bool, u32, usize), usize> = BTreeMap::new();
     for (k, e) in g.edges.iter().enumerate() {
         let (a, b) = if rev[k] { (e.to, e.from) } else { (e.from, e.to) };
         if layer[a] == layer[b] {
@@ -140,7 +147,8 @@ pub(crate) fn build(g: &Graph) -> Layered {
         }
         let mut chain = vec![a];
         for ly in layer[a] + 1..layer[b] {
-            let d = *dummies.entry((e.flow, rev[k], ly)).or_insert_with(|| {
+            let own = if late { a } else { usize::MAX };
+            let d = *dummies.entry((e.flow, rev[k], ly, own)).or_insert_with(|| {
                 l.vertices.push(Vertex { node: None, layer: ly, w: 0.0, h: DUMMY_H });
                 l.vertices.len() - 1
             });
