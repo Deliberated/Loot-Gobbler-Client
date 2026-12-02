@@ -270,6 +270,61 @@ pub fn marked_later() -> Graph {
     g
 }
 
+/// The same route after two more Tunnel Rat dungeons: a line to a reward that cannot come level with it.
+pub fn marked_latest() -> Graph {
+    let mut g = Graph::default();
+    g.node("Tales of the Frostbound", 174.0, 90.0, Some(0));
+    g.node("Oryxmas Eve", 62.0, 74.0, Some(0));
+    g.node("At the Heart of Winter", 62.0, 74.0, Some(0));
+    g.node("At the Heart of Winter", 62.0, 74.0, Some(0));
+    g.node("At the Heart of Winter", 62.0, 74.0, Some(0));
+    g.node("The First Descent into Frost", 62.0, 74.0, Some(0));
+    g.node("The First Descent into Frost", 62.0, 74.0, Some(0));
+    g.node("Nightmares in the Snow", 62.0, 74.0, Some(0));
+    g.node("Nightmares in the Snow", 62.0, 74.0, Some(0));
+    g.node("Echoes of Winter", 174.0, 90.0, Some(1));
+    g.node("The Blizzard Grows", 214.0, 74.0, Some(2));
+    g.node("The Frostbound Depths", 214.0, 74.0, Some(3));
+    g.node("The Blizzard Grows", 62.0, 74.0, Some(1));
+    g.node("Travel of the Decade", 384.0, 132.0, Some(0));
+    g.node("59:104", 230.0, 68.0, Some(4));
+    g.node("59:105", 230.0, 68.0, Some(4));
+    g.node("59:109", 230.0, 68.0, Some(4));
+    g.node("59:201", 230.0, 68.0, Some(4));
+    g.node("59:5", 230.0, 68.0, Some(4));
+    g.node("59:6", 230.0, 68.0, Some(4));
+    g.node("59:9", 230.0, 68.0, Some(4));
+    g.node("bonus:Tunnel Rat", 230.0, 58.0, Some(4));
+    g.node("bonus:Travel of the Decade", 230.0, 58.0, Some(4));
+    g.edge(7, 9, Kind::Solid, 5);
+    g.edge(8, 9, Kind::Solid, 5);
+    g.edge(7, 12, Kind::Solid, 6);
+    g.edge(8, 12, Kind::Solid, 6);
+    g.edge(10, 11, Kind::Solid, 6);
+    g.edge(12, 10, Kind::Solid, 6);
+    g.edge(0, 14, Kind::Solid, 0);
+    g.edge(1, 15, Kind::Solid, 1);
+    g.edge(2, 16, Kind::Solid, 2);
+    g.edge(3, 16, Kind::Solid, 2);
+    g.edge(4, 16, Kind::Solid, 2);
+    g.edge(5, 17, Kind::Solid, 3);
+    g.edge(6, 17, Kind::Solid, 3);
+    g.edge(7, 18, Kind::Solid, 4);
+    g.edge(8, 18, Kind::Solid, 4);
+    g.edge(9, 19, Kind::Solid, 5);
+    g.edge(11, 20, Kind::Solid, 6);
+    g.edge(13, 22, Kind::Solid, 8);
+    g.edge(6, 21, Kind::Solid, 7);
+    g.edge(7, 21, Kind::Solid, 7);
+    g.edge(9, 22, Kind::Solid, 8);
+    g.edge(12, 22, Kind::Solid, 8);
+    g.edge(2, 22, Kind::Solid, 8);
+    g.edge(9, 10, Kind::Dotted, 6);
+    g.edge(13, 10, Kind::Dotted, 6);
+    g.edge(13, 11, Kind::Dotted, 6);
+    g
+}
+
 pub fn all() -> Vec<(&'static str, Graph)> {
     vec![
         ("fan_out", fan_out()),
@@ -281,5 +336,6 @@ pub fn all() -> Vec<(&'static str, Graph)> {
         ("tracked", tracked()),
         ("marked", marked()),
         ("marked_later", marked_later()),
+        ("marked_latest", marked_latest()),
     ]
 }

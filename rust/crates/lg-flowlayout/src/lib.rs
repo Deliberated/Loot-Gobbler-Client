@@ -292,6 +292,23 @@ fn arrange(g: &Graph, lg: &layered::Layered, o: &Options) -> (Layout, Score) {
             break;
         }
     }
+    // last: a line whose end cannot come level runs level as far as it can (one jog at most), each where that draws
+    // better
+    let mut partial = vec![false; g.edges.len()];
+    for k in 0..g.edges.len() {
+        if lg.chains[k].len() < 3 {
+            continue;
+        }
+        partial[k] = true;
+        let l = finish_with(g, lg, &order, o, &partial);
+        match beats(g, &l, &best_score) {
+            Some(s) => {
+                best = l;
+                best_score = s;
+            }
+            None => partial[k] = false,
+        }
+    }
     (best, best_score)
 }
 
@@ -318,7 +335,12 @@ fn beats(g: &Graph, l: &Layout, best: &Score) -> Option<Score> {
 
 /// The drawing for an order: coordinates, routes, hops.
 fn finish(g: &Graph, lg: &layered::Layered, order: &[Vec<usize>], o: &Options) -> Layout {
-    let cy = coords::assign(g, lg, order, o.node_gap);
+    finish_with(g, lg, order, o, &[])
+}
+
+/// The same, `partial` as in [`coords::assign`].
+fn finish_with(g: &Graph, lg: &layered::Layered, order: &[Vec<usize>], o: &Options, partial: &[bool]) -> Layout {
+    let cy = coords::assign(g, lg, order, o.node_gap, partial);
     let pt = coords::ports(g, lg, order);
     let r = route::route(g, lg, order, &cy, &pt, o);
     let hops = hops(g, &r.edges);

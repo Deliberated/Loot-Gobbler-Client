@@ -201,7 +201,9 @@ fn median(mut w: Vec<(f64, f64)>) -> f64 {
 }
 
 /// Each vertex's centre height. `gap` is the least room between two vertices of a layer.
-pub(crate) fn assign(g: &Graph, l: &Layered, order: &[Vec<usize>], gap: f64) -> Vec<f64> {
+/// `partial` (by edge, may be empty): such an edge whose end cannot come level with its start still runs level as far
+/// as it can, the rest level with its end (else it is left as placed).
+pub(crate) fn assign(g: &Graph, l: &Layered, order: &[Vec<usize>], gap: f64, partial: &[bool]) -> Vec<f64> {
     let n = l.vertices.len();
     let st = steps(g, l);
     let pt = ports(g, l, order);
@@ -270,7 +272,8 @@ pub(crate) fn assign(g: &Graph, l: &Layered, order: &[Vec<usize>], gap: f64) -> 
         place(&mut y, ly, true, true);
     }
     // straight where nothing holds a line: its dummies and its end, when they carry only it (a box at the end with no
-    // other line in or out), level with where it leaves, wherever their neighbours leave the room
+    // other line in or out), level with where it leaves, wherever their neighbours leave the room. Where the end cannot
+    // come level, the dummies that can follow the start, and the rest the end: one jog at most
     let at: HashMap<(usize, usize, u32), usize> = st.iter().enumerate().map(|(k, s)| (*s, k)).collect();
     let mut slot = vec![(0usize, 0usize); n];
     for (ly, layer) in order.iter().enumerate() {
@@ -284,32 +287,46 @@ pub(crate) fn assign(g: &Graph, l: &Layered, order: &[Vec<usize>], gap: f64) -> 
         }
         let f = g.edges[k].flow;
         let own: Vec<usize> = chain.windows(2).map(|w| at[&(w[0], w[1], f)]).collect();
-        let mut want: Vec<(usize, f64)> = Vec::new();
-        let mut from = y[chain[0]];
-        let mut fits = true;
-        for (i, w) in chain.windows(2).enumerate() {
-            let (a, b) = (w[0], w[1]);
-            let alone = arriving[b] == [own[i]] && (leaving[b].is_empty() || own.get(i + 1).is_some_and(|s| leaving[b] == [*s]));
-            if !alone {
-                fits = false;
-                break;
-            }
-            let t = from + pt.out[&(a, b, f)] - pt.into[&(a, b, f)];
-            let (ly, i) = slot[b];
+        // the chain's vertex j (j >= 1) carries only this line
+        let alone = |j: usize| {
+            let v = chain[j];
+            arriving[v] == [own[j - 1]] && (leaving[v].is_empty() || own.get(j).is_some_and(|s| leaving[v] == [*s]))
+        };
+        let fits = |y: &[f64], v: usize, t: f64| {
+            let (ly, i) = slot[v];
             let layer = &order[ly];
             let above = i.checked_sub(1).map(|j| layer[j]);
             let below = layer.get(i + 1).copied();
-            if above.is_some_and(|u| t - y[u] < room(u, b) - 1e-9) || below.is_some_and(|u| y[u] - t < room(b, u) - 1e-9) {
-                fits = false;
+            !(above.is_some_and(|u| t - y[u] < room(u, v) - 1e-9) || below.is_some_and(|u| y[u] - t < room(v, u) - 1e-9))
+        };
+        let port = |a: usize, b: usize| pt.out[&(a, b, f)] - pt.into[&(a, b, f)];
+        // from the start: as far as the line can run level
+        let mut moved = 0; // chain[1..=moved] placed
+        let mut was: Vec<(usize, f64)> = Vec::new();
+        for j in 1..chain.len() {
+            let t = y[chain[j - 1]] + port(chain[j - 1], chain[j]);
+            if !alone(j) || !fits(&y, chain[j], t) {
                 break;
             }
-            want.push((b, t));
-            from = t;
+            was.push((chain[j], y[chain[j]]));
+            y[chain[j]] = t;
+            moved = j;
         }
-        if fits {
-            for (v, t) in want {
-                y[v] = t;
+        if !partial.get(k).copied().unwrap_or(false) {
+            if moved + 1 < chain.len() {
+                for (v, t) in was {
+                    y[v] = t;
+                }
             }
+            continue;
+        }
+        // from the end back: the dummies left level with it
+        for j in (moved + 1..chain.len() - 1).rev() {
+            let t = y[chain[j + 1]] - port(chain[j], chain[j + 1]);
+            if !alone(j) || !fits(&y, chain[j], t) {
+                break;
+            }
+            y[chain[j]] = t;
         }
     }
     // no empty bands: where no vertex of any layer stands for more than two gaps, everything below moves up (lines
@@ -346,7 +363,7 @@ mod tests {
     fn placed(g: &Graph) -> (Layered, Vec<Vec<usize>>, Vec<f64>) {
         let l = layered::build(g);
         let ord = order::minimise(g, &l);
-        let y = assign(g, &l, &ord, 20.0);
+        let y = assign(g, &l, &ord, 20.0, &[]);
         (l, ord, y)
     }
 
