@@ -505,7 +505,13 @@ impl Icons {
                         } else {
                             fill
                         };
-                        [t[0], t[1], t[2], p[3]]
+                        // a dull speck (dark and greyish, unlike the mask's shadows): the colour left of it
+                        let n = rgba.len();
+                        if !colourful([t[0], t[1], t[2]]) && lum(t) < lum(fill) && x > cloth_b.0 && n >= 4 {
+                            [rgba[n - 4], rgba[n - 3], rgba[n - 2], p[3]]
+                        } else {
+                            [t[0], t[1], t[2], p[3]]
+                        }
                     }
                 } else if m[0] > 0 {
                     let ip = laid(&item, cloth_b, armor_b, x, y);
