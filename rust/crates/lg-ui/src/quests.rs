@@ -65,11 +65,23 @@ pub struct QuestsView {
     all_missions: bool,
     /// The cards not picked (the Tinkerer at first, as in Java).
     hidden: HashSet<String>,
+    /// Where to scroll the list next frame (a marker of tracked missions out of view was clicked).
+    scroll_to: Option<f32>,
+    /// A mission to show (from the quest route): scrolled to, pulsing for a moment; its key, when asked for, whether
+    /// the list was scrolled to it already.
+    focus: Option<(String, f64, bool)>,
+}
+
+impl QuestsView {
+    /// Shows a mission ("season:mission"): the list scrolls to it, and it pulses a moment.
+    pub fn show_mission(&mut self, key: &str) {
+        self.focus = Some((key.to_string(), -1.0, false));
+    }
 }
 
 impl Default for QuestsView {
     fn default() -> Self {
-        QuestsView { all_missions: false, hidden: [TINKERER_KEY.to_string()].into_iter().collect() }
+        QuestsView { all_missions: false, hidden: [TINKERER_KEY.to_string()].into_iter().collect(), scroll_to: None, focus: None }
     }
 }
 
@@ -363,7 +375,23 @@ impl QuestsView {
         let clicked: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
         let all = std::cell::Cell::new(self.all_missions);
         let refresh = std::cell::Cell::new(false);
+        // a mission to show: its season's missions listed, all of them (it may not be for this character)
+        let time = ui.input(|i| i.time);
+        if let Some((key, at, scrolled)) = &mut self.focus {
+            if *at < 0.0 {
+                *at = time;
+                let season = key.split(':').next().unwrap_or("");
+                self.hidden.remove(&format!("season:{season}"));
+            }
+            if !*scrolled && time - *at > 0.5 {
+                self.all_missions = true;
+            }
+        }
+        let focus = self.focus.clone();
+        let shown_at_out: std::cell::Cell<Option<f32>> = std::cell::Cell::new(None);
+        let list_x = std::cell::Cell::new(0.0f32);
         let hidden = &mut self.hidden;
+        let scroll_to = &mut self.scroll_to;
         let icons = &mut *c.icons;
         let season_keys: Vec<String> = views.iter().map(|(s, _)| format!("season:{}", s.id)).collect();
         widgets::section(
@@ -411,8 +439,14 @@ impl QuestsView {
             },
             |ui, r| {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
-                egui::ScrollArea::vertical().id_salt("quests").show(&mut child, |ui| {
+                let mut area = egui::ScrollArea::vertical().id_salt("quests");
+                if let Some(y) = scroll_to.take() {
+                    area = area.vertical_scroll_offset(y.max(0.0));
+                }
+                let list_top = std::cell::Cell::new(0.0f32);
+                let out = area.show(&mut child, |ui| {
                     let top = ui.cursor().min;
+                    list_top.set(top.y);
                     let w = ui.available_width() - 12.0;
                     let mid = top.x + w / 2.0;
                     let painter = ui.painter().clone();
@@ -497,6 +531,7 @@ impl QuestsView {
                     // room left of the list for a lane of arrows per tracked mission
                     let lanes_w = chains.len() as f32 * LANE_W + if chains.is_empty() { 0.0 } else { 10.0 + BOW };
                     let x0 = (mid - ROW_W / 2.0).max(top.x + lanes_w);
+                    list_x.set(x0);
                     let mut rows = 0;
                     let row = |ui: &Ui, icons: &mut crate::icons::Icons, v: &View, y: f32| -> f32 {
                         let (h, click) = mission_row(ui, &p, icons, app, v, for_you(v.mission), track_of(v), pos2(x0, y));
@@ -547,9 +582,83 @@ impl QuestsView {
                     }
                     ui.allocate_exact_size(vec2(w, y - top.y + 12.0), Sense::hover());
                 });
+                // the mission to show: scrolled to once, then pulsing a moment
+                if let Some((key, at, scrolled)) = &focus
+                    && let Some(&(y, h)) = placed.borrow().get(key)
+                {
+                    let ry = y - list_top.get();
+                    if !*scrolled {
+                        shown_at_out.set(Some(ry));
+                    }
+                    let age = (time - at) as f32;
+                    if age < 2.4 {
+                        let pulse = (1.0 - age / 2.4) * (0.5 + 0.5 * (age * 7.0).cos());
+                        let r = Rect::from_min_size(pos2(list_x.get(), y), vec2(ROW_W, h));
+                        let painter = child.painter().clone().with_clip_rect(out.inner_rect);
+                        painter.rect_stroke(r.expand(3.0), 10.0, Stroke::new(3.0, p.gold.gamma_multiply(pulse)), StrokeKind::Outside);
+                        child.ctx().request_repaint();
+                    }
+                }
+                // the tracked missions out of view: ticks beside the scroll bar where they are, and how many are
+                // above and below (a click scrolls to the nearest)
+                let view = out.inner_rect;
+                let (off, content_h) = (out.state.clamped_offset().y, out.content_size.y.max(1.0));
+                let marks: Vec<(f32, f32, Color32)> =
+                    placed.borrow().iter().filter_map(|(k, (y, h))| color_of(k).map(|c| (y - list_top.get(), *h, c))).collect();
+                if !marks.is_empty() && content_h > view.height() + 1.0 {
+                    let painter = child.painter().clone();
+                    for (ry, h, c) in &marks {
+                        let ty = view.top() + (ry + h / 2.0) / content_h * view.height();
+                        painter.rect_filled(Rect::from_center_size(pos2(view.right() - 5.0, ty), vec2(10.0, 4.0)), 2.0, *c);
+                    }
+                    let above: Vec<&(f32, f32, Color32)> = marks.iter().filter(|(ry, h, _)| ry + h < off + 4.0).collect();
+                    let below: Vec<&(f32, f32, Color32)> = marks.iter().filter(|(ry, _, _)| *ry > off + view.height() - 4.0).collect();
+                    let mut pill = |n: usize, up: bool, colour: Color32, target: f32| {
+                        let t = format!("{n} tracked {}", if up { "above" } else { "below" });
+                        let f = text(14.0);
+                        let w = jtext::width(&painter, &t, &f) + 40.0;
+                        let y = if up { view.top() + 18.0 } else { view.bottom() - 18.0 };
+                        let pr = Rect::from_center_size(pos2(view.center().x, y), vec2(w, 26.0));
+                        let resp = child
+                            .interact(pr, child.scope_id().with(("tracked-pill", up)), Sense::click())
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text("Click to scroll to it");
+                        painter.rect(pr, 13.0, p.header, Stroke::new(if resp.hovered() { 2.0 } else { 1.5 }, colour), StrokeKind::Inside);
+                        // a small arrow the way to scroll
+                        let (ax, ay) = (pr.left() + 16.0, pr.center().y);
+                        let tip = if up { pos2(ax, ay - 5.0) } else { pos2(ax, ay + 5.0) };
+                        let base = if up { ay + 3.0 } else { ay - 3.0 };
+                        painter.add(egui::Shape::convex_polygon(
+                            vec![tip, pos2(ax - 5.0, base), pos2(ax + 5.0, base)],
+                            colour,
+                            Stroke::NONE,
+                        ));
+                        jtext::draw(&painter, pos2(pr.left() + 28.0, ay), Align2::LEFT_CENTER, &t, &f, p.ink);
+                        if resp.clicked() {
+                            *scroll_to = Some(target);
+                        }
+                    };
+                    // the nearest above (the lowest of them), the nearest below (the highest)
+                    if let Some(n) = above.iter().max_by(|a, b| a.0.total_cmp(&b.0)) {
+                        pill(above.len(), true, n.2, n.0 - 12.0);
+                    }
+                    if let Some(n) = below.iter().min_by(|a, b| a.0.total_cmp(&b.0)) {
+                        pill(below.len(), false, n.2, n.0 - view.height() / 3.0);
+                    }
+                }
             },
         );
         self.all_missions = all.get();
+        if let Some((_, _, scrolled)) = &mut self.focus
+            && !*scrolled
+            && let Some(ry) = shown_at_out.get()
+        {
+            self.scroll_to = Some(ry - 60.0);
+            *scrolled = true;
+        }
+        if self.focus.as_ref().is_some_and(|(_, at, _)| time - at > 3.0) {
+            self.focus = None;
+        }
         if let Some(k) = clicked.into_inner() {
             c.set(lg_app::quest_route::KEY, &lg_app::quest_route::toggled(&track_value, &k));
         }
@@ -660,7 +769,7 @@ fn item(ui: &Ui, icons: &mut crate::icons::Icons, app: &lg_app::App, id: i32, co
 }
 
 /// The objectives from `gy`; gives the first and the last bar's middle.
-/// The soft gold light behind a filled bar on a tracked mission (Java `halo`: the bar's shape 3 px larger, blurred to
+/// The soft gold light behind a filled bar (Java `halo`: the bar's shape 3 px larger, blurred to
 /// nothing within 12 px): rings fading outward, each as strong as the blur is there.
 fn halo(painter: &egui::Painter, bar: Rect) {
     const REACH: i32 = 12;
@@ -795,8 +904,8 @@ fn mission_row(
     x += W_NAME;
     // the objectives in the middle of the row
     let gh = goals_height(&list);
-    // on a tracked mission, the bars filled already glow
-    let glow = needed;
+    // the bars filled already glow (on every mission)
+    let glow = true;
     let (first, last) = draw_goals(&painter, p, &list, x, cy - gh / 2.0, faded, glow);
     // the arrow: one gentle wave, or a swoosh gathering several objectives
     let lx = x + W_GOAL;

@@ -383,8 +383,17 @@ impl Icons {
     ///   darkest to brightest as its own.
     ///
     /// The plain look where the character has no mask or the armor no sprite.
-    pub fn dressed(&mut self, ctx: &egui::Context, data: &GameData, sprite: i32, pieces: [i32; 4], size: u32) -> Option<TextureHandle> {
-        let key = format!("dressed-{sprite}-{pieces:?}-{size}");
+    /// `solid_top`: the clothing's top row all in the armor's main colour (a hood or band of one colour).
+    pub fn dressed(
+        &mut self,
+        ctx: &egui::Context,
+        data: &GameData,
+        sprite: i32,
+        pieces: [i32; 4],
+        size: u32,
+        solid_top: bool,
+    ) -> Option<TextureHandle> {
+        let key = format!("dressed-{sprite}-{pieces:?}-{size}-{solid_top}");
         if let Some(t) = self.skins.get(&key) {
             return Some(t.clone());
         }
@@ -467,7 +476,9 @@ impl Icons {
             for x in 0..src.w {
                 let p = px(&src, x, y);
                 let m = mask_at(x, y);
-                let out = if m[0] > 0 {
+                let out = if m[0] > 0 && solid_top && y == cloth_b.1 {
+                    [fill[0], fill[1], fill[2], p[3]]
+                } else if m[0] > 0 {
                     let ip = laid(&item, cloth_b, armor_b, x, y);
                     shade(if coloured(ip) { ip } else { fill }, p[3], m[0].max(200))
                 } else if m[1] > 0 {

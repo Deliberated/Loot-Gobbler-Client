@@ -108,8 +108,9 @@ pub fn section(
                 ui,
                 p,
                 &format!(
-                    "About {total} dungeon run{} · dungeons in one column are open at the same time, each run counting for every mission it serves",
-                    if total == 1 { "" } else { "s" }
+                    "You need {total} dungeon{} to complete your goal{}. Click on the dungeons for more information.",
+                    if total == 1 { "" } else { "s" },
+                    if goals.len() == 1 { "" } else { "s" }
                 ),
             );
             ui.add_space(12.0);
@@ -193,6 +194,8 @@ fn flow(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, steps: &[Step], 
                 Node::Dungeon(d) => dungeon_node(ui, &painter, p, data, icons, r, d, i, pool),
                 Node::Any(lo, hi, runs, mission) => {
                     boxed(&painter, p, r, i == 0);
+                    let key = steps.get(i).and_then(|s| s.missions.iter().find(|(_, n, _)| n == mission)).map(|(k, _, _)| k.clone());
+                    open_mission(ui, r, ("route-any", i, j), key.as_deref());
                     let dr = Rect::from_center_size(pos2(r.left() + 10.0 + ICON / 2.0, r.center().y), vec2(24.0, 24.0));
                     painter.rect_stroke(dr, 4.0, Stroke::new(1.5, p.gold), StrokeKind::Inside);
                     jtext::draw(&painter, dr.center(), Align2::CENTER_CENTER, &trim(*lo), &text(12.0), p.gold);
@@ -363,6 +366,8 @@ fn dungeon_node(
     if let Some(u) = d.under {
         tip += &format!("\nIn under {}:{:02} min", u / 60, u % 60);
     }
+    // a click: the mission it is for
+    open_mission(ui, r, ("route-open", col, d.name.as_str()), d.keys.first().map(String::as_str));
     // (the stack has its own panel: the tip is for the rest of the box)
     let tip_r = if others.is_empty() { r } else { Rect::from_min_max(pos2(ir.right() + 6.0, r.top()), r.max) };
     widgets::tip(ui, tip_r, ("route-dungeon", col, d.name.as_str()), &tip);
@@ -465,4 +470,13 @@ fn curve(painter: &egui::Painter, a: Pos2, b: Pos2, color: Color32) {
 
 fn arrow(painter: &egui::Painter, tip: Pos2, color: Color32) {
     painter.add(Shape::convex_polygon(vec![tip, pos2(tip.x - 8.0, tip.y - 5.0), pos2(tip.x - 8.0, tip.y + 5.0)], color, Stroke::NONE));
+}
+
+/// A box clicked: the Quests page opens at the mission it is for.
+fn open_mission(ui: &Ui, r: Rect, id: impl std::hash::Hash + std::fmt::Debug, key: Option<&str>) {
+    let Some(key) = key else { return };
+    let resp = ui.interact(r, ui.scope_id().with(id), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    if resp.clicked() {
+        crate::window::open_later(ui.ctx(), format!("Profile:quests:{key}"));
+    }
 }

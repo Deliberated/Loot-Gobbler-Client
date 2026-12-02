@@ -401,6 +401,11 @@ impl Window {
                 self.characters.page = 0;
                 self.characters.selected = id.parse().unwrap_or(0);
             }
+            // "Profile:quests:<season:mission>": the Quests page at that mission
+            ("Profile", p) if p.starts_with("quests:") => {
+                self.profile.page = 1;
+                self.profile.quests.show_mission(&p[7..]);
+            }
             ("Profile", p) => self.profile.page = ["", "quests", "stats"].iter().position(|x| *x == p).unwrap_or(0),
             ("Battles", p) if p.starts_with("visit:") => {
                 // a dungeon visit under Battles > Dungeons

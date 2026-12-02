@@ -58,7 +58,7 @@ impl Ctx<'_> {
 
 pub struct Profile {
     pub page: usize,
-    quests: crate::quests::QuestsView,
+    pub(crate) quests: crate::quests::QuestsView,
     greeting: &'static str,
     /// The frame it was last drawn in, the account then and when the guild card was last asked for (Java loads it
     /// when shown, after logging in or out, every minute and after your uploads).

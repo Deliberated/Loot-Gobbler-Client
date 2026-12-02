@@ -2364,7 +2364,7 @@ impl InventoryView {
                             None
                         };
                         let figure = match wearing {
-                            Some(pieces) => icons.dressed(ui.ctx(), data, s.skin, pieces, 64),
+                            Some(pieces) => icons.dressed(ui.ctx(), data, s.skin, pieces, 64, SOLID_TOP.contains(&s.title.as_str())),
                             None => icons.object(ui.ctx(), data, s.skin, 64),
                         };
                         if s.skin != 0
@@ -3796,6 +3796,9 @@ struct BarLook {
 }
 
 /// Pictures: every themed set's character wearing its set (else only the completed sets' do).
+/// The themed sets whose character wears its clothing's top row in one colour (the armor's main one).
+const SOLID_TOP: [&str; 1] = ["Chief Ninja"];
+
 pub static THEMED_LOOKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Pictures: the themed sets of which 3 or more shiny pieces are held count as fully shiny (to show the sparkles).
 pub static SHINY_PREVIEW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

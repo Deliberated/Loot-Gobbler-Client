@@ -49,8 +49,9 @@ pub fn toggled(value: &str, key: &str) -> String {
 pub struct RouteDungeon {
     pub name: String,
     pub runs: i32,
-    /// The missions its runs count for.
+    /// The missions its runs count for, and their keys ("season:mission").
     pub missions: Vec<String>,
+    pub keys: Vec<String>,
     /// The other dungeons an objective would take instead.
     pub instead_of: Vec<String>,
     /// Within this many seconds (an objective with a time limit).
@@ -277,6 +278,7 @@ fn step(vs: &[&View], goal_keys: &[String], difficulty: &HashMap<String, f64>, p
             name: d.to_string(),
             runs: 0,
             missions: Vec::new(),
+            keys: Vec::new(),
             instead_of: Vec::new(),
             under: None,
             fills: Vec::new(),
@@ -388,6 +390,10 @@ fn step(vs: &[&View], goal_keys: &[String], difficulty: &HashMap<String, f64>, p
     }
     s.ranges = range_tasks(&need, &ranges, difficulty).0.into_iter().filter(|t| t.covered < t.needed).collect();
     let mut ds: Vec<RouteDungeon> = need.into_values().collect();
+    let key_of: HashMap<&str, &str> = s.missions.iter().map(|(k, n, _)| (n.as_str(), k.as_str())).collect();
+    for d in &mut ds {
+        d.keys = d.missions.iter().filter_map(|n| key_of.get(n.as_str()).map(|k| k.to_string())).collect();
+    }
     ds.sort_by(|a, b| b.missions.len().cmp(&a.missions.len()).then(b.runs.cmp(&a.runs)).then(a.name.cmp(&b.name)));
     s.dungeons = ds;
     s
