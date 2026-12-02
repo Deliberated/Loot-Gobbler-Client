@@ -154,12 +154,14 @@ fn flow(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, steps: &[Step], 
     let (area, _) = ui.allocate_exact_size(vec2(w.max(ui.available_width()), top_h + tallest + caption_h), Sense::hover());
     let painter = ui.painter().clone();
     let mid = area.top() + top_h + tallest / 2.0;
+    // the flow in the middle of the box when narrower than it
+    let left = area.left() + ((area.width() - w) / 2.0).max(0.0);
     // each node's place
     let rects: Vec<Vec<Rect>> = cols
         .iter()
         .enumerate()
         .map(|(i, c)| {
-            let x = area.left() + i as f32 * (COL_W + GAP);
+            let x = left + i as f32 * (COL_W + GAP);
             let mut y = mid - col_h(c) / 2.0;
             c.iter()
                 .map(|n| {
@@ -192,7 +194,7 @@ fn flow(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, steps: &[Step], 
         painter.circle_filled(knot, 4.0, p.gold);
     }
     // the first column: what to do now
-    jtext::draw(&painter, pos2(area.left(), area.top()), Align2::LEFT_TOP, "NOW", &crate::theme::head(14.0), fixed::GREEN);
+    jtext::draw(&painter, pos2(left, area.top()), Align2::LEFT_TOP, "NOW", &crate::theme::head(14.0), fixed::GREEN);
     let mut untrack = None;
     for (i, c) in cols.iter().enumerate() {
         for (j, n) in c.iter().enumerate() {
@@ -270,7 +272,7 @@ fn flow(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, steps: &[Step], 
             }
         }
         // below the column: the missions its dungeons complete
-        let x = area.left() + i as f32 * (COL_W + GAP);
+        let x = left + i as f32 * (COL_W + GAP);
         let mut y = mid + tallest / 2.0 + 12.0;
         if !captions[i].is_empty() {
             jtext::draw(&painter, pos2(x, y), Align2::LEFT_TOP, "COMPLETES", &crate::theme::head(12.0), fixed::MUTED);
