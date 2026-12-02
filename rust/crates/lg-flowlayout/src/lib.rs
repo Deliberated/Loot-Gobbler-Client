@@ -154,12 +154,73 @@ impl Default for Options {
 /// Lays the graph out: cycles broken, layers assigned, long edges through dummies ([`layered`]); the vertices of
 /// each layer in the order crossing the fewest ([`order`]), each level with its neighbours as far as the gaps allow
 /// ([`coords`]); the lines routed through the gaps, a lane per flow ([`route`]); hops where flows cross.
+///
+/// The order is chosen on the finished drawing: the crossing minimisation runs from several starting orders and the
+/// best drawing (fewer crossings, then fewer bends, then shorter lines, every rule kept) goes on; then neighbouring
+/// vertices swap wherever the drawing gets better still.
 pub fn layout(g: &Graph, o: &Options) -> Layout {
     let lg = layered::build(g);
-    let order = order::minimise(g, &lg);
-    let cy = coords::assign(g, &lg, &order, o.node_gap);
-    let pt = coords::ports(g, &lg, &order);
-    let r = route::route(g, &lg, &order, &cy, &pt, o);
+    // the crossing minimisation from several starting orders (the input's and fixed shuffles of it): the one whose
+    // drawing is best goes on
+    let mut starts: Vec<(Vec<Vec<usize>>, Layout, Score)> = Vec::new();
+    for seed in 0..12u64 {
+        let ord = order::minimise_from(g, &lg, seed);
+        if starts.iter().any(|s| s.0 == ord) {
+            continue;
+        }
+        let l = finish(g, &lg, &ord, o);
+        let sc = score(g, &l);
+        if rules::check(g, &l).ok() {
+            starts.push((ord, l, sc));
+        }
+    }
+    starts.sort_by_key(|s| s.2);
+    let (mut order, mut best, mut best_score) = match starts.into_iter().next() {
+        Some(s) => s,
+        None => {
+            let ord = order::minimise(g, &lg);
+            let l = finish(g, &lg, &ord, o);
+            let sc = score(g, &l);
+            (ord, l, sc)
+        }
+    };
+    // then neighbours swapped wherever the drawing gets better
+    for _ in 0..4 {
+        let mut better = false;
+        for ly in 0..order.len() {
+            for i in 0..order[ly].len().saturating_sub(1) {
+                order[ly].swap(i, i + 1);
+                let l = finish(g, &lg, &order, o);
+                let s = score(g, &l);
+                if s < best_score && rules::check(g, &l).ok() {
+                    best = l;
+                    best_score = s;
+                    better = true;
+                } else {
+                    order[ly].swap(i, i + 1);
+                }
+            }
+        }
+        if !better {
+            break;
+        }
+    }
+    best
+}
+
+/// What a layout is judged by, best first: crossings, then bends, then length (in tenths).
+type Score = (usize, usize, i64);
+
+fn score(g: &Graph, l: &Layout) -> Score {
+    let m = metrics::measure(g, l);
+    (m.crossings, m.bends, (m.length * 10.0).round() as i64)
+}
+
+/// The drawing for an order: coordinates, routes, hops.
+fn finish(g: &Graph, lg: &layered::Layered, order: &[Vec<usize>], o: &Options) -> Layout {
+    let cy = coords::assign(g, lg, order, o.node_gap);
+    let pt = coords::ports(g, lg, order);
+    let r = route::route(g, lg, order, &cy, &pt, o);
     let hops = hops(g, &r.edges);
     Layout { nodes: (0..g.nodes.len()).map(|i| r.rects[i]).collect(), edges: r.edges, junctions: r.junctions, hops }
 }

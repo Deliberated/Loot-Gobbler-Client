@@ -60,6 +60,12 @@ pub(crate) fn total(g: &Graph, l: &Layered, order: &[Vec<usize>]) -> usize {
 
 /// The order of each layer crossing the fewest lines found.
 pub(crate) fn minimise(g: &Graph, l: &Layered) -> Vec<Vec<usize>> {
+    minimise_from(g, l, 0)
+}
+
+/// The same from a starting order: the input order (`seed` 0), else the input order shuffled by a fixed sequence
+/// (the same seed, the same order).
+pub(crate) fn minimise_from(g: &Graph, l: &Layered, seed: u64) -> Vec<Vec<usize>> {
     let n = l.vertices.len();
     let st = steps(g, l);
     let count = |order: &[Vec<usize>]| {
@@ -67,8 +73,17 @@ pub(crate) fn minimise(g: &Graph, l: &Layered) -> Vec<Vec<usize>> {
         st.iter().map(|s| crossings(s, &pos)).sum::<usize>()
     };
     let mut order: Vec<Vec<usize>> = l.layers.clone();
+    let mut state = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
     for layer in order.iter_mut() {
         layer.sort_unstable();
+        if seed > 0 {
+            // Fisher-Yates with a small fixed generator
+            for i in (1..layer.len()).rev() {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                let j = ((state >> 33) as usize) % (i + 1);
+                layer.swap(i, j);
+            }
+        }
     }
     let mut best = order.clone();
     let mut best_count = count(&best);
