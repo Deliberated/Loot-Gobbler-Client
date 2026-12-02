@@ -1017,10 +1017,16 @@ impl CharactersView {
                 |ui, r| crate::detail::loadout(ui, &p, app, icons, ch, r),
             );
             mark(ui, "characters.loadout", y0, y);
-            // the suggestion (not for one in the graveyard), worked out again only when the character or the settings
-            // change
+            // the suggestion (not for one in the graveyard), worked out again only when the character, its gear, what
+            // you own (every item moved is a line of the holdings' journal) or the settings change
+            let gear = {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                (&ch.equipment, &ch.enchant_ids, &ch.slots, &ch.slot_enchant_ids, app.holdings.journal.len()).hash(&mut h);
+                h.finish()
+            };
             let key = format!(
-                "{}|{:?}|{}|{}|{}|{}|{}|{}",
+                "{}|{gear}|{:?}|{}|{}|{}|{}|{}|{}",
                 ch.char_id,
                 c.loadout.chosen,
                 c.loadout.scope,
