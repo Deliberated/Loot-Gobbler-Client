@@ -383,7 +383,8 @@ impl Icons {
     ///   darkest to brightest as its own.
     ///
     /// The plain look where the character has no mask or the armor no sprite.
-    /// `solid_top`: the clothing's top row all in the armor's main colour (a hood or band of one colour).
+    /// `solid_top`: a masked face (a ninja's hood): from the clothing's top down to the eyes' row all in the armor's
+    /// main colour, the skin around the eyes too; the eyes where they are, in the armor's brightest colourful colour.
     pub fn dressed(
         &mut self,
         ctx: &egui::Context,
@@ -471,13 +472,28 @@ impl Icons {
             theirs.get(i.min(theirs.len().saturating_sub(1))).copied()
         };
         let shield_b = shield.as_ref().and_then(item_shape);
+        // the masked face: the eyes' row (the first with black pixels outside the clothing, within its width), and
+        // the eyes' colour
+        let dark = |q: [u8; 4]| q[3] >= 128 && u32::from(q[0]) + u32::from(q[1]) + u32::from(q[2]) < 60;
+        let eye_row = (cloth_b.1..src.h)
+            .find(|&y| (cloth_b.0..=cloth_b.2).any(|x| mask_at(x, y)[0] == 0 && mask_at(x, y)[1] == 0 && dark(px(&src, x, y))));
+        let eye_colour = {
+            let mut bright: Vec<[u8; 3]> = self.colours(data, armor).into_iter().filter(|c| colourful(*c)).collect();
+            bright.sort_by_key(|c| std::cmp::Reverse(u32::from(c[0]) + u32::from(c[1]) + u32::from(c[2])));
+            bright.first().copied().unwrap_or([255, 224, 112])
+        };
+        let in_mask = |x: u32, y: u32| solid_top && eye_row.is_some_and(|e| y <= e) && x >= cloth_b.0 && x <= cloth_b.2;
         let mut rgba = Vec::with_capacity((src.w * src.h * 4) as usize);
         for y in 0..src.h {
             for x in 0..src.w {
                 let p = px(&src, x, y);
                 let m = mask_at(x, y);
-                let out = if m[0] > 0 && solid_top && y == cloth_b.1 {
-                    [fill[0], fill[1], fill[2], p[3]]
+                let out = if in_mask(x, y) && p[3] >= 128 && !is_weapon(x, y) {
+                    if m[0] == 0 && m[1] == 0 && dark(p) && Some(y) == eye_row {
+                        [eye_colour[0], eye_colour[1], eye_colour[2], p[3]]
+                    } else {
+                        [fill[0], fill[1], fill[2], p[3]]
+                    }
                 } else if m[0] > 0 {
                     let ip = laid(&item, cloth_b, armor_b, x, y);
                     shade(if coloured(ip) { ip } else { fill }, p[3], m[0].max(200))

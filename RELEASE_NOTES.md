@@ -23,4 +23,4 @@ v0.0.11:
 - With a character in focus, the Dungeons page lists only the dungeons that character did (told by when each character was played)
 
 **Themed sets:** 
-- The Chief Ninja wears a hood of one colour (its shiny look too)
+- The Chief Ninja wears a mask of one colour down to its eyes (its shiny look too)
