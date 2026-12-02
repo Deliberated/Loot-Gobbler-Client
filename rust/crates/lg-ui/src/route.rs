@@ -52,6 +52,8 @@ pub fn section(
     let bonus_value = props.get(lg_app::fame_bonus::KEY).unwrap_or("").to_string();
     let bonuses = crate::fame_bonuses::route_bonuses(app, props);
     let mut untrack: Option<String> = None;
+    let new_layout = props.get(NEW_LAYOUT_KEY) == Some("new");
+    let mut switch_layout = false;
     widgets::row(
         ui,
         p,
@@ -85,7 +87,13 @@ pub fn section(
                     if goals.len() + bonuses.len() == 1 { "" } else { "s" }
                 ),
             );
-            ui.add_space(12.0);
+            // the new layout (a preview while it is worked on), or the current one
+            let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
+            let label = if new_layout { "Back to the current layout" } else { "New layout (preview)" };
+            let bw = jtext::width(&ui.painter().clone(), &label.to_uppercase(), &widgets::small()) + 32.0;
+            let br = Rect::from_min_size(pos2(row.right() - bw, row.top()), vec2(bw, 26.0));
+            switch_layout = crate::inventory::button(ui, p, br, label, false, "route-layout-switch");
+            ui.add_space(6.0);
             egui::ScrollArea::horizontal().id_salt("quest-route").show(ui, |ui| {
                 let rewards = goal_rewards(app, &graph, now / 1000);
                 let mut colours: std::collections::HashMap<String, Color32> = quest_route::tracked(&value)
@@ -98,10 +106,18 @@ pub fn section(
                     let c = free.next().unwrap_or(0);
                     colours.insert(lg_app::fame_bonus::route_key(name), crate::quests::LANES[c % crate::quests::LANES.len()]);
                 }
-                untrack = flow(ui, p, app, icons, &graph, &pool, props.get(quest_route::CHOICES_KEY).unwrap_or(""), &rewards, &colours);
+                let picks_value = props.get(quest_route::CHOICES_KEY).unwrap_or("");
+                untrack = if new_layout {
+                    flow_new(ui, p, app, icons, &graph, &pool, picks_value, &rewards, &colours)
+                } else {
+                    flow(ui, p, app, icons, &graph, &pool, picks_value, &rewards, &colours)
+                };
             });
         })],
     );
+    if switch_layout {
+        asks.push(crate::window::Ask::Set(NEW_LAYOUT_KEY.into(), if new_layout { String::new() } else { "new".into() }));
+    }
     if let Some(k) = untrack {
         match k.strip_prefix("bonus:") {
             Some(name) => {
@@ -1629,6 +1645,248 @@ fn draw_lines(painter: &egui::Painter, ls: &[RouteLine]) {
             _ => painter.extend(Shape::dotted_line(&out, l.colour, 6.0, 1.3)),
         }
     }
+}
+
+// ---- the route drawn from the new layout (lg-flowlayout), behind the "routeLayout" setting ----
+
+/// The setting choosing the new layout for the quest route ("new"; else the current one).
+pub const NEW_LAYOUT_KEY: &str = "routeLayout";
+
+/// The goals each bundle leads to (what it opens, the goals it brings, the bonuses and difficulties it counts for),
+/// in the goals' order.
+fn reach_goals(g: &Graph) -> Vec<Vec<String>> {
+    fn of(g: &Graph, i: usize, memo: &mut Vec<Option<Vec<String>>>, depth: usize) -> Vec<String> {
+        if let Some(r) = &memo[i] {
+            return r.clone();
+        }
+        let mut out: Vec<String> = Vec::new();
+        for (_, k) in g.to_goal.iter().chain(g.counts_for.iter()).filter(|e| e.0 == i) {
+            if !out.contains(k) {
+                out.push(k.clone());
+            }
+        }
+        if depth < 64 {
+            let next: Vec<usize> =
+                g.opens.iter().filter(|e| e.0 == i).map(|e| e.1).chain(g.flows.iter().filter(|e| e.0 == i).map(|e| e.1)).collect();
+            for t in next {
+                for k in of(g, t, memo, depth + 1) {
+                    if !out.contains(&k) {
+                        out.push(k);
+                    }
+                }
+            }
+        }
+        out.sort_by_key(|k| g.goals.iter().position(|(x, _)| x == k).unwrap_or(usize::MAX));
+        memo[i] = Some(out.clone());
+        out
+    }
+    let mut memo = vec![None; g.nodes.len()];
+    (0..g.nodes.len()).map(|i| of(g, i, &mut memo, 0)).collect()
+}
+
+/// A polyline as drawn: its corners rounded, an arc over each of its hops (on its level stretches, bulging up).
+fn drawn_path(pts: &[Pos2], hops: &[Pos2], radius: f32, hop: f32) -> Vec<Pos2> {
+    let n = pts.len();
+    if n < 2 {
+        return pts.to_vec();
+    }
+    // the corner radius at each point: no more than half its stretches
+    let len = |a: Pos2, b: Pos2| (b - a).length();
+    let r: Vec<f32> = (0..n)
+        .map(|k| if k == 0 || k == n - 1 { 0.0 } else { radius.min(len(pts[k - 1], pts[k]) / 2.0).min(len(pts[k], pts[k + 1]) / 2.0) })
+        .collect();
+    let mut out: Vec<Pos2> = Vec::new();
+    for k in 0..n - 1 {
+        let (a, b) = (pts[k], pts[k + 1]);
+        let d = (b - a).normalized();
+        let (s, e) = (a + d * r[k], b - d * r[k + 1]);
+        // the corner at a
+        if k > 0 && r[k] > 0.0 {
+            let din = (a - pts[k - 1]).normalized();
+            let s0 = a - din * r[k];
+            for i in 0..=6 {
+                let t = i as f32 / 6.0;
+                let u = 1.0 - t;
+                out.push((s0.to_vec2() * (u * u) + a.to_vec2() * (2.0 * u * t) + s.to_vec2() * (t * t)).to_pos2());
+            }
+        } else {
+            out.push(s);
+        }
+        // the hops on this stretch, in its direction
+        if (a.y - b.y).abs() < 0.5 {
+            let mut on: Vec<f32> = hops
+                .iter()
+                .filter(|h| (h.y - a.y).abs() < 0.5 && h.x > a.x.min(b.x) + hop && h.x < a.x.max(b.x) - hop)
+                .map(|h| h.x)
+                .collect();
+            on.sort_by(|p, q| (p * d.x).total_cmp(&(q * d.x)));
+            for hx in on {
+                for i in 0..=10 {
+                    let ang = std::f32::consts::PI * i as f32 / 10.0;
+                    out.push(pos2(hx - d.x * hop * ang.cos(), a.y - hop * ang.sin()));
+                }
+            }
+        }
+        out.push(e);
+    }
+    out.push(pts[n - 1]);
+    out
+}
+
+/// The route from the new layout: the same boxes as ever, at the rectangles it gives; the lines it routes (rounded
+/// corners, hops, junction dots, arrowheads). The layout is kept and made anew only when the graph or the boxes'
+/// sizes change. The goal whose cross was clicked.
+#[allow(clippy::too_many_arguments)]
+fn flow_new(
+    ui: &mut Ui,
+    p: &Palette,
+    app: &App,
+    icons: &mut Icons,
+    g: &Graph,
+    pool: &[String],
+    choices_value: &str,
+    rewards: &std::collections::HashMap<String, GoalReward>,
+    colours: &std::collections::HashMap<String, Color32>,
+) -> Option<String> {
+    use lg_flowlayout as fl;
+    let data = app.world.data();
+    let measure = ui.painter().clone();
+    // the layers: one per step, two where a run is split off ahead of a difficulty; the goals last
+    let levels = g.nodes.iter().map(|n| n.level).max().map_or(0, |l| l + 1);
+    let mut base = vec![0u32; levels + 1];
+    for l in 0..levels {
+        let two = g.nodes.iter().any(|n| n.level == l && n.sub == 1);
+        base[l + 1] = base[l] + if two { 2 } else { 1 };
+    }
+    let goal_layer = base[levels];
+    let mut fg = fl::Graph::default();
+    for n in &g.nodes {
+        let s = bundle_size(&measure, &n.bundle);
+        fg.node(&n.name, s.x as f64, s.y as f64, Some(base[n.level] + n.sub as u32));
+    }
+    let first_goal = g.nodes.len();
+    for (k, _) in &g.goals {
+        fg.node(k, GOAL_W as f64, goal_height(rewards.get(k)) as f64, Some(goal_layer));
+    }
+    // each edge's goal (its colour): the goal it leads to (one of several: the first both ends lead to)
+    let reaches = reach_goals(g);
+    let goal_of = |k: &str| g.goals.iter().position(|(x, _)| x == k);
+    let first = |i: usize| reaches[i].first().and_then(|k| goal_of(k)).unwrap_or(0) as u32;
+    for (a, b) in &g.opens {
+        let tag = reaches[*b].iter().find(|k| reaches[*a].contains(k)).and_then(|k| goal_of(k)).map_or(first(*b), |i| i as u32);
+        fg.edge(*a, *b, fl::Kind::Solid, tag);
+    }
+    for (a, k) in g.to_goal.iter().chain(g.counts_for.iter()) {
+        if let Some(i) = goal_of(k) {
+            fg.edge(*a, first_goal + i, fl::Kind::Solid, i as u32);
+        }
+    }
+    for (a, b, _) in &g.flows {
+        if !g.opens.contains(&(*a, *b)) {
+            fg.edge(*a, *b, fl::Kind::Dashed, first(*b));
+        }
+    }
+    for (a, b) in &g.could {
+        fg.edge(*a, *b, fl::Kind::Dotted, first(*b));
+    }
+    // the layout, kept while the graph and the sizes stay the same
+    let key = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for n in &fg.nodes {
+            (n.w.to_bits(), n.h.to_bits(), n.layer, &n.name).hash(&mut h);
+        }
+        for e in &fg.edges {
+            (e.from, e.to, e.kind, e.flow, e.tag).hash(&mut h);
+        }
+        h.finish()
+    };
+    let id = ui.scope_id().with("route-new-layout");
+    let cached: Option<(u64, std::sync::Arc<fl::Layout>)> = ui.data(|d| d.get_temp(id));
+    let layout = match cached {
+        Some((k, l)) if k == key => l,
+        _ => {
+            let l = std::sync::Arc::new(fl::layout(&fg, &fl::Options::default()));
+            ui.data_mut(|d| d.insert_temp(id, (key, l.clone())));
+            l
+        }
+    };
+    // its bounds, and where it is drawn (pan and zoom would go here: layout coordinates to the screen)
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for r in &layout.nodes {
+        (x0, y0, x1, y1) = (x0.min(r.x), y0.min(r.y), x1.max(r.right()), y1.max(r.bottom()));
+    }
+    for q in layout.edges.iter().flatten() {
+        (x0, y0, x1, y1) = (x0.min(q.x), y0.min(q.y), x1.max(q.x), y1.max(q.y));
+    }
+    if x0 > x1 {
+        return None;
+    }
+    let scale = 1.0f32;
+    let (w, h) = (((x1 - x0) as f32 + 24.0) * scale, ((y1 - y0) as f32 + 12.0) * scale + 22.0);
+    let (area, _) = ui.allocate_exact_size(vec2(w.max(ui.available_width()), h), Sense::hover());
+    let painter = ui.painter().clone();
+    let origin = pos2(area.left() + ((area.width() - w) / 2.0).max(0.0) + 12.0 * scale, area.top() + 22.0);
+    let to_screen = |q: fl::Point| pos2(origin.x + (q.x - x0) as f32 * scale, origin.y + (q.y - y0) as f32 * scale);
+    let rect_of = |r: fl::Rect| Rect::from_min_max(to_screen(fl::Point::new(r.x, r.y)), to_screen(fl::Point::new(r.right(), r.bottom())));
+    let colour = |tag: u32| g.goals.get(tag as usize).and_then(|(k, _)| colours.get(k)).copied().unwrap_or(p.gold.gamma_multiply(0.6));
+    // the lines, under the boxes
+    for (k, line) in layout.edges.iter().enumerate() {
+        let e = &fg.edges[k];
+        if line.len() < 2 {
+            continue;
+        }
+        let pts: Vec<Pos2> = line.iter().map(|q| to_screen(*q)).collect();
+        let hops: Vec<Pos2> = layout.hops.iter().filter(|hp| hp.edge == k).map(|hp| to_screen(hp.at)).collect();
+        // the line stops a little inside its arrowhead
+        let (a, b) = (pts[pts.len() - 2], pts[pts.len() - 1]);
+        let dir = (b - a).normalized();
+        let (head_len, head_half) = head_size(2.0);
+        let mut body = pts.clone();
+        if let Some(last) = body.last_mut() {
+            *last = b - dir * (head_len - 3.0);
+        }
+        let path = drawn_path(&body, &hops, 8.0, 6.0);
+        let col = colour(e.tag);
+        match e.kind {
+            fl::Kind::Solid => {
+                painter.add(Shape::line(path, Stroke::new(2.0, col)));
+            }
+            fl::Kind::Dashed => painter.extend(Shape::dashed_line(&path, Stroke::new(1.5, col), 5.0, 4.0)),
+            fl::Kind::Dotted => painter.extend(Shape::dotted_line(&path, col.gamma_multiply(0.75), 6.0, 1.3)),
+        }
+        let nrm = vec2(-dir.y, dir.x);
+        let back = b - dir * head_len;
+        let head = if e.kind == fl::Kind::Dotted { col.gamma_multiply(0.75) } else { col };
+        painter.add(Shape::convex_polygon(vec![b, back + nrm * head_half, back - nrm * head_half], head, Stroke::NONE));
+    }
+    for j in &layout.junctions {
+        let tag = fg.edges.iter().find(|e| e.flow == j.flow).map_or(0, |e| e.tag);
+        painter.circle_filled(to_screen(j.at), 3.5, colour(tag));
+    }
+    // the boxes
+    jtext::draw(&painter, pos2(origin.x, area.top()), Align2::LEFT_TOP, "NOW", &crate::theme::head(14.0), fixed::GREEN);
+    let mut untrack = None;
+    for (i, n) in g.nodes.iter().enumerate() {
+        bundle_box(ui, &painter, p, data, icons, pool, choices_value, rect_of(layout.nodes[i]), i, n, base[n.level] + n.sub as u32 == 0);
+    }
+    for (gi, (k, name)) in g.goals.iter().enumerate() {
+        let r = rect_of(layout.nodes[first_goal + gi]);
+        goal_node(ui, &painter, p, app, icons, r, k, name, rewards.get(k));
+        let xr = Rect::from_center_size(pos2(r.right() - 16.0, r.center().y), vec2(16.0, 16.0));
+        let resp = ui
+            .interact(xr, ui.scope_id().with(("untrack-new", k.as_str())), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Stop tracking it");
+        let col = if resp.hovered() { p.ink } else { fixed::MUTED };
+        let (a, b) = (xr.shrink(3.0).min, xr.shrink(3.0).max);
+        painter.line_segment([a, b], Stroke::new(1.5, col));
+        painter.line_segment([pos2(a.x, b.y), pos2(b.x, a.y)], Stroke::new(1.5, col));
+        if resp.clicked() {
+            untrack = Some(k.clone());
+        }
+    }
+    untrack
 }
 
 #[cfg(test)]

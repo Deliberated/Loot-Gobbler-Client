@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 egui = { version = "0.37", features = ["default_fonts", "monochrome_emoji_fonts"] }
 lg-app = { path = "../lg-app" }
+lg-flowlayout = { path = "../lg-flowlayout" }
 lg-gamedata = { path = "../lg-gamedata" }
 lg-world = { path = "../lg-world" }
 # pictures of the window without showing it (bin/ui-shot), to compare with the Java app's

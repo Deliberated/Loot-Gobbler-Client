@@ -1931,6 +1931,7 @@ dependencies = [
  "egui_kittest",
  "image",
  "lg-app",
+ "lg-flowlayout",
  "lg-gamedata",
  "lg-world",
  "windows-sys 0.61.2",
