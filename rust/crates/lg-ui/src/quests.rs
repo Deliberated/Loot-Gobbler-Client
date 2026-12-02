@@ -20,14 +20,32 @@ use std::sync::OnceLock;
 pub(crate) const CLAIMABLE: Color32 = Color32::from_rgb(0xF2, 0xC2, 0x30);
 /// Each tracked mission's colour (in the order tracked): its frame, and the arrows from what it needs first.
 /// (No gold: a full gold frame is a mission done.)
-pub(crate) const LANES: [Color32; 6] = [
+pub(crate) const LANES: [Color32; 12] = [
     Color32::from_rgb(0x3F, 0xC4, 0xD6),
     Color32::from_rgb(0x5A, 0x8C, 0xF0),
     Color32::from_rgb(0xE0, 0x67, 0x9C),
     Color32::from_rgb(0x7F, 0xD0, 0x5A),
     Color32::from_rgb(0xF0, 0x8A, 0x3A),
     Color32::from_rgb(0x9A, 0x8A, 0xF0),
+    Color32::from_rgb(0xE5, 0x4B, 0x4B),
+    Color32::from_rgb(0x4F, 0xD6, 0xA4),
+    Color32::from_rgb(0xD4, 0x6F, 0xE8),
+    Color32::from_rgb(0xE8, 0xD8, 0x4A),
+    Color32::from_rgb(0xE8, 0xE8, 0xE8),
+    Color32::from_rgb(0x2F, 0x8F, 0x9F),
 ];
+
+/// The colour of the `i`-th thing tracked: the twelve lanes' colours, then hues spread by the golden angle (so no
+/// two tracked goals share one, however many there are).
+pub(crate) fn lane_colour(i: usize) -> Color32 {
+    match LANES.get(i) {
+        Some(c) => *c,
+        None => {
+            let hue = ((i - LANES.len()) as f32 * 0.381_966 + 0.05).fract();
+            egui::ecolor::Hsva::new(hue, 0.55, 0.92, 1.0).into()
+        }
+    }
+}
 /// The room of one lane of arrows left of the list.
 const LANE_W: f32 = 24.0;
 /// How far a long arrow bows out beyond its lane, at most.
@@ -357,7 +375,7 @@ impl QuestsView {
             }
         }
         let chains: Vec<(std::collections::BTreeSet<String>, Color32)> =
-            groups.into_iter().map(|(_, c, colour)| (c, LANES[colour % LANES.len()])).collect();
+            groups.into_iter().map(|(_, c, colour)| (c, lane_colour(colour))).collect();
         let color_of = |k: &str| chains.iter().find(|(c, _)| c.contains(k)).map(|(_, colour)| *colour);
         let track_of = |v: &View| {
             let k = format!("{}:{}", v.season.id, v.mission.id);

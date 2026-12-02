@@ -96,15 +96,13 @@ pub fn section(
             ui.add_space(6.0);
             egui::ScrollArea::horizontal().id_salt("quest-route").show(ui, |ui| {
                 let rewards = goal_rewards(app, &graph, now / 1000);
-                let mut colours: std::collections::HashMap<String, Color32> = quest_route::tracked(&value)
-                    .into_iter()
-                    .map(|(k, c)| (k, crate::quests::LANES[c % crate::quests::LANES.len()]))
-                    .collect();
+                let mut colours: std::collections::HashMap<String, Color32> =
+                    quest_route::tracked(&value).into_iter().map(|(k, c)| (k, crate::quests::lane_colour(c))).collect();
                 let used: Vec<usize> = quest_route::tracked(&value).into_iter().map(|(_, c)| c).collect();
                 let mut free = (0..).filter(|c| !used.contains(c));
                 for (name, _) in &bonuses {
                     let c = free.next().unwrap_or(0);
-                    colours.insert(lg_app::fame_bonus::route_key(name), crate::quests::LANES[c % crate::quests::LANES.len()]);
+                    colours.insert(lg_app::fame_bonus::route_key(name), crate::quests::lane_colour(c));
                 }
                 let picks_value = props.get(quest_route::CHOICES_KEY).unwrap_or("");
                 untrack = if new_layout {
