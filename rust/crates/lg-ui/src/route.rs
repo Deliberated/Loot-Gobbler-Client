@@ -387,7 +387,7 @@ fn flow(
         for (_, k) in g.to_goal.iter().filter(|e| e.0 == i) {
             add(k, &mut out);
         }
-        for (_, k) in g.counts_for.iter().filter(|e| e.0 == i) {
+        for (_, k) in g.counts_for.iter().chain(g.or_later.iter()).filter(|e| e.0 == i) {
             add(k, &mut out);
         }
         if depth < 64 {
@@ -442,7 +442,7 @@ fn flow(
     let mut edges: Vec<(usize, usize)> = g.opens.iter().map(|(a, b)| (node_item[*a], node_item[*b])).collect();
     edges.extend(g.to_goal.iter().filter_map(|(a, k)| goal_item.get(k.as_str()).map(|t| (node_item[*a], *t))));
     // a block a fame bonus needs too: a line of its own into the bonus
-    edges.extend(g.counts_for.iter().filter_map(|(a, k)| goal_item.get(k.as_str()).map(|t| (node_item[*a], *t))));
+    edges.extend(g.counts_for.iter().chain(g.or_later.iter()).filter_map(|(a, k)| goal_item.get(k.as_str()).map(|t| (node_item[*a], *t))));
     // lines to the same box share their way through the columns between: they merge as early as they can
     let mut passes: std::collections::HashMap<(usize, usize), usize> = std::collections::HashMap::new();
     let mut segs: Vec<(usize, usize)> = Vec::new();
@@ -1658,7 +1658,7 @@ fn reach_goals(g: &Graph) -> Vec<Vec<String>> {
             return r.clone();
         }
         let mut out: Vec<String> = Vec::new();
-        for (_, k) in g.to_goal.iter().chain(g.counts_for.iter()).filter(|e| e.0 == i) {
+        for (_, k) in g.to_goal.iter().chain(g.counts_for.iter()).chain(g.or_later.iter()).filter(|e| e.0 == i) {
             if !out.contains(k) {
                 out.push(k.clone());
             }
@@ -1791,6 +1791,12 @@ fn flow_new(
     for (a, k) in g.to_goal.iter().chain(g.counts_for.iter()) {
         if let Some(i) = goal_of(k) {
             fg.edge(*a, first_goal + i, fl::Kind::Solid, i as u32);
+        }
+    }
+    // a later block whose runs can count for a fame bonus instead of its dungeon done now: dashed
+    for (a, k) in &g.or_later {
+        if let Some(i) = goal_of(k) {
+            fg.edge(*a, first_goal + i, fl::Kind::Dashed, i as u32);
         }
     }
     for (a, b, _) in &g.flows {

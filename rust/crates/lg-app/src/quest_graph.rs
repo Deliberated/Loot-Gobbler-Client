@@ -50,6 +50,11 @@ pub struct Graph {
     pub flows: Vec<(usize, usize, i32)>,
     /// Solid: a block a fame bonus needs too (its key).
     pub counts_for: Vec<(usize, String)>,
+    /// Dashed: a later block whose runs can count for a fame bonus (its key), the dungeon also in the bonus's own
+    /// block to do now instead: either way.
+    pub or_later: Vec<(usize, String)>,
+    /// A fame bonus block's dungeons that a later block runs as well (block, dungeon): counted once, there.
+    pub either: Vec<(usize, String)>,
     /// Dotted: a bundle with a dungeon a difficulty could take its runs from (any that fits, run while the difficulty
     /// is open), where no runs are planned to come from it.
     pub could: Vec<(usize, usize)>,
@@ -77,7 +82,8 @@ impl Graph {
                 Bundle::Bonus(v) => v.len() as i32,
                 Bundle::Other(_) => 0,
             })
-            .sum()
+            .sum::<i32>()
+            - self.either.len() as i32
     }
 }
 
@@ -295,12 +301,14 @@ pub fn graph(
         g.to_goal.extend(from.into_iter().map(|i| (i, gk.clone())));
     }
     // the fame bonuses: a dungeon the route runs counts there; the one a difficulty takes gets a run split off ahead
-    // of it; the rest are run from the start
+    // of it; the rest are run from the start. One the route runs only later is in the bonus's own block too: it can
+    // be done now for the bonus alone, or later with the mission (dashed)
     for (bname, left) in bonuses {
         let bkey = route_key(bname);
         g.goals.push((bkey.clone(), bname.clone()));
         g.names.insert(bkey.clone(), bname.clone());
         let mut rest = Vec::new();
+        let mut instead = Vec::new();
         for d in left {
             let p = plain(d);
             // one of several none is taken of yet: linked, the dungeon still counted with the bonus's own
@@ -318,7 +326,12 @@ pub fn graph(
                 _ => false,
             });
             if let Some(i) = runs_it {
-                if !g.counts_for.contains(&(i, bkey.clone())) {
+                if g.nodes[i].level > 0 {
+                    if !g.or_later.contains(&(i, bkey.clone())) {
+                        g.or_later.push((i, bkey.clone()));
+                    }
+                    instead.push(d.clone());
+                } else if !g.counts_for.contains(&(i, bkey.clone())) {
                     g.counts_for.push((i, bkey.clone()));
                 }
                 continue;
@@ -341,16 +354,24 @@ pub fn graph(
                 }
                 g.opens.push((s, r));
                 g.flows.push((s, r, 1));
-                g.counts_for.push((s, bkey.clone()));
+                if level > 0 {
+                    g.or_later.push((s, bkey.clone()));
+                    instead.push(d.clone());
+                } else {
+                    g.counts_for.push((s, bkey.clone()));
+                }
                 continue;
             }
             rest.push(d.clone());
         }
         if left.is_empty() {
             g.finished.push(bkey.clone());
-        } else if !rest.is_empty() {
+        } else if !rest.is_empty() || !instead.is_empty() {
+            let at = g.nodes.len();
+            g.either.extend(instead.iter().map(|d| (at, d.clone())));
+            rest.extend(instead);
             g.nodes.push(Node { bundle: Bundle::Bonus(rest), mission: bkey.clone(), name: bname.clone(), level: 0, sub: 0 });
-            g.to_goal.push((g.nodes.len() - 1, bkey));
+            g.to_goal.push((at, bkey));
         }
     }
     // a difficulty can take its runs from any dungeon that fits: the bundles holding one that can be run while it is
@@ -498,9 +519,30 @@ mod tests {
         // one Spectral Penitentiary run split off ahead of the 7-10 ones, counting for the bonus
         let split = (0..g.nodes.len()).find(|&i| g.nodes[i].bundle == Bundle::All(vec![("Spectral Penitentiary".into(), 1)])).unwrap();
         let frost = (0..g.nodes.len()).find(|&i| g.nodes[i].mission == "59:9" && i != split).unwrap();
-        assert!(g.opens.contains(&(split, frost)) && g.counts_for.contains(&(split, "bonus:Travel of the Decade".into())));
+        assert!(g.opens.contains(&(split, frost)) && g.or_later.contains(&(split, "bonus:Travel of the Decade".into())));
         assert!(matches!(&g.nodes[frost].bundle, Bundle::Range { fed: 1, .. }));
-        // the rest of the set from the start
-        assert!(g.nodes.iter().any(|n| n.bundle == Bundle::Bonus(vec!["The Hive".into()])));
+        // the rest of the set from the start, the Spectral Penitentiary too (now, or later with Frostbound: counted
+        // once)
+        let own = (0..g.nodes.len()).find(|&i| g.nodes[i].bundle == Bundle::Bonus(vec!["The Hive".into(), "Spectral Penitentiary".into()]));
+        let own = own.expect("the bonus's own block");
+        assert_eq!(g.either, vec![(own, "Spectral Penitentiary".to_string())]);
+        let without = graph(&frostbound(), &goals, &difficulty(), &pool, &picks, &[], 0);
+        assert_eq!(g.runs(), without.runs() + 1, "the Hive's run added, the Spectral's counted once");
+    }
+
+    #[test]
+    fn a_bonus_dungeon_a_later_mission_runs_can_be_done_now_too() {
+        // Echoes (a step in) picks the Cnidarian Reef, which the bonus needs: in the bonus's block now, dashed from Echoes
+        let goals = vec!["59:6".to_string()];
+        let picks: HashMap<String, Vec<String>> = [("59:6#0".to_string(), vec!["Cnidarian Reef".to_string()])].into_iter().collect();
+        let bonus = vec![("Reef".to_string(), vec!["Cnidarian Reef".to_string()])];
+        let g = graph(&frostbound(), &goals, &difficulty(), &[], &picks, &bonus, 0);
+        let echoes = (0..g.nodes.len()).find(|&i| g.nodes[i].mission == "59:6").unwrap();
+        let own = (0..g.nodes.len()).find(|&i| g.nodes[i].bundle == Bundle::Bonus(vec!["Cnidarian Reef".into()])).unwrap();
+        assert_eq!(g.nodes[own].level, 0);
+        assert!(g.or_later.contains(&(echoes, "bonus:Reef".into())) && !g.counts_for.contains(&(echoes, "bonus:Reef".into())));
+        assert!(g.to_goal.contains(&(own, "bonus:Reef".into())));
+        let without = graph(&frostbound(), &goals, &difficulty(), &[], &picks, &[], 0);
+        assert_eq!(g.runs(), without.runs());
     }
 }
