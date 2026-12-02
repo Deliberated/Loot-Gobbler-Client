@@ -22,20 +22,23 @@ const CELL_W: f32 = 300.0;
 const CELL_H: f32 = 92.0;
 const GAP: f32 = 12.0;
 const TILE_W: f32 = 124.0;
-const TILE_H: f32 = 102.0;
+const TILE_H: f32 = 114.0;
 const TILE_GAP: f32 = 8.0;
-const PORTAL: f32 = 32.0;
+const PORTAL: f32 = 44.0;
 
 #[derive(Default)]
 pub struct FameBonusesView {
     /// The set whose dungeons are open below its cell.
     open: Option<&'static str>,
+    /// A set opened from the quest route: highlighted a moment (its name, since when; below 0: from the next frame).
+    flash: Option<(&'static str, f64)>,
 }
 
 impl FameBonusesView {
     /// Opens a set's dungeons (from the quest route).
     pub fn show_bonus(&mut self, name: &str) {
         self.open = SETS.iter().find(|s| s.name == name).map(|s| s.name);
+        self.flash = self.open.map(|n| (n, -1.0));
     }
 }
 
@@ -86,6 +89,16 @@ impl FameBonusesView {
         let icons = &mut *c.icons;
         let mut asks: Vec<crate::window::Ask> = Vec::new();
         let open = &mut self.open;
+        let time = ui.input(|i| i.time);
+        if let Some((_, at)) = &mut self.flash {
+            if *at < 0.0 {
+                *at = time;
+            }
+            if time - *at > 2.4 {
+                self.flash = None;
+            }
+        }
+        let flash = self.flash;
         widgets::section(
             ui,
             &p,
@@ -272,6 +285,23 @@ impl FameBonusesView {
                         for (i, set) in row.iter().enumerate() {
                             let r = Rect::from_min_size(pos2(left + i as f32 * (CELL_W + GAP), y), vec2(CELL_W, CELL_H));
                             let is_tracked = tracked.iter().any(|t| t == set.name);
+                            // opened from the quest route: a gold glow, pulsing out
+                            if let Some((n, at)) = flash
+                                && n == set.name
+                            {
+                                let age = (time - at) as f32;
+                                let pulse = (1.0 - age / 2.4) * (0.5 + 0.5 * (age * 7.0).cos());
+                                for k in 0..4 {
+                                    let a = pulse * (0.9 - k as f32 * 0.2);
+                                    ui.painter().rect_stroke(
+                                        r.expand(2.0 + k as f32 * 2.5),
+                                        10.0,
+                                        Stroke::new(2.0, crate::quests::CLAIMABLE.gamma_multiply(a.max(0.0))),
+                                        StrokeKind::Outside,
+                                    );
+                                }
+                                ui.ctx().request_repaint();
+                            }
                             match cell(ui, &p, r, set, counts, is_tracked, *open == Some(set.name)) {
                                 CellClick::Open => *open = if *open == Some(set.name) { None } else { Some(set.name) },
                                 CellClick::Track => {
@@ -502,23 +532,29 @@ fn bar(
             );
             let n = fame_bonus::completed(counts, name);
             let solved = n.is_some_and(|n| n > 0);
-            if solved {
-                painter.rect_stroke(tr, 6.0, Stroke::new(2.0, crate::quests::CLAIMABLE), StrokeKind::Inside);
-            }
+            // done: greyed out
+            let grey = |c: Color32| if solved { c.gamma_multiply(0.4) } else { c };
             // the portal, the difficulty below it, the name below that
             let ic = pos2(tr.center().x, tr.top() + 6.0 + PORTAL / 2.0);
             if let Some(t) = portal_id(data, name).and_then(|id| icons.object(ui.ctx(), data, id, PORTAL as u32)) {
                 let ir = Rect::from_center_size(ic, vec2(PORTAL, PORTAL) * crate::icons::portal_scale(name));
-                painter.image(t.id(), ir, crate::detail::uv(), Color32::WHITE);
+                painter.image(t.id(), ir, crate::detail::uv(), if solved { Color32::from_gray(80) } else { Color32::WHITE });
             }
             let dr = Rect::from_center_size(pos2(tr.center().x, tr.top() + 6.0 + PORTAL + 12.0), vec2(30.0, 14.0));
-            painter.rect_stroke(dr, 3.0, Stroke::new(1.0, p.gold.gamma_multiply(0.9)), StrokeKind::Inside);
+            painter.rect_stroke(dr, 3.0, Stroke::new(1.0, grey(p.gold.gamma_multiply(0.9))), StrokeKind::Inside);
             let dt = if (diff - diff.round()).abs() < 1e-9 { format!("{}", diff.round() as i64) } else { format!("{diff}") };
-            jtext::draw(&painter, dr.center(), Align2::CENTER_CENTER, &dt, &text(11.0), p.gold);
+            jtext::draw(&painter, dr.center(), Align2::CENTER_CENTER, &dt, &text(11.0), grey(p.gold));
             let f = text(14.0);
             let mut ny = dr.bottom() + 5.0;
             for line in name_lines(&painter, name, &f, TILE_W - 8.0) {
-                jtext::draw(&painter, pos2(tr.center().x, ny), Align2::CENTER_TOP, &line, &f, if solved { p.ink } else { p.ink_soft });
+                jtext::draw(
+                    &painter,
+                    pos2(tr.center().x, ny),
+                    Align2::CENTER_TOP,
+                    &line,
+                    &f,
+                    if solved { fixed::MUTED.gamma_multiply(0.7) } else { p.ink },
+                );
                 ny += 15.0;
             }
             if ready {
