@@ -1927,7 +1927,7 @@ fn merge_mock(ui: &egui::Ui, pal: &lg_ui::theme::Palette, icons: &mut lg_ui::ico
     let merge_x = |r: egui::Rect| r.left() - 46.0;
     let w = 2.5;
     // pink: A to 1, alone: straight in
-    m_line(&mut ls, vec![out(a, -8.0), pos2(r1.left() - 3.0, r1.center().y + -8.0)], M_PINK, w);
+    m_line(&mut ls, vec![out(a, -8.0), m_stop(pos2(r1.left() - 3.0, r1.center().y - 8.0), w)], M_PINK, w);
     m_arrow(painter, pos2(r1.left() - 3.0, r1.center().y - 8.0), M_PINK);
     // green: three lines into 2, corners of 90° only, as few parallel as can be. A and B meet where they reach the upper
     // gap (a brace) and go on as one line; C, alone, joins that line (the one already carrying more is the main one:
@@ -1939,29 +1939,45 @@ fn merge_mock(ui: &egui::Ui, pal: &lg_ui::theme::Palette, icons: &mut lg_ui::ico
     let g2 = m_metro(out(b, -8.0), early, b.right() + 40.0);
     let g3 = m_metro(out(c, 0.0), joins, up_x);
     let two = vec![early, joins];
-    let three = m_metro(joins, pos2(r2.left() - 3.0, r2.center().y), merge_x(r2));
+    let three = m_metro(joins, m_stop(pos2(r2.left() - 3.0, r2.center().y), 4.5), merge_x(r2));
     m_line(&mut ls, g1, M_GREEN, w);
     m_line(&mut ls, g2, M_GREEN, w);
     m_line(&mut ls, g3, M_GREEN, w);
     m_line(&mut ls, two, M_GREEN, 3.5);
     m_line(&mut ls, three, M_GREEN, 4.5);
-    m_arrow(painter, pos2(r2.left() - 3.0, r2.center().y), M_GREEN);
+    m_arrow_w(painter, pos2(r2.left() - 3.0, r2.center().y), M_GREEN, 4.5);
     // blue: B into the difficulty (its row), the difficulty down the lower gap into 3 (alone: as it is); its corners
     // away from the green ones
     let bm = pos2(m.left() - 3.0, m.center().y);
-    m_line(&mut ls, vec![out(b, 8.0), bm], M_BLUE, w);
+    m_line(&mut ls, vec![out(b, 8.0), m_stop(bm, w)], M_BLUE, w);
     m_arrow(painter, bm, M_BLUE);
     let b3 = pos2(r3.left() - 3.0, r3.center().y);
-    m_line(&mut ls, m_metro(out(m, 0.0), b3, m.right() + 24.0), M_BLUE, w);
+    m_line(&mut ls, m_metro(out(m, 0.0), m_stop(b3, w), m.right() + 24.0), M_BLUE, w);
     m_arrow(painter, b3, M_BLUE);
     m_draw_lines(painter, &ls);
 }
 
 fn m_arrow(painter: &egui::Painter, tip: egui::Pos2, c: egui::Color32) {
+    m_arrow_w(painter, tip, c, 2.0);
+}
+
+/// An arrowhead for a line `w` wide: long and wide enough to stay pointy around it.
+fn m_arrow_w(painter: &egui::Painter, tip: egui::Pos2, c: egui::Color32, w: f32) {
     use egui::pos2;
+    let (len, half) = m_head(w);
     painter.add(egui::Shape::convex_polygon(
-        vec![tip, pos2(tip.x - 9.0, tip.y - 5.0), pos2(tip.x - 9.0, tip.y + 5.0)],
+        vec![tip, pos2(tip.x - len, tip.y - half), pos2(tip.x - len, tip.y + half)],
         c,
         egui::Stroke::NONE,
     ));
+}
+
+/// An arrowhead's length and half width for a line `w` wide.
+fn m_head(w: f32) -> (f32, f32) {
+    (9.0f32.max(w * 2.8), 5.0f32.max(w * 1.6))
+}
+
+/// Where a line `w` wide ends before an arrowhead at `tip`: a little inside the head, short of its point.
+fn m_stop(tip: egui::Pos2, w: f32) -> egui::Pos2 {
+    egui::pos2(tip.x - m_head(w).0 + 3.0, tip.y)
 }
