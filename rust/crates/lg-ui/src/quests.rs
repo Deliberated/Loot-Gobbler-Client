@@ -329,7 +329,8 @@ impl QuestsView {
         // (each goal keeps the colour it was given when tracked)
         let mut groups: Vec<(Vec<String>, std::collections::BTreeSet<String>, usize)> = Vec::new();
         for (g, colour) in lg_app::quest_route::tracked(&track_value) {
-            let mine = lg_app::quest_route::needed(&app.missions, std::slice::from_ref(&g), now_s);
+            // every path to it (the route takes the cheaper of two; here both show)
+            let mine = lg_app::quest_route::related(&app.missions, std::slice::from_ref(&g), now_s);
             let joins = groups.iter().position(|(gs, c, _)| mine.iter().any(|k| gs.contains(k)) || c.contains(&g));
             match joins {
                 Some(i) => {
@@ -531,7 +532,9 @@ impl QuestsView {
                                     continue;
                                 }
                                 // out of and into each row at its middle, the same point
-                                lane_arrow(&painter, x0, lx, py + ph / 2.0, ky + kh / 2.0, color);
+                                // a full line where it is the one mission needed, dashed where it is one of two (either)
+                                let either = parents.get(k).is_some_and(|ps| ps.len() > 1);
+                                lane_arrow(&painter, x0, lx, py + ph / 2.0, ky + kh / 2.0, color, either);
                             }
                         }
                     }
@@ -939,9 +942,10 @@ fn tinkerer_row(
     h
 }
 
-/// An arrow left of the list: a dashed bow out of the row at `from_y`, reaching left to its lane at `lx`, back into
-/// the row at `to_y` (the list's left edge at `x0`), an arrow head there.
-fn lane_arrow(painter: &egui::Painter, x0: f32, lx: f32, from_y: f32, to_y: f32, color: Color32) {
+/// An arrow left of the list: a bow out of the row at `from_y`, reaching left to its lane at `lx`, back into the row
+/// at `to_y` (the list's left edge at `x0`), an arrow head there; dashed for one of two missions either of which will
+/// do, full for the one mission needed.
+fn lane_arrow(painter: &egui::Painter, x0: f32, lx: f32, from_y: f32, to_y: f32, color: Color32, either: bool) {
     let tip = x0 - 2.0;
     // a cubic bow: level out of the row and into the other, its deepest point near the lane
     let reach = (x0 - lx) * 1.33;
@@ -954,7 +958,11 @@ fn lane_arrow(painter: &egui::Painter, x0: f32, lx: f32, from_y: f32, to_y: f32,
             pos2(w[0] * p0.x + w[1] * p1.x + w[2] * p2.x + w[3] * p3.x, w[0] * p0.y + w[1] * p1.y + w[2] * p2.y + w[3] * p3.y)
         })
         .collect();
-    painter.extend(egui::Shape::dashed_line(&pts, Stroke::new(2.0, color), 6.0, 4.0));
+    if either {
+        painter.extend(egui::Shape::dashed_line(&pts, Stroke::new(2.0, color), 6.0, 4.0));
+    } else {
+        painter.add(egui::Shape::line(pts, Stroke::new(2.0, color)));
+    }
     painter.add(egui::Shape::convex_polygon(
         vec![pos2(tip, to_y), pos2(tip - 8.0, to_y - 5.0), pos2(tip - 8.0, to_y + 5.0)],
         color,

@@ -172,6 +172,26 @@ fn waits(missions: &Missions, goal_keys: &[String], now_s: i64) -> (BTreeSet<Str
     (out, before)
 }
 
+/// The missions on the way to the goals, every path: where two lead into a mission (either opens it), both, as far
+/// back as they are not done; a mission open already needs nothing before it.
+pub fn related(missions: &Missions, goal_keys: &[String], now_s: i64) -> BTreeSet<String> {
+    let views = missions.views(now_s);
+    let by: HashMap<String, &View> = views.iter().flat_map(|(_, l)| l.iter()).map(|v| (key(v), v)).collect();
+    let mut out = BTreeSet::new();
+    let mut todo: Vec<String> = goal_keys.to_vec();
+    while let Some(k) = todo.pop() {
+        let Some(v) = by.get(&k) else { continue };
+        if done(v) && !goal_keys.contains(&k) {
+            continue;
+        }
+        if !out.insert(k.clone()) || done(v) || v.status != Status::Locked {
+            continue;
+        }
+        todo.extend(v.mission.parents().iter().map(|p| format!("{}:{p}", v.season.id)));
+    }
+    out
+}
+
 /// The missions tracked: the goals and every mission not done yet they need first (on the path taken where two
 /// lead in).
 pub fn needed(missions: &Missions, goal_keys: &[String], now_s: i64) -> BTreeSet<String> {
@@ -422,6 +442,8 @@ mod tests {
         // "End" opens after either "Crawl" or "Deep": the cheaper path (Crawl: one Spider Den) is taken
         let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<BTreeSet<String>>();
         assert_eq!(needed(&m, &["9:4".to_string()], 0), set(&["9:1", "9:2", "9:4"]));
+        // shown: both paths
+        assert_eq!(related(&m, &["9:4".to_string()], 0), set(&["9:1", "9:2", "9:3", "9:4"]));
         // tracking both paths' missions: they are open at the same time after "Start"
         let goals = vec!["9:2".to_string(), "9:3".to_string(), "9:4".to_string()];
         assert_eq!(needed(&m, &goals, 0), set(&["9:1", "9:2", "9:3", "9:4"]));
