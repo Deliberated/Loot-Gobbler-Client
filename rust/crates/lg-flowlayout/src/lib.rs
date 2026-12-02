@@ -206,6 +206,13 @@ pub fn layout(g: &Graph, o: &Options) -> Layout {
     if sb < sa { b } else { a }
 }
 
+/// A first drawing in a few milliseconds (one ordering, no search): to show while [`layout`] works on the best.
+pub fn layout_quick(g: &Graph, o: &Options) -> Layout {
+    let lg = layered::build_with(g, true);
+    let ord = order::minimise(g, &lg);
+    finish(g, &lg, &ord, o)
+}
+
 /// The best drawing found for one layering, and its score.
 fn arrange(g: &Graph, lg: &layered::Layered, o: &Options) -> (Layout, Score) {
     // the crossing minimisation from several starting orders (the input's and fixed shuffles of it): the one whose

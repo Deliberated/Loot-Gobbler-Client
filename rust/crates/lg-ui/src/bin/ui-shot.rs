@@ -6,6 +6,9 @@
 //! With `--data` the views show that folder's records (read only) and its `assets`.
 
 fn main() {
+    // the quest route's best layout at once (the app works it out beside the window and shows a quick one first)
+    // SAFETY: set before any other thread starts
+    unsafe { std::env::set_var("LG_LAYOUT_SYNC", "1") };
     let args: Vec<String> = std::env::args().skip(1).collect();
     // `ui-shot skins <data dir>`: every character's look, "skin <charId> <w>x<h> <fnv of the ARGB pixels>"
     if let [cmd, dir] = args.as_slice()
@@ -904,6 +907,17 @@ fn main() {
             harness.run_steps(40);
             let img = harness.render().expect("render");
             img.save(std::path::Path::new(out).join(format!("{}-zoom1.png", tab.replace(':', "-").replace(' ', "_")))).expect("save");
+        }
+        // UI_SHOT_TIME=n: n more frames of the view, timed (what a frame costs, for finding lag)
+        if let Some(n) = std::env::var("UI_SHOT_TIME").ok().and_then(|v| v.parse::<u32>().ok()) {
+            let mut worst = 0.0f64;
+            let t = std::time::Instant::now();
+            for _ in 0..n {
+                let f = std::time::Instant::now();
+                harness.step();
+                worst = worst.max(f.elapsed().as_secs_f64());
+            }
+            println!("{tab}: {:.1} ms a frame, worst {:.1} ms", t.elapsed().as_secs_f64() * 1000.0 / n as f64, worst * 1000.0);
         }
         // UI_SHOT_CLICK_AT="x,y": a click there once the view settled, then frames of what it sets off (60 a second)
         if let Some(points) = click_at {

@@ -1834,17 +1834,43 @@ fn flow_new(
         }
         h.finish()
     };
+    // a changed route is drawn at once from a quick layout; the best one is worked out beside the window (it takes up
+    // to half a second) and takes its place when done
     let id = ui.scope_id().with("route-new-layout");
-    type Kept = (u64, std::sync::Arc<(fl::Layout, Vec<Vec<fl::shared::Run>>)>);
-    let cached: Option<Kept> = ui.data(|d| d.get_temp(id));
+    type Laid = std::sync::Arc<(fl::Layout, Vec<Vec<fl::shared::Run>>)>;
+    type Done = std::sync::Arc<std::sync::Mutex<Option<(u64, Laid)>>>;
+    let laid = |l: fl::Layout| -> Laid {
+        // each line's runs: how many edges of its flow each stretch carries
+        let runs = fl::shared::runs(&fg, &l);
+        std::sync::Arc::new((l, runs))
+    };
+    let done: Done = ui.data_mut(|d| d.get_temp_mut_or_default::<Done>(id.with("done")).clone());
+    if let Some((k, l)) = done.lock().ok().and_then(|mut s| s.take())
+        && k == key
+    {
+        ui.data_mut(|d| d.insert_temp(id, (key, l)));
+    }
+    let cached: Option<(u64, Laid)> = ui.data(|d| d.get_temp(id));
     let kept = match cached {
         Some((k, l)) if k == key => l,
-        _ => {
-            let l = fl::layout(&fg, &fl::Options::default());
-            // each line's runs: how many edges of its flow each stretch carries
-            let runs = fl::shared::runs(&fg, &l);
-            let l = std::sync::Arc::new((l, runs));
+        // LG_LAYOUT_SYNC (set by ui-shot): the best layout at once, as a picture needs it
+        _ if std::env::var_os("LG_LAYOUT_SYNC").is_some() => {
+            let l = laid(fl::layout(&fg, &fl::Options::default()));
             ui.data_mut(|d| d.insert_temp(id, (key, l.clone())));
+            l
+        }
+        _ => {
+            let l = laid(fl::layout_quick(&fg, &fl::Options::default()));
+            ui.data_mut(|d| d.insert_temp(id, (key, l.clone())));
+            let (g2, ctx, slot) = (fg.clone(), ui.ctx().clone(), done.clone());
+            std::thread::spawn(move || {
+                let l = fl::layout(&g2, &fl::Options::default());
+                let runs = fl::shared::runs(&g2, &l);
+                if let Ok(mut s) = slot.lock() {
+                    *s = Some((key, std::sync::Arc::new((l, runs))));
+                }
+                ctx.request_repaint();
+            });
             l
         }
     };
