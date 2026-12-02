@@ -634,6 +634,12 @@ fn table(
                     let mine = b.players.iter().find(|x| x.me).and_then(|m| m.guild.as_deref()).filter(|g| !g.is_empty());
                     let guildmate = mine.is_some_and(|g| pl.guild.as_deref() == Some(g)) || who.0.contains(&pl.name.to_lowercase());
                     let mut marks: Vec<(&str, Color32, bool)> = Vec::new();
+                    // how the numbers were come by: yours sniffed (your own packets), the others' observed
+                    if pl.me {
+                        marks.push(("SNIFFED", Color32::from_rgb(0x3F, 0xC4, 0xD6), true));
+                    } else {
+                        marks.push(("OBSERVED", Color32::from_rgb(0xB0, 0x8C, 0xF5), true));
+                    }
                     if !pl.me && guildmate {
                         marks.push(("GUILD", Color32::from_rgb(0x4C, 0xAF, 0x50), true));
                     }
