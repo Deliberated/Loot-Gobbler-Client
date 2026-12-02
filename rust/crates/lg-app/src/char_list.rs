@@ -330,6 +330,21 @@ impl Characters {
     }
 
     /// The list saved at the last login, read on the first enchantment lookup (Java `slotEnchants`).
+    /// The dungeon counts decoded again from the list saved at the last login (they were once read 16 statistics
+    /// off, see [`crate::pc_stats`]): each character in it gets its counts as the list has them.
+    pub fn redecode_dungeons(&mut self) {
+        let Some(xml) = self.saved_list.as_deref() else { return };
+        let Ok(Some(list)) = crate::realm_character::char_list(xml, &mut Default::default()) else { return };
+        for r in &list {
+            if let (Some(c), Some(done)) = (self.chars.get_mut(&r.char_id), dungeons_done(r))
+                && c.dungeons.as_ref() != Some(&done)
+            {
+                c.dungeons = Some(done);
+                self.dirty = true;
+            }
+        }
+    }
+
     pub fn read_saved_list(&mut self, now: i64) {
         if self.saved_list_read {
             return;
