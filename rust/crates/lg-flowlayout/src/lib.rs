@@ -14,6 +14,7 @@
 pub mod fixtures;
 mod layered;
 pub mod metrics;
+mod order;
 pub mod rules;
 pub mod svg;
 
@@ -150,11 +151,12 @@ impl Default for Options {
 
 /// Lays the graph out.
 ///
-/// So far: cycles broken, layers assigned, long edges through dummies ([`layered`]); the boxes of a layer still in
-/// their input order and stacked, each edge stepping from vertex to vertex of its chain, turning in the middle of
+/// So far: cycles broken, layers assigned, long edges through dummies ([`layered`]); the boxes of each layer in the
+/// order crossing the fewest ([`order`]) and stacked, each edge stepping from vertex to vertex of its chain, turning in the middle of
 /// each gap; an edge inside a layer out to the layer's right side and back in.
 pub fn layout(g: &Graph, o: &Options) -> Layout {
     let lg = layered::build(g);
+    let order = order::minimise(g, &lg);
     let nl = lg.layers.len();
     let mut width = vec![0.0f64; nl];
     for v in &lg.vertices {
@@ -164,9 +166,9 @@ pub fn layout(g: &Graph, o: &Options) -> Layout {
     for l in 1..nl {
         x[l] = x[l - 1] + width[l - 1] + o.layer_gap;
     }
-    // each vertex's box: stacked in its layer in index order (a dummy spans its layer's width)
+    // each vertex's box: stacked in its layer in the order crossing the fewest (a dummy spans its layer's width)
     let mut rects = vec![Rect::default(); lg.vertices.len()];
-    for (l, vs) in lg.layers.iter().enumerate() {
+    for (l, vs) in order.iter().enumerate() {
         let mut y = 0.0;
         for &v in vs {
             let vx = &lg.vertices[v];
