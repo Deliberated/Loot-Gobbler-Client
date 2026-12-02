@@ -9,7 +9,7 @@ v0.0.11:
 - Where two missions lead into one (either opens it), the way with fewer runs left is taken; such a mission counts as open as soon as either is done
 - The Overview shows the way there in a box of its own: the dungeons flow from left to right in the order the missions open, those in one column open at the same time
 - A dungeon that counts for several missions at once is run only as often as the one needing the most asks, and where a mission gives a choice, the dungeon run anyway (or fitting another mission's difficulty) is picked
-- Missions asking for dungeons of a difficulty get a real dungeon of it: the one you run most, with others it could be
+- Missions asking for dungeons of a difficulty get a real dungeon of it: the one you run most, shown as a stack; hover it and every other dungeon of that difficulty folds open above it
 
 **Battle passes:** 
 - A new battle pass's picture is downloaded by itself as soon as its missions load

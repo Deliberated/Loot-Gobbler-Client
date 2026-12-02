@@ -97,7 +97,8 @@ pub fn section(
                 return;
             }
             let data = app.world.data();
-            let steps = quest_route::route(&app.missions, &goals, &data.difficulty, &pool(app), now / 1000);
+            let pool = pool(app);
+            let steps = quest_route::route(&app.missions, &goals, &data.difficulty, &pool, now / 1000);
             if steps.is_empty() {
                 widgets::muted(ui, "The missions you track load when you log in to the game.");
                 return;
@@ -113,7 +114,7 @@ pub fn section(
             );
             ui.add_space(12.0);
             egui::ScrollArea::horizontal().id_salt("quest-route").show(ui, |ui| {
-                untrack = flow(ui, p, app, icons, &steps);
+                untrack = flow(ui, p, app, icons, &steps, &pool);
             });
         })],
     );
@@ -123,7 +124,7 @@ pub fn section(
 }
 
 /// The columns and their lines; the goal whose cross was clicked.
-fn flow(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, steps: &[Step]) -> Option<String> {
+fn flow(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, steps: &[Step], pool: &[String]) -> Option<String> {
     let data = app.world.data();
     let mut cols: Vec<Vec<Node>> = steps.iter().map(nodes).collect();
     // the goals at the end
@@ -189,7 +190,7 @@ fn flow(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, steps: &[Step]) 
         for (j, n) in c.iter().enumerate() {
             let r = rects[i][j];
             match n {
-                Node::Dungeon(d) => dungeon_node(ui, &painter, p, data, icons, r, d, i),
+                Node::Dungeon(d) => dungeon_node(ui, &painter, p, data, icons, r, d, i, pool),
                 Node::Any(lo, hi, runs, mission) => {
                     boxed(&painter, p, r, i == 0);
                     let dr = Rect::from_center_size(pos2(r.left() + 10.0 + ICON / 2.0, r.center().y), vec2(24.0, 24.0));
@@ -298,12 +299,34 @@ fn dungeon_node(
     r: Rect,
     d: &RouteDungeon,
     col: usize,
+    pool: &[String],
 ) {
     boxed(painter, p, r, col == 0);
     let x = r.left() + 10.0;
-    if let Some(t) = data.dungeons.portal_by_name.get(&d.name).and_then(|id| icons.object(ui.ctx(), data, *id, ICON as u32)) {
-        let ir = Rect::from_center_size(pos2(x + ICON / 2.0, r.center().y), vec2(ICON, ICON) * crate::icons::portal_scale(&d.name));
-        painter.image(t.id(), ir, crate::detail::uv(), Color32::WHITE);
+    let ir = Rect::from_center_size(pos2(x + ICON / 2.0, r.center().y), vec2(ICON, ICON));
+    // for "any dungeon of a difficulty": a stack, the others it could be peeking out behind; on hover they fold
+    // open above it
+    let others: Vec<&String> = d
+        .fills
+        .first()
+        .map(|(lo, hi)| {
+            pool.iter().filter(|n| **n != d.name && data.difficulty.get(*n).is_some_and(|v| *v >= lo - 1e-9 && *v <= hi + 1e-9)).collect()
+        })
+        .unwrap_or_default();
+    let portal = |icons: &mut Icons, name: &str| {
+        data.dungeons.portal_by_name.get(name).and_then(|id| icons.object(ui.ctx(), data, *id, ICON as u32))
+    };
+    for (j, n) in others.iter().take(2).enumerate().rev() {
+        if let Some(t) = portal(icons, n) {
+            let o = 4.0 * (j + 1) as f32;
+            painter.image(t.id(), ir.translate(vec2(-o, -o)), crate::detail::uv(), Color32::from_gray(140));
+        }
+    }
+    if let Some(t) = portal(icons, &d.name) {
+        painter.image(t.id(), ir.scale_from_center(crate::icons::portal_scale(&d.name)), crate::detail::uv(), Color32::WHITE);
+    }
+    if !others.is_empty() {
+        stack_panel(ui, p, data, icons, ir, d, &others, col);
     }
     let tx = x + ICON + 8.0;
     let f = text(16.0);
@@ -340,7 +363,89 @@ fn dungeon_node(
     if let Some(u) = d.under {
         tip += &format!("\nIn under {}:{:02} min", u / 60, u % 60);
     }
-    widgets::tip(ui, r, ("route-dungeon", col, d.name.as_str()), &tip);
+    // (the stack has its own panel: the tip is for the rest of the box)
+    let tip_r = if others.is_empty() { r } else { Rect::from_min_max(pos2(ir.right() + 6.0, r.top()), r.max) };
+    widgets::tip(ui, tip_r, ("route-dungeon", col, d.name.as_str()), &tip);
+}
+
+/// The dungeons a "dungeon of a difficulty" could be, folded open above its stack while the mouse is on it (as the
+/// fame graph's stacks open): their portals in a grid, the one under the mouse bigger and named below them.
+#[allow(clippy::too_many_arguments)]
+fn stack_panel(
+    ui: &Ui,
+    p: &Palette,
+    data: &lg_gamedata::GameData,
+    icons: &mut Icons,
+    ir: Rect,
+    d: &RouteDungeon,
+    others: &[&String],
+    col: usize,
+) {
+    const CELL: f32 = 42.0;
+    const PER_ROW: usize = 6;
+    let all: Vec<&str> = std::iter::once(d.name.as_str()).chain(others.iter().map(|s| s.as_str())).collect();
+    let cols = all.len().min(PER_ROW);
+    let rows = all.len().div_ceil(PER_ROW);
+    let (w, h) = (cols as f32 * CELL + 16.0, rows as f32 * CELL + 16.0 + 22.0);
+    let panel = Rect::from_min_size(pos2(ir.center().x - 20.0, ir.top() - 8.0 - h), vec2(w.max(200.0), h));
+    let hover = ui.input(|i| i.pointer.hover_pos());
+    let id = ui.scope_id().with(("route-stack", col, d.name.as_str()));
+    let was_open: bool = ui.data(|m| m.get_temp(id)).unwrap_or(false);
+    let on_stack = hover.is_some_and(|q| ir.expand(6.0).contains(q));
+    let open = on_stack || (was_open && hover.is_some_and(|q| panel.union(ir).expand(6.0).contains(q)));
+    ui.data_mut(|m| m.insert_temp(id, open));
+    let t = ui.ctx().animate_bool_with_time(id.with("t"), open, 0.2);
+    if t <= 0.0 {
+        return;
+    }
+    // over everything else, folding out of the stack
+    let mut painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, id.with("layer")));
+    painter.set_opacity(t);
+    let e = 1.0 - (1.0 - t) * (1.0 - t);
+    let from = ir.center();
+    let grown = Rect::from_center_size(
+        panel.center() + (from - panel.center()) * (1.0 - e) * 0.6,
+        vec2(panel.width() * (0.5 + 0.5 * e), panel.height() * (0.5 + 0.5 * e)),
+    );
+    let ground = Color32::from_rgb(p.header.r(), p.header.g(), p.header.b());
+    painter.rect(grown, 6.0, ground, Stroke::new(1.0, p.gold.gamma_multiply(0.6)), StrokeKind::Inside);
+    let mut named: Option<&str> = None;
+    for (k, name) in all.iter().enumerate() {
+        let (c, rw) = ((k % PER_ROW) as f32, (k / PER_ROW) as f32);
+        let cell = Rect::from_min_size(pos2(panel.left() + 8.0 + c * CELL, panel.top() + 8.0 + rw * CELL), vec2(CELL, CELL));
+        let cell = Rect::from_center_size(cell.center() + (from - cell.center()) * (1.0 - e) * 0.6, cell.size());
+        let under = t > 0.99 && hover.is_some_and(|q| cell.contains(q));
+        let mag = ui.ctx().animate_value_with_time(id.with(("cell", k)), if under { 1.2 } else { 1.0 }, 0.08);
+        if let Some(tex) = data.dungeons.portal_by_name.get(*name).and_then(|pid| icons.object(ui.ctx(), data, *pid, ICON as u32)) {
+            let size = ICON * (0.6 + 0.4 * e) * mag * crate::icons::portal_scale(name);
+            painter.image(tex.id(), Rect::from_center_size(cell.center(), vec2(size, size)), crate::detail::uv(), Color32::WHITE);
+        }
+        if k == 0 {
+            // the one taken: gold underneath
+            painter.rect_filled(Rect::from_min_size(pos2(cell.center().x - 8.0, cell.bottom() - 3.0), vec2(16.0, 2.0)), 1.0, p.gold);
+        }
+        if under {
+            named = Some(name);
+        }
+    }
+    // below the grid: the one under the mouse, else what they are
+    let line = match named {
+        Some(n) => match data.difficulty.get(n) {
+            Some(v) => format!("{n} · difficulty {}", trim(*v)),
+            None => n.to_string(),
+        },
+        None => d.fills.first().map_or(String::new(), |(lo, hi)| format!("Any of these counts: difficulty {}–{}", trim(*lo), trim(*hi))),
+    };
+    let f = text(14.0);
+    jtext::draw(
+        &painter,
+        pos2(panel.left() + 10.0, panel.bottom() - 8.0),
+        Align2::LEFT_BOTTOM,
+        &widgets::fit(&painter, &line, &f, panel.width() - 20.0),
+        &f,
+        if named.is_some() { p.ink } else { fixed::MUTED },
+    );
+    ui.ctx().request_repaint();
 }
 
 /// A soft S-curve between two points (leaving and arriving level).
