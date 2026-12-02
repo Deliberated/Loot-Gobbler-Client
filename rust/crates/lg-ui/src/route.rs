@@ -1726,6 +1726,20 @@ fn drawn_path(pts: &[Pos2], hops: &[Pos2], radius: f32, hop: f32) -> Vec<Pos2> {
                     out.push(pos2(hx - d.x * hop * ang.cos(), a.y - hop * ang.sin()));
                 }
             }
+        } else if (a.x - b.x).abs() < 0.5 {
+            // on an upright stretch (a dotted line giving way): the arch bulges to the right
+            let mut on: Vec<f32> = hops
+                .iter()
+                .filter(|h| (h.x - a.x).abs() < 0.5 && h.y > a.y.min(b.y) + hop && h.y < a.y.max(b.y) - hop)
+                .map(|h| h.y)
+                .collect();
+            on.sort_by(|p, q| (p * d.y).total_cmp(&(q * d.y)));
+            for hy in on {
+                for i in 0..=10 {
+                    let ang = std::f32::consts::PI * i as f32 / 10.0;
+                    out.push(pos2(a.x + hop * ang.sin(), hy - d.y * hop * ang.cos()));
+                }
+            }
         }
         out.push(e);
     }
@@ -1893,7 +1907,7 @@ fn flow_new(
             {
                 *last = b - dir * (head_len - 3.0);
             }
-            let path = drawn_path(&body, &hops, 8.0, 6.0);
+            let path = drawn_path(&body, &hops, 8.0, if e.kind == fl::Kind::Dotted { 8.0 } else { 6.0 });
             match e.kind {
                 fl::Kind::Solid => {
                     painter.add(Shape::line(path, Stroke::new(width(run.carries), col)));

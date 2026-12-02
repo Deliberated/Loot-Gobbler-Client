@@ -5,14 +5,28 @@
 //! 3. Different flows never share a collinear stretch (nor touch).
 //! 4. Edges of one flow share a trunk and branch as late as possible (once apart, never together again).
 //! 5. No hops within a flow: its edges never cross each other (a branch is a junction).
-//! 6. Hops only where two different flows cross: exactly one, on a level segment, clear of corners and ends.
+//! 6. Hops only where two different flows cross: exactly one, clear of corners and ends. A dotted line crossing a
+//!    solid or dashed one gives way (it hops, level or upright); otherwise the hop is on the level segment.
 //! 7. The same input gives the same output (see the tests: [`crate::layout`] run twice).
 
-use crate::{Graph, Layout, Point, Rect};
+use crate::{Graph, Kind, Layout, Point, Rect};
 
 /// How far a hop keeps from a corner or an end of its line (its radius and a little room).
 pub const HOP_CLEAR: f64 = 10.0;
 const EPS: f64 = 0.5;
+
+/// Where edges `i` and `j` cross, which of them hops: a dotted line gives way to a solid or dashed one; between two of
+/// a kind, the one crossing on its level segment.
+pub(crate) fn hopper(g: &Graph, i: usize, j: usize, i_level: bool) -> usize {
+    let (di, dj) = (g.edges[i].kind == Kind::Dotted, g.edges[j].kind == Kind::Dotted);
+    if di != dj {
+        if di { i } else { j }
+    } else if i_level {
+        i
+    } else {
+        j
+    }
+}
 
 pub(crate) type Seg = (Point, Point);
 
@@ -206,9 +220,9 @@ pub fn check(g: &Graph, l: &Layout) -> Report {
             1 => {
                 let h = at[0];
                 let line = &l.edges[h.edge];
-                let on_level = segs(line).any(|s| level(s) && on(h.at, s));
-                if !on_level {
-                    r.hops.push(format!("the hop at ({:.0}, {:.0}) is not on a level stretch", p.x, p.y));
+                let i_level = segs(&l.edges[*i]).any(|s| level(s) && on(*p, s));
+                if h.edge != hopper(g, *i, *j, i_level) {
+                    r.hops.push(format!("the hop at ({:.0}, {:.0}) is on the line that should not give way", p.x, p.y));
                 }
                 let near = line.iter().any(|q| (q.x - h.at.x).abs() + (q.y - h.at.y).abs() < HOP_CLEAR);
                 if near {
@@ -340,5 +354,16 @@ mod tests {
         let mut l = good();
         l.hops.push(Hop { edge: 0, at: p(150.0, 50.0) });
         assert!(!check(&two(), &l).hops.is_empty(), "a hop where nothing crosses");
+    }
+
+    #[test]
+    fn a_dotted_line_gives_way() {
+        // edge 1 dotted, crossing the solid edge 0 on its upright stretch: the dotted one hops there
+        let mut g = two();
+        g.edges[1].kind = Kind::Dotted;
+        let mut l = good();
+        assert!(!check(&g, &l).hops.is_empty(), "the solid line hops over a dotted one");
+        l.hops = vec![Hop { edge: 1, at: p(100.0, 50.0) }];
+        assert_eq!(check(&g, &l), Report::default());
     }
 }

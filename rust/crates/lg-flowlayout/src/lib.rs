@@ -266,7 +266,7 @@ fn finish(g: &Graph, lg: &layered::Layered, order: &[Vec<usize>], o: &Options) -
 /// The line hops: where lines of two different flows cross, the one running level there arches over the other (each
 /// edge on that level stretch, as a trunk's edges are drawn on top of each other).
 fn hops(g: &Graph, edges: &[Vec<Point>]) -> Vec<Hop> {
-    use rules::{crossing, level, segs};
+    use rules::{crossing, hopper, level, segs};
     let mut out: Vec<Hop> = Vec::new();
     for i in 0..edges.len() {
         for j in 0..edges.len() {
@@ -274,11 +274,9 @@ fn hops(g: &Graph, edges: &[Vec<Point>]) -> Vec<Hop> {
                 continue;
             }
             for s in segs(&edges[i]) {
-                if !level(s) {
-                    continue;
-                }
                 for t in segs(&edges[j]) {
                     if let Some(at) = crossing(s, t)
+                        && hopper(g, i, j, level(s)) == i
                         && !out.iter().any(|h| h.edge == i && (h.at.x - at.x).abs() < 0.5 && (h.at.y - at.y).abs() < 0.5)
                     {
                         out.push(Hop { edge: i, at });
