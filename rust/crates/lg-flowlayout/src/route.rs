@@ -195,7 +195,8 @@ pub(crate) fn route(g: &Graph, l: &Layered, order: &[Vec<usize>], cy: &[f64], pt
             }
         }
     }
-    // where lines of one flow from several sources join: on the last lane turning into the port they share
+    // where lines of one flow from several sources join: the line from furthest left runs into the port they share,
+    // each other lane meets it there
     for (ly, groups) in gaps.iter().enumerate() {
         let mut ins: BTreeMap<(u32, usize), Vec<f64>> = BTreeMap::new();
         for (gi, gr) in groups.iter().enumerate() {
@@ -204,14 +205,16 @@ pub(crate) fn route(g: &Graph, l: &Layered, order: &[Vec<usize>], cy: &[f64], pt
                 ins.entry((gr.flow, t.0)).or_default().push(x);
             }
         }
-        for ((flow, b), xs) in ins {
-            let x = xs.iter().copied().fold(f64::MIN, f64::max);
-            if xs.len() < 2 || x == f64::MIN {
+        for ((flow, b), mut xs) in ins {
+            if xs.len() < 2 {
                 continue;
             }
+            xs.sort_by(f64::total_cmp);
             let y = groups.iter().find_map(|gr| gr.to.iter().find(|t| gr.flow == flow && t.0 == b)).map_or(0.0, |t| t.1);
-            if !junctions.iter().any(|j| j.flow == flow && (j.at.x - x).abs() < 0.5 && (j.at.y - y).abs() < 0.5) {
-                junctions.push(Junction { at: Point::new(x, y), flow });
+            for &x in &xs[1..] {
+                if x > f64::MIN && !junctions.iter().any(|j| j.flow == flow && (j.at.x - x).abs() < 0.5 && (j.at.y - y).abs() < 0.5) {
+                    junctions.push(Junction { at: Point::new(x, y), flow });
+                }
             }
         }
     }
@@ -290,6 +293,24 @@ mod tests {
         let refs = vec![&a, &b];
         assert_eq!(lane_order(&refs), vec![1, 0]);
         assert!(cost(&refs, &[0, 1]) >= 1000);
+    }
+
+    #[test]
+    fn marks_every_join_with_a_dot() {
+        // one flow from three sources into one target: A (top) and B (middle) turn down in lanes, C (bottom) comes in
+        // level; where each lane meets the line already there, a dot
+        let mut g = Graph::default();
+        let a = g.node("A", 20.0, 20.0, Some(0));
+        let b = g.node("B", 20.0, 20.0, Some(0));
+        let c = g.node("C", 20.0, 20.0, Some(0));
+        let t = g.node("T", 20.0, 20.0, Some(1));
+        for s in [a, b, c] {
+            g.edge(s, t, crate::Kind::Solid, 0);
+        }
+        let l = crate::layout(&g, &Default::default());
+        assert!(crate::rules::check(&g, &l).ok());
+        let lanes = l.edges.iter().filter(|e| e.len() > 2).count();
+        assert_eq!(l.junctions.len(), lanes.min(2), "{:?}", l.junctions);
     }
 
     #[test]

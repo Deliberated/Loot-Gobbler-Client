@@ -1891,8 +1891,8 @@ fn flow_new(
         }
         let hops: Vec<Pos2> = layout.hops.iter().filter(|hp| hp.edge == k).map(|hp| to_screen(hp.at)).collect();
         let col = if lit_edge(k) { colour(e.tag) } else { grey(colour(e.tag)) };
-        // thicker where it carries more edges of its flow (a trunk), the change at the junctions
-        let width = |carries: usize| (2.0 + (carries as f32 - 1.0) * 0.9).min(5.0);
+        // one width throughout (joined or shared stretches too)
+        let width = |_carries: usize| 2.0;
         let edge_runs = runs.get(k).cloned().unwrap_or_default();
         let last_w = edge_runs.last().map_or(2.0, |r| width(r.carries));
         let pts: Vec<Pos2> = line.iter().map(|q| to_screen(*q)).collect();
