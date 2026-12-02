@@ -184,14 +184,7 @@ fn divider(painter: &egui::Painter, x: f32, y0: f32, y1: f32, color: Color32) {
 /// The objectives' parts: lines above bars ("One of these:"), and the objectives with bars.
 enum Goal {
     Line(String, Color32),
-    /// `to_do`: not met, and no other choice of its group met either.
-    Bar {
-        text: String,
-        have: i32,
-        need: i32,
-        met: bool,
-        to_do: bool,
-    },
+    Bar { text: String, have: i32, need: i32, met: bool },
 }
 
 fn goals(v: &View) -> Vec<Goal> {
@@ -215,17 +208,12 @@ fn goals(v: &View) -> Vec<Goal> {
         if g.len() > 1 {
             out.push(Goal::Line("One of these:".into(), ONE_OF));
         }
-        // a choice already made (one of them met): the others need nothing either
-        let met_of = |i: usize| {
-            m.conds.get(i).and_then(Option::as_ref).is_some_and(|c| done || v.progress.get(i).copied().unwrap_or(0) >= c.amount.max(1))
-        };
-        let group_met = g.iter().any(|&i| met_of(i));
         for &i in g {
             let Some(cond) = m.conds.get(i).and_then(Option::as_ref) else { continue };
             let need = cond.amount.max(1);
             let have = if done { need } else { v.progress.get(i).copied().unwrap_or(0).min(need) };
             let met = have >= need;
-            out.push(Goal::Bar { text: cond.text(), have, need, met, to_do: !met && !(g.len() > 1 && group_met) });
+            out.push(Goal::Bar { text: cond.text(), have, need, met });
         }
     }
     out
@@ -672,8 +660,8 @@ fn item(ui: &Ui, icons: &mut crate::icons::Icons, app: &lg_app::App, id: i32, co
 }
 
 /// The objectives from `gy`; gives the first and the last bar's middle.
-/// The soft gold light behind a bar still to fill on a tracked mission you can do now (Java `halo`: the bar's shape
-/// 3 px larger, blurred to nothing within 12 px): rings fading outward, each as strong as the blur is there.
+/// The soft gold light behind a filled bar on a tracked mission (Java `halo`: the bar's shape 3 px larger, blurred to
+/// nothing within 12 px): rings fading outward, each as strong as the blur is there.
 fn halo(painter: &egui::Painter, bar: Rect) {
     const REACH: i32 = 12;
     // a gaussian's edge (sigma 4) past the shape 3 px around the bar: how much light at d px from the bar
@@ -698,11 +686,12 @@ fn draw_goals(painter: &egui::Painter, p: &Palette, list: &[Goal], gx: f32, gy: 
                 jtext::draw(painter, pos2(gx, y), Align2::LEFT_TOP, t, &sm, if faded { fixed::MUTED } else { *c });
                 y += LINE_H;
             }
-            Goal::Bar { text: t, have, need, met, to_do } => {
+            Goal::Bar { text: t, have, need, met } => {
                 let shown = widgets::fit(painter, t, &sm, W_GOAL);
                 jtext::draw(painter, pos2(gx, y), Align2::LEFT_TOP, &shown, &sm, if faded { fixed::MUTED } else { p.ink });
                 let bar = Rect::from_min_size(pos2(gx, y + LINE_H), vec2(W_BAR, 12.0));
-                if glow && *to_do {
+                // what is done already glows
+                if glow && *met {
                     halo(painter, bar);
                 }
                 painter.rect_filled(bar, 6.0, Color32::from_rgb(0x5C, 0x4B, 0x36));
@@ -806,8 +795,8 @@ fn mission_row(
     x += W_NAME;
     // the objectives in the middle of the row
     let gh = goals_height(&list);
-    // on a tracked mission you can do now, the bars still to fill glow
-    let glow = needed && matches!(v.status, Status::InProgress | Status::Claimable);
+    // on a tracked mission, the bars filled already glow
+    let glow = needed;
     let (first, last) = draw_goals(&painter, p, &list, x, cy - gh / 2.0, faded, glow);
     // the arrow: one gentle wave, or a swoosh gathering several objectives
     let lx = x + W_GOAL;

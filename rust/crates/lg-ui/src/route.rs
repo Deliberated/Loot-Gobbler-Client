@@ -383,7 +383,10 @@ fn stack_panel(
 ) {
     const CELL: f32 = 42.0;
     const PER_ROW: usize = 6;
-    let all: Vec<&str> = std::iter::once(d.name.as_str()).chain(others.iter().map(|s| s.as_str())).collect();
+    // the hardest first (top), the easiest last (bottom)
+    let mut all: Vec<&str> = std::iter::once(d.name.as_str()).chain(others.iter().map(|s| s.as_str())).collect();
+    let rating = |n: &str| data.difficulty.get(n).copied().unwrap_or(0.0);
+    all.sort_by(|a, b| rating(b).total_cmp(&rating(a)).then(a.cmp(b)));
     let cols = all.len().min(PER_ROW);
     let rows = all.len().div_ceil(PER_ROW);
     let (w, h) = (cols as f32 * CELL + 16.0, rows as f32 * CELL + 16.0 + 22.0);
@@ -420,7 +423,7 @@ fn stack_panel(
             let size = ICON * (0.6 + 0.4 * e) * mag * crate::icons::portal_scale(name);
             painter.image(tex.id(), Rect::from_center_size(cell.center(), vec2(size, size)), crate::detail::uv(), Color32::WHITE);
         }
-        if k == 0 {
+        if *name == d.name {
             // the one taken: gold underneath
             painter.rect_filled(Rect::from_min_size(pos2(cell.center().x - 8.0, cell.bottom() - 3.0), vec2(16.0, 2.0)), 1.0, p.gold);
         }
