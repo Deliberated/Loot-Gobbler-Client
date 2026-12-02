@@ -1867,6 +1867,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "lg-flowlayout"
+version = "0.0.10"
+
+[[package]]
 name = "lg-gamedata"
 version = "0.0.10"
 dependencies = [
