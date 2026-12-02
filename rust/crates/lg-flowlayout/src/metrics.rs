@@ -1,5 +1,6 @@
 //! What a layout optimises, in this order: fewer crossings, fewer bends, shorter lines. A flow's shared trunk is
-//! counted once: bends are the distinct corners of each flow, length the ink each flow puts down.
+//! counted once: crossings are the places two flows cross, bends the distinct corners of each flow, length the ink
+//! each flow puts down.
 
 use crate::rules::{crossing, level, segs, upright};
 use crate::{Graph, Layout};
@@ -24,20 +25,28 @@ impl std::fmt::Display for Metrics {
 pub fn measure(g: &Graph, l: &Layout) -> Metrics {
     let n = g.edges.len().min(l.edges.len());
     let mut m = Metrics::default();
+    // each place two flows cross, once (a trunk's edges cross there together)
+    let mut seen: Vec<(i64, i64, u32, u32)> = Vec::new();
+    let at = |v: f64| (v * 2.0).round() as i64;
     for i in 0..n {
         for j in i + 1..n {
-            if g.edges[i].flow == g.edges[j].flow {
+            let (fi, fj) = (g.edges[i].flow, g.edges[j].flow);
+            if fi == fj {
                 continue;
             }
             for s in segs(&l.edges[i]) {
                 for t in segs(&l.edges[j]) {
-                    if crossing(s, t).is_some() {
-                        m.crossings += 1;
+                    if let Some(p) = crossing(s, t) {
+                        let k = (at(p.x), at(p.y), fi.min(fj), fi.max(fj));
+                        if !seen.contains(&k) {
+                            seen.push(k);
+                        }
                     }
                 }
             }
         }
     }
+    m.crossings = seen.len();
     // per flow: its distinct corners, and its level and upright stretches merged
     let mut flows: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
     for (k, e) in g.edges.iter().enumerate().take(n) {
@@ -88,6 +97,30 @@ pub fn measure(g: &Graph, l: &Layout) -> Metrics {
 mod tests {
     use super::*;
     use crate::{Kind, Point};
+
+    #[test]
+    fn counts_a_crossing_of_a_trunk_once() {
+        let mut g = Graph::default();
+        for name in ["A", "B", "C", "D", "E"] {
+            g.node(name, 10.0, 10.0, None);
+        }
+        g.edge(0, 1, Kind::Solid, 0);
+        g.edge(0, 2, Kind::Solid, 0);
+        g.edge(3, 4, Kind::Solid, 1);
+        let p = Point::new;
+        let l = Layout {
+            nodes: Vec::new(),
+            // the trunk (two edges) level along y 0, crossed by the other flow's upright line at x 30
+            edges: vec![
+                vec![p(0.0, 0.0), p(100.0, 0.0)],
+                vec![p(0.0, 0.0), p(50.0, 0.0), p(50.0, 40.0), p(100.0, 40.0)],
+                vec![p(30.0, -20.0), p(30.0, 20.0)],
+            ],
+            junctions: Vec::new(),
+            hops: Vec::new(),
+        };
+        assert_eq!(measure(&g, &l).crossings, 1);
+    }
 
     #[test]
     fn counts_a_shared_trunk_once() {

@@ -158,7 +158,8 @@ impl Default for Options {
 ///
 /// The order is chosen on the finished drawing: the crossing minimisation runs from several starting orders and the
 /// best drawing (fewer crossings, then fewer bends, then shorter lines, every rule kept) goes on; then neighbouring
-/// vertices swap wherever the drawing gets better still.
+/// vertices swap, and a long line's dummies step past their neighbours all at once, wherever the drawing gets better
+/// still.
 pub fn layout(g: &Graph, o: &Options) -> Layout {
     let lg = layered::build(g);
     // the crossing minimisation from several starting orders (the input's and fixed shuffles of it): the one whose
@@ -199,6 +200,42 @@ pub fn layout(g: &Graph, o: &Options) -> Layout {
                     better = true;
                 } else {
                     order[ly].swap(i, i + 1);
+                }
+            }
+        }
+        // a long line's dummies all stepping past their neighbour above (below) at once
+        let mut dummies: Vec<Vec<usize>> = Vec::new();
+        for chain in &lg.chains {
+            let ds: Vec<usize> = chain.iter().copied().filter(|&v| lg.vertices[v].node.is_none()).collect();
+            if !ds.is_empty() && !dummies.contains(&ds) {
+                dummies.push(ds);
+            }
+        }
+        for ds in &dummies {
+            for up in [true, false] {
+                let mut trial = order.clone();
+                let mut moved = false;
+                for &d in ds {
+                    let ly = lg.vertices[d].layer as usize;
+                    let Some(i) = trial[ly].iter().position(|&v| v == d) else { continue };
+                    if up && i > 0 {
+                        trial[ly].swap(i, i - 1);
+                        moved = true;
+                    } else if !up && i + 1 < trial[ly].len() {
+                        trial[ly].swap(i, i + 1);
+                        moved = true;
+                    }
+                }
+                if !moved {
+                    continue;
+                }
+                let l = finish(g, &lg, &trial, o);
+                let s = score(g, &l);
+                if s < best_score && rules::check(g, &l).ok() {
+                    best = l;
+                    best_score = s;
+                    order = trial;
+                    better = true;
                 }
             }
         }

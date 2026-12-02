@@ -7,7 +7,7 @@ fn the_screenshot_crosses_no_more_than_it_did() {
     let g = fixtures::screenshot();
     let m = metrics::measure(&g, &layout(&g, &Default::default()));
     println!("screenshot: {m}");
-    assert!(m.crossings <= 7, "{m}");
+    assert!(m.crossings <= 6, "{m}");
 }
 
 #[test]
