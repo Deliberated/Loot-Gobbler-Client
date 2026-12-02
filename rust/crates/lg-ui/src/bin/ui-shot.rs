@@ -1935,34 +1935,21 @@ fn merge_mock(ui: &egui::Ui, pal: &lg_ui::theme::Palette, icons: &mut lg_ui::ico
     // pink: A to 1, alone: straight in
     m_line(&mut ls, vec![out(a, -8.0), pos2(r1.left() - 3.0, r1.center().y + -8.0)], M_PINK, w);
     m_arrow(painter, pos2(r1.left() - 3.0, r1.center().y - 8.0), M_PINK);
-    // green: three lines into 2 meeting at one point: each leaves its gap at its own place and curves straight into
-    // the merge point, all at once (the one from higher up leaving further right: they do not cross); the lowest goes up
-    // only once past where the dashed line climbs (no crossing there)
+    // green: three lines into 2. Lines sharing a gap merge as early as they can (A and B where they reach the upper
+    // gap) and go on as one, thicker line; the lines left leave their gaps at the same x and curve smoothly into one
+    // merge point before the reward. The lowest goes up only once past where the dashed line climbs.
     let join = pos2(merge_x(r2), r2.center().y);
-    let into = |from: egui::Pos2| -> Vec<egui::Pos2> {
-        let (c1, c2) = (pos2(from.x, from.y + (join.y - from.y) * 0.75), pos2(from.x + (join.x - from.x) * 0.45, join.y));
-        (0..=28)
-            .map(|i| {
-                let t = i as f32 / 28.0;
-                let u = 1.0 - t;
-                (from.to_vec2() * (u * u * u)
-                    + c1.to_vec2() * (3.0 * u * u * t)
-                    + c2.to_vec2() * (3.0 * u * t * t)
-                    + join.to_vec2() * (t * t * t))
-                    .to_pos2()
-            })
-            .collect()
-    };
-    let leave = |src: egui::Pos2, ch: f32, turn_in: f32, x: f32| -> Vec<egui::Pos2> {
-        let mut v = m_metro(src, pos2(x, ch), turn_in);
-        v.extend(into(pos2(x, ch)));
-        v
-    };
-    let g1 = leave(out(a, 8.0), ch1 - 6.0, a.right() + 40.0, join.x - 70.0);
-    let g2 = leave(out(b, -8.0), ch1 + 6.0, b.right() + 30.0, join.x - 82.0);
-    let g3 = leave(out(c, 0.0), ch2 - 6.0, m.left() - 30.0, join.x - 76.0);
+    let early = pos2(a.right() + 90.0, ch1);
+    let leave_x = join.x - 110.0;
+    let g1 = m_metro(out(a, 8.0), early, a.right() + 40.0);
+    let g2 = m_metro(out(b, -8.0), early, b.right() + 40.0);
+    let mut trunk = vec![early, pos2(leave_x, ch1)];
+    trunk.extend(m_s(pos2(leave_x, ch1), join));
+    let mut g3 = m_metro(out(c, 0.0), pos2(leave_x, ch2 - 6.0), m.left() - 30.0);
+    g3.extend(m_s(pos2(leave_x, ch2 - 6.0), join));
     m_line(&mut ls, g1, M_GREEN, w);
     m_line(&mut ls, g2, M_GREEN, w);
+    m_line(&mut ls, trunk, M_GREEN, 3.5);
     m_line(&mut ls, g3, M_GREEN, w);
     m_line(&mut ls, vec![join, pos2(r2.left() - 3.0, r2.center().y)], M_GREEN, 4.5);
     m_arrow(painter, pos2(r2.left() - 3.0, r2.center().y), M_GREEN);
