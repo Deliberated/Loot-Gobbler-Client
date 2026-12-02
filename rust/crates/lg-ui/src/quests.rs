@@ -588,7 +588,8 @@ impl QuestsView {
                 {
                     let ry = y - list_top.get();
                     if !*scrolled {
-                        shown_at_out.set(Some(ry));
+                        // its middle in the middle of the list
+                        shown_at_out.set(Some(ry + h / 2.0 - out.inner_rect.height() / 2.0));
                     }
                     let age = (time - at) as f32;
                     if age < 2.4 {
@@ -653,7 +654,7 @@ impl QuestsView {
             && !*scrolled
             && let Some(ry) = shown_at_out.get()
         {
-            self.scroll_to = Some(ry - 60.0);
+            self.scroll_to = Some(ry);
             *scrolled = true;
         }
         if self.focus.as_ref().is_some_and(|(_, at, _)| time - at > 3.0) {

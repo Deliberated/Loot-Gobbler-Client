@@ -44,6 +44,50 @@ pub fn toggled(value: &str, key: &str) -> String {
     g.iter().map(|(k, c)| format!("{k}@{c}")).collect::<Vec<_>>().join(",")
 }
 
+/// The setting holding the dungeons picked to focus on where an objective lets one of several do:
+/// "season:mission#objective=Dungeon|Dungeon;...".
+pub const CHOICES_KEY: &str = "trackedChoices";
+
+/// The picks in a setting's value, by objective.
+pub fn choices(value: &str) -> HashMap<String, Vec<String>> {
+    value
+        .split(';')
+        .filter_map(|e| e.split_once('='))
+        .map(|(id, names)| (id.trim().to_string(), names.split('|').map(str::trim).filter(|n| !n.is_empty()).map(str::to_string).collect()))
+        .filter(|(_, n): &(String, Vec<String>)| !n.is_empty())
+        .collect()
+}
+
+/// The value with a dungeon picked for an objective, or no longer.
+pub fn toggled_choice(value: &str, id: &str, dungeon: &str) -> String {
+    let mut all: Vec<(String, Vec<String>)> = choices(value).into_iter().collect();
+    all.sort();
+    match all.iter_mut().find(|(k, _)| k == id) {
+        Some((_, names)) => {
+            if let Some(i) = names.iter().position(|n| n == dungeon) {
+                names.remove(i);
+            } else {
+                names.push(dungeon.to_string());
+            }
+        }
+        None => all.push((id.to_string(), vec![dungeon.to_string()])),
+    }
+    all.iter().filter(|(_, n)| !n.is_empty()).map(|(k, n)| format!("{k}={}", n.join("|"))).collect::<Vec<_>>().join(";")
+}
+
+/// An objective one of several dungeons will do: its options and what you picked of them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choice {
+    /// "season:mission#objective" (the setting's key).
+    pub id: String,
+    /// Each option: the dungeon, the runs left, the runs asked.
+    pub options: Vec<(String, i32, i32)>,
+    pub picked: Vec<String>,
+    /// Those shown on the route (the one in front first): the picked ones (else the one the route takes), and any
+    /// other as far along as they are.
+    pub shown: Vec<String>,
+}
+
 /// A dungeon to run in a step.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RouteDungeon {
@@ -58,6 +102,8 @@ pub struct RouteDungeon {
     pub under: Option<i32>,
     /// The difficulties it is run for ("any dungeon of difficulty 6-10"), lowest and highest.
     pub fills: Vec<(f64, f64)>,
+    /// Where it is one of several an objective lets do.
+    pub choice: Option<Choice>,
 }
 
 /// Dungeons of a difficulty a step needs: how many, and how many of its dungeons count already.
@@ -209,7 +255,15 @@ fn range(t: &str) -> (f64, f64) {
 
 /// The steps to the goals; `difficulty`: each dungeon's rating; `pool`: the dungeons an objective asking for any
 /// dungeon of a difficulty may take, the one to take first first (e.g. the most run).
-pub fn route(missions: &Missions, goal_keys: &[String], difficulty: &HashMap<String, f64>, pool: &[String], now_s: i64) -> Vec<Step> {
+/// `picks`: the dungeons picked to focus on, by objective (see [`choices`]).
+pub fn route(
+    missions: &Missions,
+    goal_keys: &[String],
+    difficulty: &HashMap<String, f64>,
+    pool: &[String],
+    picks: &HashMap<String, Vec<String>>,
+    now_s: i64,
+) -> Vec<Step> {
     let views = missions.views(now_s);
     let by: HashMap<String, &View> = views.iter().flat_map(|(_, l)| l.iter()).map(|v| (key(v), v)).collect();
     let (tracked, before) = waits(missions, goal_keys, now_s);
@@ -236,13 +290,15 @@ pub fn route(missions: &Missions, goal_keys: &[String], difficulty: &HashMap<Str
         .into_values()
         .map(|mut vs| {
             vs.sort_by_key(|v| (v.season.id, v.mission.id));
-            step(&vs, goal_keys, difficulty, pool)
+            step(&vs, goal_keys, difficulty, pool, picks)
         })
         .collect()
 }
 
 /// A dungeon an objective takes, the runs left, its time limit.
 type Pick = (String, i32, Option<i32>);
+/// An objective one of several dungeons will do: its mission, its id, each option with the runs it asks.
+type ChoiceAsked = (String, String, Vec<(Pick, i32)>);
 
 /// The step's dungeons of a difficulty (mission, lowest, highest, how many): what the planned dungeons cover, and
 /// how many runs of any such dungeon are left on top. The narrowest range first: its runs count for every wider
@@ -268,10 +324,17 @@ fn range_tasks(
     (out, left)
 }
 
-fn step(vs: &[&View], goal_keys: &[String], difficulty: &HashMap<String, f64>, pool: &[String]) -> Step {
+fn step(
+    vs: &[&View],
+    goal_keys: &[String],
+    difficulty: &HashMap<String, f64>,
+    pool: &[String],
+    picks: &HashMap<String, Vec<String>>,
+) -> Step {
     let mut s = Step::default();
     let mut need: BTreeMap<String, RouteDungeon> = BTreeMap::new();
-    let mut choices: Vec<(String, Vec<Pick>)> = Vec::new();
+    // mission, objective id, its options with the runs each asks
+    let mut choices: Vec<ChoiceAsked> = Vec::new();
     let mut ranges: Vec<(String, f64, f64, i32)> = Vec::new();
     let add = |need: &mut BTreeMap<String, RouteDungeon>, d: &str, runs: i32, mission: &str, under: Option<i32>| {
         let e = need.entry(d.to_string()).or_insert(RouteDungeon {
@@ -282,6 +345,7 @@ fn step(vs: &[&View], goal_keys: &[String], difficulty: &HashMap<String, f64>, p
             instead_of: Vec::new(),
             under: None,
             fills: Vec::new(),
+            choice: None,
         });
         e.runs = e.runs.max(runs);
         if !e.missions.iter().any(|m| m == mission) {
@@ -314,11 +378,15 @@ fn step(vs: &[&View], goal_keys: &[String], difficulty: &HashMap<String, f64>, p
                 continue; // this objective is met
             }
             let mut dungeons = Vec::new();
+            let mut asked: Vec<i32> = Vec::new();
             let mut texts = Vec::new();
             for &i in &g {
                 let Some(c) = &m.conds[i] else { continue };
                 match c.kind {
-                    3 | 14 => dungeons.push((c.target_text(), left(i), c.time.filter(|_| c.kind == 14))),
+                    3 | 14 => {
+                        dungeons.push((c.target_text(), left(i), c.time.filter(|_| c.kind == 14)));
+                        asked.push(c.amount);
+                    }
                     4 | 12 if g.len() == 1 => {
                         let (lo, hi) = range(&c.target_text());
                         ranges.push((mname.clone(), lo, hi, left(i)));
@@ -334,7 +402,8 @@ fn step(vs: &[&View], goal_keys: &[String], difficulty: &HashMap<String, f64>, p
                     let (d, n, under) = &dungeons[0];
                     add(&mut need, d, *n, &mname, *under);
                 } else {
-                    choices.push((mname.clone(), dungeons));
+                    let id = format!("{}#{}", key(v), g.first().copied().unwrap_or(0));
+                    choices.push((mname.clone(), id, dungeons.into_iter().zip(asked).collect()));
                 }
             } else if !texts.is_empty() || !dungeons.is_empty() {
                 let mut all = texts;
@@ -349,24 +418,42 @@ fn step(vs: &[&View], goal_keys: &[String], difficulty: &HashMap<String, f64>, p
     }
     // the choices: what leaves the step the fewest runs in all (its difficulty ranges counted), on a tie the
     // dungeon run anyway (fewer places to go), then the fewest runs
-    for (mname, options) in choices {
+    // (the dungeons you picked come first; with none picked, the route's own; any other option as far along as they
+    // are shows with them, the one furthest along in front)
+    for (mname, id, options) in choices {
         let cost = |o: &Pick| {
             let mut trial = need.clone();
             add(&mut trial, &o.0, o.1, &mname, o.2);
             let (_, generic) = range_tasks(&trial, &ranges, difficulty);
             trial.values().map(|d| d.runs).sum::<i32>() + generic
         };
-        let best = options.iter().min_by_key(|o| (cost(o), !need.contains_key(&o.0), o.1)).cloned();
-        if let Some((d, n, under)) = best {
-            add(&mut need, &d, n, &mname, under);
-            let others: Vec<String> = options.iter().filter(|o| o.0 != d).map(|o| o.0.clone()).collect();
-            if let Some(e) = need.get_mut(&d) {
-                for o in others {
-                    if !e.instead_of.contains(&o) {
-                        e.instead_of.push(o);
-                    }
+        let picked: Vec<String> =
+            picks.get(&id).map(|p| p.iter().filter(|n| options.iter().any(|(o, _)| &o.0 == *n)).cloned().collect()).unwrap_or_default();
+        let base: Vec<&(Pick, i32)> = if picked.is_empty() {
+            options.iter().min_by_key(|(o, _)| (cost(o), !need.contains_key(&o.0), o.1)).into_iter().collect()
+        } else {
+            options.iter().filter(|(o, _)| picked.contains(&o.0)).collect()
+        };
+        let progress = |(o, asked): &(Pick, i32)| asked - o.1;
+        let ahead = base.iter().map(|o| progress(o)).max().unwrap_or(0);
+        let mut shown: Vec<&(Pick, i32)> =
+            options.iter().filter(|o| base.iter().any(|b| b.0.0 == o.0.0) || (progress(o) > 0 && progress(o) >= ahead)).collect();
+        shown.sort_by_key(|(o, _)| o.1);
+        let Some(((d, n, under), _)) = shown.first().map(|x| (*x).clone()) else { continue };
+        add(&mut need, &d, n, &mname, under);
+        let choice = Choice {
+            id,
+            options: options.iter().map(|((o, left, _), asked)| (o.clone(), *left, *asked)).collect(),
+            picked,
+            shown: shown.iter().map(|(o, _)| o.0.clone()).collect(),
+        };
+        if let Some(e) = need.get_mut(&d) {
+            for (o, _) in &options {
+                if !choice.shown.contains(&o.0) && !e.instead_of.contains(&o.0) {
+                    e.instead_of.push(o.0.clone());
                 }
             }
+            e.choice = Some(choice);
         }
     }
     // what the difficulties still lack: a dungeon of that difficulty (one the step runs anyway, else the first of
@@ -455,7 +542,7 @@ mod tests {
         assert_eq!(needed(&m, &goals, 0), set(&["9:1", "9:2", "9:3", "9:4"]));
         let diff: HashMap<String, f64> = [("Snake Pit".to_string(), 2.0), ("Spider Den".to_string(), 3.5)].into_iter().collect();
         let pool = vec!["Spider Den".to_string()];
-        let r = route(&m, &goals, &diff, &pool, 0);
+        let r = route(&m, &goals, &diff, &pool, &HashMap::new(), 0);
         assert_eq!(r.len(), 3);
         assert_eq!(r[0].missions[0].1, "Start");
         // step two: 2 and 3 at the same time; the Snake Pit counts for both (and for the difficulty, below)
@@ -469,6 +556,23 @@ mod tests {
         // the goal last, with the rest it asks
         assert!(r[2].missions[0].2);
         assert_eq!(r[2].others, vec!["Defeat 75 God".to_string()]);
+    }
+
+    #[test]
+    fn picks_where_one_of_several_will_do() {
+        let m = missions();
+        let goals = vec!["9:2".to_string()];
+        // nothing picked: the Spider Den (one run) the route takes
+        let r = route(&m, &goals, &HashMap::new(), &[], &HashMap::new(), 0);
+        let d = &r[1].dungeons[0];
+        assert_eq!(d.name, "Spider Den");
+        let c = d.choice.as_ref().unwrap();
+        assert_eq!((c.id.as_str(), c.shown.clone()), ("9:2#0", vec!["Spider Den".to_string()]));
+        // the Snake Pit picked: it is shown instead
+        let picks = choices(&toggled_choice("", "9:2#0", "Snake Pit"));
+        let r = route(&m, &goals, &HashMap::new(), &[], &picks, 0);
+        assert_eq!(r[1].dungeons[0].name, "Snake Pit");
+        assert_eq!(toggled_choice("9:2#0=Snake Pit", "9:2#0", "Snake Pit"), "");
     }
 
     #[test]

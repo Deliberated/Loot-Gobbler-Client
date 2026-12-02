@@ -98,7 +98,8 @@ pub fn section(
             }
             let data = app.world.data();
             let pool = pool(app);
-            let steps = quest_route::route(&app.missions, &goals, &data.difficulty, &pool, now / 1000);
+            let picks = quest_route::choices(props.get(quest_route::CHOICES_KEY).unwrap_or(""));
+            let steps = quest_route::route(&app.missions, &goals, &data.difficulty, &pool, &picks, now / 1000);
             if steps.is_empty() {
                 widgets::muted(ui, "The missions you track load when you log in to the game.");
                 return;
@@ -115,7 +116,7 @@ pub fn section(
             );
             ui.add_space(12.0);
             egui::ScrollArea::horizontal().id_salt("quest-route").show(ui, |ui| {
-                untrack = flow(ui, p, app, icons, &steps, &pool);
+                untrack = flow(ui, p, app, icons, &steps, &pool, props.get(quest_route::CHOICES_KEY).unwrap_or(""));
             });
         })],
     );
@@ -125,7 +126,7 @@ pub fn section(
 }
 
 /// The columns and their lines; the goal whose cross was clicked.
-fn flow(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, steps: &[Step], pool: &[String]) -> Option<String> {
+fn flow(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, steps: &[Step], pool: &[String], choices_value: &str) -> Option<String> {
     let data = app.world.data();
     let mut cols: Vec<Vec<Node>> = steps.iter().map(nodes).collect();
     // the goals at the end
@@ -191,7 +192,7 @@ fn flow(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, steps: &[Step], 
         for (j, n) in c.iter().enumerate() {
             let r = rects[i][j];
             match n {
-                Node::Dungeon(d) => dungeon_node(ui, &painter, p, data, icons, r, d, i, pool),
+                Node::Dungeon(d) => dungeon_node(ui, &painter, p, data, icons, r, d, i, pool, choices_value),
                 Node::Any(lo, hi, runs, mission) => {
                     boxed(&painter, p, r, i == 0);
                     let key = steps.get(i).and_then(|s| s.missions.iter().find(|(_, n, _)| n == mission)).map(|(k, _, _)| k.clone());
@@ -292,6 +293,15 @@ fn boxed(painter: &egui::Painter, p: &Palette, r: Rect, now: bool) {
     painter.rect_stroke(r, 8.0, Stroke::new(if now { 1.5 } else { 1.0 }, if now { p.gold } else { p.line }), StrokeKind::Inside);
 }
 
+/// A dungeon in a stack's panel: its name, what shows under it (difficulty, progress), whether it is picked (gold),
+/// whether it is on the route (else dimmed).
+struct Entry {
+    name: String,
+    note: String,
+    picked: bool,
+    on: bool,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn dungeon_node(
     ui: &Ui,
@@ -303,33 +313,54 @@ fn dungeon_node(
     d: &RouteDungeon,
     col: usize,
     pool: &[String],
+    choices_value: &str,
 ) {
     boxed(painter, p, r, col == 0);
     let x = r.left() + 10.0;
     let ir = Rect::from_center_size(pos2(x + ICON / 2.0, r.center().y), vec2(ICON, ICON));
-    // for "any dungeon of a difficulty": a stack, the others it could be peeking out behind; on hover they fold
-    // open above it
-    let others: Vec<&String> = d
-        .fills
-        .first()
-        .map(|(lo, hi)| {
-            pool.iter().filter(|n| **n != d.name && data.difficulty.get(*n).is_some_and(|v| *v >= lo - 1e-9 && *v <= hi + 1e-9)).collect()
-        })
-        .unwrap_or_default();
+    // a stack of the dungeons it could be: for "any dungeon of a difficulty" every one of that difficulty (the hardest
+    // first), for "one of these" its options (picked ones in gold, a click picks); on hover they fold open above it
+    let entries: Vec<Entry> = if let Some(c) = &d.choice {
+        c.options
+            .iter()
+            .map(|(n, left, asked)| Entry {
+                name: n.clone(),
+                note: format!("{}/{}", asked - left, asked),
+                picked: c.picked.contains(n),
+                on: c.shown.contains(n),
+            })
+            .collect()
+    } else if let Some((lo, hi)) = d.fills.first() {
+        let rating = |n: &str| data.difficulty.get(n).copied().unwrap_or(0.0);
+        let mut all: Vec<&String> = pool.iter().filter(|n| rating(n) >= lo - 1e-9 && rating(n) <= hi + 1e-9).collect();
+        if !all.contains(&&d.name) {
+            all.push(&d.name);
+        }
+        all.sort_by(|a, b| rating(b).total_cmp(&rating(a)).then(a.cmp(b)));
+        all.into_iter().map(|n| Entry { name: n.clone(), note: trim(rating(n)), picked: *n == d.name, on: *n == d.name }).collect()
+    } else {
+        Vec::new()
+    };
     let portal = |icons: &mut Icons, name: &str| {
         data.dungeons.portal_by_name.get(name).and_then(|id| icons.object(ui.ctx(), data, *id, ICON as u32))
     };
-    for (j, n) in others.iter().take(2).enumerate().rev() {
-        if let Some(t) = portal(icons, n) {
+    // behind it: the others on the route first (brighter), then the rest
+    let mut behind: Vec<&Entry> = entries.iter().filter(|e| e.name != d.name).collect();
+    behind.sort_by_key(|e| !e.on);
+    for (j, e) in behind.iter().take(2).enumerate().rev() {
+        if let Some(t) = portal(icons, &e.name) {
             let o = 4.0 * (j + 1) as f32;
-            painter.image(t.id(), ir.translate(vec2(-o, -o)), crate::detail::uv(), Color32::from_gray(140));
+            let tint = if e.on { Color32::from_gray(215) } else { Color32::from_gray(140) };
+            painter.image(t.id(), ir.translate(vec2(-o, -o)), crate::detail::uv(), tint);
         }
     }
     if let Some(t) = portal(icons, &d.name) {
         painter.image(t.id(), ir.scale_from_center(crate::icons::portal_scale(&d.name)), crate::detail::uv(), Color32::WHITE);
     }
-    if !others.is_empty() {
-        stack_panel(ui, p, data, icons, ir, d, &others, col);
+    let stacked = entries.len() > 1;
+    let mut panel_open = false;
+    if stacked {
+        panel_open = stack_panel(ui, p, data, icons, ir, d, &entries, col, choices_value);
     }
     let tx = x + ICON + 8.0;
     let f = text(16.0);
@@ -343,8 +374,14 @@ fn dungeon_node(
         p.gold,
     );
     let difficulty = |lo: f64, hi: f64| format!("difficulty {}–{}", trim(lo), trim(hi));
+    let shown_too: Vec<&String> = d.choice.as_ref().map(|c| c.shown.iter().filter(|n| **n != d.name).collect()).unwrap_or_default();
     let (sub, colr) = if d.missions.len() > 1 {
         (format!("counts for {} missions at once", d.missions.len()), fixed::GREEN)
+    } else if !shown_too.is_empty() {
+        (format!("or {}", shown_too.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")), fixed::GREEN)
+    } else if let Some(c) = &d.choice {
+        let n = c.options.len() - 1;
+        (format!("or {n} other{}: hover to pick", if n == 1 { "" } else { "s" }), fixed::MUTED)
     } else if let Some((lo, hi)) = d.fills.first() {
         (format!("as a dungeon of {}", difficulty(*lo, *hi)), fixed::MUTED)
     } else if !d.instead_of.is_empty() {
@@ -360,21 +397,25 @@ fn dungeon_node(
     for (lo, hi) in &d.fills {
         tip += &format!("\nAs one of the dungeons of {} asked for", difficulty(*lo, *hi));
     }
-    if !d.instead_of.is_empty() {
+    if !d.instead_of.is_empty() && d.choice.is_none() {
         tip += &format!("\nCould also be: {}", d.instead_of.join(", "));
     }
     if let Some(u) = d.under {
         tip += &format!("\nIn under {}:{:02} min", u / 60, u % 60);
     }
-    // a click: the mission it is for
-    open_mission(ui, r, ("route-open", col, d.name.as_str()), d.keys.first().map(String::as_str));
+    tip += "\nClick: the mission it is for";
+    // a click: the mission it is for (not while its stack is open)
+    if !panel_open {
+        open_mission(ui, r, ("route-open", col, d.name.as_str()), d.keys.first().map(String::as_str));
+    }
     // (the stack has its own panel: the tip is for the rest of the box)
-    let tip_r = if others.is_empty() { r } else { Rect::from_min_max(pos2(ir.right() + 6.0, r.top()), r.max) };
+    let tip_r = if stacked { Rect::from_min_max(pos2(ir.right() + 6.0, r.top()), r.max) } else { r };
     widgets::tip(ui, tip_r, ("route-dungeon", col, d.name.as_str()), &tip);
 }
 
-/// The dungeons a "dungeon of a difficulty" could be, folded open above its stack while the mouse is on it (as the
-/// fame graph's stacks open): their portals in a grid, the one under the mouse bigger and named below them.
+/// A stack's dungeons folded open above it while the mouse is on it (as the fame graph's stacks open): their portals
+/// in a grid with what shows under each, the one under the mouse bigger and named below them. For "one of these" a
+/// click picks a dungeon to focus on (or no longer). Whether it is open.
 #[allow(clippy::too_many_arguments)]
 fn stack_panel(
     ui: &Ui,
@@ -383,19 +424,16 @@ fn stack_panel(
     icons: &mut Icons,
     ir: Rect,
     d: &RouteDungeon,
-    others: &[&String],
+    entries: &[Entry],
     col: usize,
-) {
-    const CELL: f32 = 42.0;
+    choices_value: &str,
+) -> bool {
+    const CELL: f32 = 46.0;
     const PER_ROW: usize = 6;
-    // the hardest first (top), the easiest last (bottom)
-    let mut all: Vec<&str> = std::iter::once(d.name.as_str()).chain(others.iter().map(|s| s.as_str())).collect();
-    let rating = |n: &str| data.difficulty.get(n).copied().unwrap_or(0.0);
-    all.sort_by(|a, b| rating(b).total_cmp(&rating(a)).then(a.cmp(b)));
-    let cols = all.len().min(PER_ROW);
-    let rows = all.len().div_ceil(PER_ROW);
-    let (w, h) = (cols as f32 * CELL + 16.0, rows as f32 * CELL + 16.0 + 22.0);
-    let panel = Rect::from_min_size(pos2(ir.center().x - 20.0, ir.top() - 8.0 - h), vec2(w.max(200.0), h));
+    let cols = entries.len().min(PER_ROW);
+    let rows = entries.len().div_ceil(PER_ROW);
+    let (w, h) = (cols as f32 * CELL + 16.0, rows as f32 * (CELL + 12.0) + 16.0 + 22.0);
+    let panel = Rect::from_min_size(pos2(ir.center().x - 20.0, ir.top() - 8.0 - h), vec2(w.max(290.0), h));
     let hover = ui.input(|i| i.pointer.hover_pos());
     let id = ui.scope_id().with(("route-stack", col, d.name.as_str()));
     let was_open: bool = ui.data(|m| m.get_temp(id)).unwrap_or(false);
@@ -404,56 +442,96 @@ fn stack_panel(
     ui.data_mut(|m| m.insert_temp(id, open));
     let t = ui.ctx().animate_bool_with_time(id.with("t"), open, 0.2);
     if t <= 0.0 {
-        return;
+        return false;
     }
-    // over everything else, folding out of the stack
-    let mut painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, id.with("layer")));
-    painter.set_opacity(t);
-    let e = 1.0 - (1.0 - t) * (1.0 - t);
-    let from = ir.center();
-    let grown = Rect::from_center_size(
-        panel.center() + (from - panel.center()) * (1.0 - e) * 0.6,
-        vec2(panel.width() * (0.5 + 0.5 * e), panel.height() * (0.5 + 0.5 * e)),
-    );
-    let ground = Color32::from_rgb(p.header.r(), p.header.g(), p.header.b());
-    painter.rect(grown, 6.0, ground, Stroke::new(1.0, p.gold.gamma_multiply(0.6)), StrokeKind::Inside);
-    let mut named: Option<&str> = None;
-    for (k, name) in all.iter().enumerate() {
-        let (c, rw) = ((k % PER_ROW) as f32, (k / PER_ROW) as f32);
-        let cell = Rect::from_min_size(pos2(panel.left() + 8.0 + c * CELL, panel.top() + 8.0 + rw * CELL), vec2(CELL, CELL));
-        let cell = Rect::from_center_size(cell.center() + (from - cell.center()) * (1.0 - e) * 0.6, cell.size());
-        let under = t > 0.99 && hover.is_some_and(|q| cell.contains(q));
-        let mag = ui.ctx().animate_value_with_time(id.with(("cell", k)), if under { 1.2 } else { 1.0 }, 0.08);
-        if let Some(tex) = data.dungeons.portal_by_name.get(*name).and_then(|pid| icons.object(ui.ctx(), data, *pid, ICON as u32)) {
-            let size = ICON * (0.6 + 0.4 * e) * mag * crate::icons::portal_scale(name);
-            painter.image(tex.id(), Rect::from_center_size(cell.center(), vec2(size, size)), crate::detail::uv(), Color32::WHITE);
+    let choice = d.choice.as_ref();
+    let mut toggle: Option<String> = None;
+    // over everything else (its clicks its own), folding out of the stack
+    egui::Area::new(id.with("panel")).order(egui::Order::Foreground).fixed_pos(panel.min).show(ui.ctx(), |aui| {
+        let (area, _) = aui.allocate_exact_size(panel.size(), Sense::hover());
+        let mut painter = aui.painter().clone();
+        painter.set_opacity(t);
+        let e = 1.0 - (1.0 - t) * (1.0 - t);
+        let from = ir.center();
+        let grown = Rect::from_center_size(
+            area.center() + (from - area.center()) * (1.0 - e) * 0.6,
+            vec2(area.width() * (0.5 + 0.5 * e), area.height() * (0.5 + 0.5 * e)),
+        );
+        let ground = Color32::from_rgb(p.header.r(), p.header.g(), p.header.b());
+        painter.rect(grown, 6.0, ground, Stroke::new(1.0, p.gold.gamma_multiply(0.6)), StrokeKind::Inside);
+        let mut named: Option<&Entry> = None;
+        for (k, en) in entries.iter().enumerate() {
+            let (c, rw) = ((k % PER_ROW) as f32, (k / PER_ROW) as f32);
+            let cell =
+                Rect::from_min_size(pos2(area.left() + 8.0 + c * CELL, area.top() + 8.0 + rw * (CELL + 12.0)), vec2(CELL, CELL + 12.0));
+            let cell = Rect::from_center_size(cell.center() + (from - cell.center()) * (1.0 - e) * 0.6, cell.size());
+            let resp = aui.interact(cell, id.with(("cell", k)), if choice.is_some() { Sense::click() } else { Sense::hover() });
+            let under = t > 0.99 && resp.hovered();
+            if under && choice.is_some() {
+                aui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if resp.clicked() {
+                toggle = Some(en.name.clone());
+            }
+            let mag = aui.ctx().animate_value_with_time(id.with(("mag", k)), if under { 1.2 } else { 1.0 }, 0.08);
+            let icon_c = pos2(cell.center().x, cell.top() + CELL / 2.0);
+            if en.picked && choice.is_some() {
+                // picked to focus on: a gold ring
+                painter.rect_stroke(
+                    Rect::from_center_size(icon_c, vec2(CELL - 4.0, CELL - 4.0)),
+                    6.0,
+                    Stroke::new(2.0, p.gold),
+                    StrokeKind::Inside,
+                );
+            }
+            if let Some(tex) = data.dungeons.portal_by_name.get(&en.name).and_then(|pid| icons.object(aui.ctx(), data, *pid, ICON as u32)) {
+                let size = ICON * (0.6 + 0.4 * e) * mag * crate::icons::portal_scale(&en.name);
+                let tint = if en.on || en.picked { Color32::WHITE } else { Color32::from_gray(170) };
+                painter.image(tex.id(), Rect::from_center_size(icon_c, vec2(size, size)), crate::detail::uv(), tint);
+            }
+            if en.picked && choice.is_none() {
+                // the one taken: gold underneath
+                painter.rect_filled(Rect::from_min_size(pos2(icon_c.x - 8.0, cell.top() + CELL - 3.0), vec2(16.0, 2.0)), 1.0, p.gold);
+            }
+            jtext::draw(
+                &painter,
+                pos2(icon_c.x, cell.top() + CELL),
+                Align2::CENTER_TOP,
+                &en.note,
+                &text(12.0),
+                if en.on { p.ink_soft } else { fixed::MUTED },
+            );
+            if under {
+                named = Some(en);
+            }
         }
-        if *name == d.name {
-            // the one taken: gold underneath
-            painter.rect_filled(Rect::from_min_size(pos2(cell.center().x - 8.0, cell.bottom() - 3.0), vec2(16.0, 2.0)), 1.0, p.gold);
-        }
-        if under {
-            named = Some(name);
-        }
+        // below the grid: the one under the mouse, else what they are
+        let line = match (named, choice) {
+            (Some(en), Some(_)) => {
+                format!("{} · {} · click to {}", en.name, en.note, if en.picked { "stop focusing on it" } else { "focus on it" })
+            }
+            (Some(en), None) => format!("{} · difficulty {}", en.name, en.note),
+            (None, Some(_)) => "Any one will do: click to focus on it".to_string(),
+            (None, None) => {
+                d.fills.first().map_or(String::new(), |(lo, hi)| format!("Any of these counts: difficulty {}–{}", trim(*lo), trim(*hi)))
+            }
+        };
+        let f = text(14.0);
+        jtext::draw(
+            &painter,
+            pos2(area.left() + 10.0, area.bottom() - 8.0),
+            Align2::LEFT_BOTTOM,
+            &widgets::fit(&painter, &line, &f, area.width() - 20.0),
+            &f,
+            if named.is_some() { p.ink } else { fixed::MUTED },
+        );
+    });
+    if let (Some(name), Some(c)) = (toggle, choice) {
+        let value = quest_route::toggled_choice(choices_value, &c.id, &name);
+        crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(quest_route::CHOICES_KEY.into(), value));
     }
-    // below the grid: the one under the mouse, else what they are
-    let line = match named {
-        Some(n) => match data.difficulty.get(n) {
-            Some(v) => format!("{n} · difficulty {}", trim(*v)),
-            None => n.to_string(),
-        },
-        None => d.fills.first().map_or(String::new(), |(lo, hi)| format!("Any of these counts: difficulty {}–{}", trim(*lo), trim(*hi))),
-    };
-    let f = text(14.0);
-    jtext::draw(
-        &painter,
-        pos2(panel.left() + 10.0, panel.bottom() - 8.0),
-        Align2::LEFT_BOTTOM,
-        &widgets::fit(&painter, &line, &f, panel.width() - 20.0),
-        &f,
-        if named.is_some() { p.ink } else { fixed::MUTED },
-    );
     ui.ctx().request_repaint();
+    true
 }
 
 /// A soft S-curve between two points (leaving and arriving level).
