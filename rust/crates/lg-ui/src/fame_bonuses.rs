@@ -63,8 +63,11 @@ pub fn route_bonuses(app: &App, props: &lg_app::properties::Properties) -> Vec<(
     if tracked.is_empty() {
         return Vec::new();
     }
-    let counts = character(app, props).and_then(|c| c.dungeons.as_ref());
-    SETS.iter().filter(|s| tracked.iter().any(|t| t == s.name)).map(|s| (s.name.to_string(), fame_bonus::left(s, counts))).collect()
+    let counts = character(app, props).and_then(|c| fame_bonus::counts(app, c));
+    SETS.iter()
+        .filter(|s| tracked.iter().any(|t| t == s.name))
+        .map(|s| (s.name.to_string(), fame_bonus::left(s, counts.as_ref())))
+        .collect()
 }
 
 /// A share done as a colour: dim gold at nothing, through gold, to green when complete.
@@ -264,7 +267,8 @@ impl FameBonusesView {
                         ui.allocate_exact_size(vec2(w, y - top.y + 40.0), Sense::hover());
                         return;
                     };
-                    let counts = ch.dungeons.as_ref();
+                    let counts_owned = fame_bonus::counts(app, ch);
+                    let counts = counts_owned.as_ref();
                     if counts.is_none() {
                         jtext::draw(
                             &painter,

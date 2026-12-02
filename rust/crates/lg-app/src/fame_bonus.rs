@@ -1,6 +1,6 @@
 //! The fame bonuses for completing every dungeon of a set on one character ("Dungeon Collection": Tunnel Rat, Hero of
-//! the Nexus...), each character's progress on them from the dungeon counts its character list sends, and which of
-//! them the quest route takes in.
+//! the Nexus...), each character's progress on them from the dungeon counts its character list sends (and the
+//! dungeons the app saw it clear since), and which of them the quest route takes in.
 
 use std::collections::BTreeMap;
 
@@ -335,6 +335,42 @@ pub fn completed(counts: Option<&BTreeMap<String, i32>>, dungeon: &str) -> Optio
     Some(counts.and_then(|c| c.iter().find(|(n, _)| plain(n) == p).map(|(_, v)| *v)).unwrap_or(0))
 }
 
+/// A character's dungeon counts: those its character list sent (at the last login), and where that list has a dungeon
+/// not done yet, the times the app saw the character clear it since (a run ending in victory, the one going on too). A
+/// dungeon done so counts at once, not only after the next login. None: neither is known.
+pub fn counts(app: &crate::App, c: &crate::characters::Char) -> Option<BTreeMap<String, i32>> {
+    let dv = &app.dungeon_visits;
+    let cleared = dv
+        .visits
+        .iter()
+        .chain(dv.current.iter())
+        .filter(|v| v.victory && v.character(&app.characters) == Some(c.char_id))
+        .map(|v| v.dungeon.as_str());
+    with_cleared(c.dungeons.as_ref(), cleared)
+}
+
+/// The counts with the dungeons cleared added where they have none.
+pub fn with_cleared<'a>(counts: Option<&BTreeMap<String, i32>>, cleared: impl Iterator<Item = &'a str>) -> Option<BTreeMap<String, i32>> {
+    let mut seen: BTreeMap<String, (String, i32)> = BTreeMap::new(); // by plain name: the name, how often
+    for d in cleared {
+        seen.entry(plain(d)).or_insert_with(|| (d.to_string(), 0)).1 += 1;
+    }
+    if counts.is_none() && seen.is_empty() {
+        return None;
+    }
+    let mut out = counts.cloned().unwrap_or_default();
+    for (p, (name, n)) in seen {
+        match out.iter_mut().find(|(k, _)| plain(k) == p) {
+            Some((_, v)) if *v > 0 => {}
+            Some((_, v)) => *v = n,
+            None => {
+                out.insert(name, n);
+            }
+        }
+    }
+    Some(out)
+}
+
 /// A set's progress for a character: done, of the dungeons the game counts, and those it does not count.
 pub fn progress(set: &Set, counts: Option<&BTreeMap<String, i32>>) -> (usize, usize, usize) {
     let mut out = (0, 0, 0);
@@ -382,6 +418,22 @@ pub fn route_key(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dungeon_cleared_counts_before_the_next_login() {
+        let list: BTreeMap<String, i32> = [("Pirate Cave".to_string(), 2)].into_iter().collect();
+        let c = with_cleared(Some(&list), ["Spider Den", "Spider Den", "Pirate Cave", "Oryxs Castle"].into_iter()).unwrap();
+        // the list's own count stays; what it has not yet is counted from the runs (names matched loosely)
+        assert_eq!(c.get("Pirate Cave"), Some(&2));
+        assert_eq!(c.get("Spider Den"), Some(&2));
+        assert_eq!(completed(Some(&c), "Oryx's Castle"), Some(1));
+        assert_eq!(
+            left(&SETS[0], Some(&c)).iter().filter(|d| ["Pirate Cave", "Spider Den", "Oryx's Castle"].contains(&d.as_str())).count(),
+            0
+        );
+        // nothing known at all: still nothing
+        assert_eq!(with_cleared(None, std::iter::empty()), None);
+    }
 
     #[test]
     fn counts_a_set_for_a_character() {
