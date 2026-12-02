@@ -12,6 +12,7 @@
 //! inspection, [`fixtures`] holds the graphs it is tested on.
 
 pub mod fixtures;
+mod layered;
 pub mod metrics;
 pub mod rules;
 pub mod svg;
@@ -149,53 +150,83 @@ impl Default for Options {
 
 /// Lays the graph out.
 ///
-/// For now the baseline the stages improve on: layers as pinned (else by longest path), boxes in their input
-/// order, each edge out of its source's right side, turning once in the gap after it and running level into its
-/// target's left side.
+/// So far: cycles broken, layers assigned, long edges through dummies ([`layered`]); the boxes of a layer still in
+/// their input order and stacked, each edge stepping from vertex to vertex of its chain, turning in the middle of
+/// each gap; an edge inside a layer out to the layer's right side and back in.
 pub fn layout(g: &Graph, o: &Options) -> Layout {
-    let n = g.nodes.len();
-    // layers: pinned, else one after the furthest box before it (edges backwards ignored)
-    let mut layer: Vec<u32> = g.nodes.iter().map(|nd| nd.layer.unwrap_or(0)).collect();
-    for _ in 0..n {
-        let mut changed = false;
-        for e in &g.edges {
-            if g.nodes[e.to].layer.is_none() && layer[e.to] <= layer[e.from] && e.from != e.to {
-                let want = layer[e.from] + 1;
-                if want as usize <= n {
-                    layer[e.to] = want;
-                    changed = true;
-                }
-            }
-        }
-        if !changed {
-            break;
-        }
+    let lg = layered::build(g);
+    let nl = lg.layers.len();
+    let mut width = vec![0.0f64; nl];
+    for v in &lg.vertices {
+        width[v.layer as usize] = width[v.layer as usize].max(v.w);
     }
-    let layers = layer.iter().copied().max().map_or(0, |m| m + 1) as usize;
-    let mut width = vec![0.0f64; layers];
-    for (i, nd) in g.nodes.iter().enumerate() {
-        width[layer[i] as usize] = width[layer[i] as usize].max(nd.w);
-    }
-    let mut x = vec![0.0f64; layers];
-    for l in 1..layers {
+    let mut x = vec![0.0f64; nl];
+    for l in 1..nl {
         x[l] = x[l - 1] + width[l - 1] + o.layer_gap;
     }
-    let mut y = vec![0.0f64; layers];
-    let mut nodes = vec![Rect::default(); n];
-    for (i, nd) in g.nodes.iter().enumerate() {
-        let l = layer[i] as usize;
-        nodes[i] = Rect { x: x[l], y: y[l], w: nd.w, h: nd.h };
-        y[l] += nd.h + o.node_gap;
+    // each vertex's box: stacked in its layer in index order (a dummy spans its layer's width)
+    let mut rects = vec![Rect::default(); lg.vertices.len()];
+    for (l, vs) in lg.layers.iter().enumerate() {
+        let mut y = 0.0;
+        for &v in vs {
+            let vx = &lg.vertices[v];
+            let w = if vx.node.is_some() { vx.w } else { width[l] };
+            rects[v] = Rect { x: x[l], y, w, h: vx.h };
+            y += vx.h + o.node_gap;
+        }
     }
-    let edges = g
-        .edges
-        .iter()
-        .map(|e| {
-            let (a, b) = (nodes[e.from], nodes[e.to]);
+    let nodes: Vec<Rect> = (0..g.nodes.len()).map(|i| rects[i]).collect();
+    let mut edges: Vec<Vec<Point>> = vec![Vec::new(); g.edges.len()];
+    for (k, chain) in lg.chains.iter().enumerate() {
+        if chain.is_empty() {
+            continue;
+        }
+        // along the chain: out of each vertex's right side, a turn in the gap, into the next one's left side
+        let mut pts: Vec<Point> = Vec::new();
+        for w in chain.windows(2) {
+            let (a, b) = (rects[w[0]], rects[w[1]]);
             let (s, t) = (Point::new(a.right(), a.center().y), Point::new(b.x, b.center().y));
-            let turn = a.right() + o.layer_gap / 2.0;
-            if (s.y - t.y).abs() < 1e-9 { vec![s, t] } else { vec![s, Point::new(turn, s.y), Point::new(turn, t.y), t] }
-        })
-        .collect();
+            let turn = x[lg.vertices[w[0]].layer as usize] + width[lg.vertices[w[0]].layer as usize] + o.layer_gap / 2.0;
+            for p in [s, Point::new(turn, s.y), Point::new(turn, t.y), t] {
+                push(&mut pts, p);
+            }
+        }
+        // a turned edge is drawn from its own source
+        if lg.reversed[k] {
+            pts.reverse();
+        }
+        edges[k] = pts;
+    }
+    for &k in &lg.flat {
+        let e = &g.edges[k];
+        let (a, b) = (nodes[e.from], nodes[e.to]);
+        let l = lg.vertices[e.from].layer as usize;
+        let side = x[l] + width[l] + 16.0;
+        let mut pts = Vec::new();
+        for p in [
+            Point::new(a.right(), a.center().y),
+            Point::new(side, a.center().y),
+            Point::new(side, b.center().y),
+            Point::new(b.right(), b.center().y),
+        ] {
+            push(&mut pts, p);
+        }
+        edges[k] = pts;
+    }
     Layout { nodes, edges, junctions: Vec::new(), hops: Vec::new() }
+}
+
+/// Adds a point to a polyline, leaving out repeats and points in the middle of a straight stretch.
+fn push(pts: &mut Vec<Point>, p: Point) {
+    if pts.last().is_some_and(|q| (q.x - p.x).abs() < 1e-9 && (q.y - p.y).abs() < 1e-9) {
+        return;
+    }
+    if pts.len() >= 2 {
+        let (a, b) = (pts[pts.len() - 2], pts[pts.len() - 1]);
+        let straight = ((a.x - b.x).abs() < 1e-9 && (b.x - p.x).abs() < 1e-9) || ((a.y - b.y).abs() < 1e-9 && (b.y - p.y).abs() < 1e-9);
+        if straight {
+            pts.pop();
+        }
+    }
+    pts.push(p);
 }
