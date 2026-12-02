@@ -48,12 +48,14 @@ fn cost(groups: &[&Group], order: &[usize]) -> usize {
             let (a, b) = (groups[i], groups[j]);
             let (alo, ahi) = a.span();
             let (blo, bhi) = b.span();
-            // b's line in crosses a's upright stretch; a's lines out cross b's
+            // b's line in crosses a's upright stretch; a's lines out cross b's (never within one flow: its lines
+            // from two sources only join)
+            let w = if a.flow == b.flow { 1000 } else { 1 };
             if a.upright() && b.y > alo + 0.5 && b.y < ahi - 0.5 {
-                k += 1;
+                k += w;
             }
             if b.upright() {
-                k += a.to.iter().filter(|t| t.1 > blo + 0.5 && t.1 < bhi - 0.5).count();
+                k += w * a.to.iter().filter(|t| t.1 > blo + 0.5 && t.1 < bhi - 0.5).count();
             }
             // b leaving at a height a arrives at: b's line in would run along a's line out
             if a.to.iter().any(|t| (t.1 - b.y).abs() < 0.5) {
@@ -193,6 +195,26 @@ pub(crate) fn route(g: &Graph, l: &Layered, order: &[Vec<usize>], cy: &[f64], pt
             }
         }
     }
+    // where lines of one flow from several sources join: on the last lane turning into the port they share
+    for (ly, groups) in gaps.iter().enumerate() {
+        let mut ins: BTreeMap<(u32, usize), Vec<f64>> = BTreeMap::new();
+        for (gi, gr) in groups.iter().enumerate() {
+            for t in &gr.to {
+                let x = if (t.1 - gr.y).abs() > 0.5 { group_lane.get(&(ly, gi)).copied().unwrap_or(f64::MIN) } else { f64::MIN };
+                ins.entry((gr.flow, t.0)).or_default().push(x);
+            }
+        }
+        for ((flow, b), xs) in ins {
+            let x = xs.iter().copied().fold(f64::MIN, f64::max);
+            if xs.len() < 2 || x == f64::MIN {
+                continue;
+            }
+            let y = groups.iter().find_map(|gr| gr.to.iter().find(|t| gr.flow == flow && t.0 == b)).map_or(0.0, |t| t.1);
+            if !junctions.iter().any(|j| j.flow == flow && (j.at.x - x).abs() < 0.5 && (j.at.y - y).abs() < 0.5) {
+                junctions.push(Junction { at: Point::new(x, y), flow });
+            }
+        }
+    }
     // the polylines: each step of a chain out of its vertex, by its group's lane, into the next
     let mut edges: Vec<Vec<Point>> = vec![Vec::new(); g.edges.len()];
     for (k, chain) in l.chains.iter().enumerate() {
@@ -243,16 +265,17 @@ pub(crate) fn route(g: &Graph, l: &Layered, order: &[Vec<usize>], cy: &[f64], pt
 mod tests {
     use super::*;
 
-    fn group(y: f64, to: &[f64]) -> Group {
-        Group { flow: 0, from: 0, y, to: to.iter().map(|t| (0, *t)).collect() }
+    /// A group of its own flow (`flow`), leaving at `y` for the heights `to`.
+    fn group(flow: u32, y: f64, to: &[f64]) -> Group {
+        Group { flow, from: flow as usize, y, to: to.iter().map(|t| (0, *t)).collect() }
     }
 
     #[test]
     fn orders_lanes_to_cross_the_fewest() {
         // a goes down 0 -> 100, b down 50 -> 150: with a left of b, b's line in crosses a's upright stretch and a's
         // line out crosses b's; with b left of a nothing crosses
-        let a = group(0.0, &[100.0]);
-        let b = group(50.0, &[150.0]);
+        let a = group(0, 0.0, &[100.0]);
+        let b = group(1, 50.0, &[150.0]);
         let refs = vec![&a, &b];
         assert_eq!(cost(&refs, &[0, 1]), 2);
         assert_eq!(lane_order(&refs), vec![1, 0]);
@@ -262,10 +285,22 @@ mod tests {
     #[test]
     fn never_lets_two_flows_run_along_each_other() {
         // b leaves at the height a arrives at: b must turn left of a (else b's line in runs along a's line out)
-        let a = group(0.0, &[50.0]);
-        let b = group(50.0, &[100.0]);
+        let a = group(0, 0.0, &[50.0]);
+        let b = group(1, 50.0, &[100.0]);
         let refs = vec![&a, &b];
         assert_eq!(lane_order(&refs), vec![1, 0]);
         assert!(cost(&refs, &[0, 1]) >= 1000);
+    }
+
+    #[test]
+    fn never_lets_one_flow_cross_itself() {
+        // one flow from two sources into one port at 100: a from 0, c from 50. With a left of c, a's upright stretch
+        // would cross c's line in; with c left of a they only join
+        let a = group(0, 0.0, &[100.0]);
+        let mut c = group(0, 50.0, &[100.0]);
+        c.from = 1;
+        let refs = vec![&a, &c];
+        assert!(cost(&refs, &[0, 1]) >= 1000);
+        assert_eq!(lane_order(&refs), vec![1, 0]);
     }
 }

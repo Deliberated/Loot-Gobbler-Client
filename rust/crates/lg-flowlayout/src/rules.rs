@@ -3,7 +3,8 @@
 //! 1. Only level and upright segments.
 //! 2. No segment passes through a box.
 //! 3. Different flows never share a collinear stretch (nor touch).
-//! 4. Edges of one flow share a trunk and branch as late as possible (once apart, never together again).
+//! 4. Edges of one flow share a trunk and branch as late as possible (once apart, never together again); a flow's
+//!    edges from several sources into one target join and stay together (once together, never apart again).
 //! 5. No hops within a flow: its edges never cross each other (a branch is a junction).
 //! 6. Hops only where two different flows cross: exactly one, clear of corners and ends. A dotted line crossing a
 //!    solid or dashed one gives way (it hops, level or upright); otherwise the hop is on the level segment.
@@ -175,12 +176,16 @@ pub fn check(g: &Graph, l: &Layout) -> Report {
     for ks in flows.values() {
         for (a, &i) in ks.iter().enumerate() {
             for &j in &ks[a + 1..] {
-                let (li, lj) = (&l.edges[i], &l.edges[j]);
+                // from different sources: the same check from the end (they arrive together, joined)
+                let joined = g.edges[i].from != g.edges[j].from;
+                let back = |v: &Vec<Point>| -> Vec<Point> { v.iter().rev().copied().collect() };
+                let (li, lj) = if joined { (back(&l.edges[i]), back(&l.edges[j])) } else { (l.edges[i].clone(), l.edges[j].clone()) };
                 if li.is_empty() || lj.is_empty() {
                     continue;
                 }
                 if (li[0].x - lj[0].x).abs() > EPS || (li[0].y - lj[0].y).abs() > EPS {
-                    r.trunks.push(format!("edges {i} and {j} of one flow leave from different points"));
+                    let how = if joined { "arrive at" } else { "leave from" };
+                    r.trunks.push(format!("edges {i} and {j} of one flow {how} different points"));
                     continue;
                 }
                 // the common start, then nothing shared after it
@@ -191,7 +196,8 @@ pub fn check(g: &Graph, l: &Layout) -> Report {
                 let rest_i: Vec<Seg> = segs(&li[k - 1..]).skip(1).collect();
                 let rest_j: Vec<Seg> = segs(&lj[k - 1..]).skip(1).collect();
                 if rest_i.iter().any(|s| rest_j.iter().any(|t| overlap(*s, *t) > EPS)) {
-                    r.trunks.push(format!("edges {i} and {j} of one flow come together again after branching"));
+                    let what = if joined { "part again after joining" } else { "come together again after branching" };
+                    r.trunks.push(format!("edges {i} and {j} of one flow {what}"));
                 }
             }
         }

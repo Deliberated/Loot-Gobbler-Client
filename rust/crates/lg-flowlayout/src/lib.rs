@@ -101,15 +101,48 @@ impl Graph {
         self.nodes.len() - 1
     }
 
-    /// Adds an edge; its flow is that of the edges with the same source, kind and tag (a new one if none).
+    /// Adds an edge. Its flow: the edges with the same source, kind and tag; and where all of those go to one target,
+    /// also those from other sources likewise going only there with the same kind and tag (their lines join on the
+    /// way in). Flows are numbered in the order of their first edge.
     pub fn edge(&mut self, from: usize, to: usize, kind: Kind, tag: u32) {
-        let flow = self
+        self.edges.push(Edge { from, to, kind, flow: 0, tag });
+        // by source, kind and tag
+        let mut class: Vec<(usize, Kind, u32)> = Vec::new();
+        let of: Vec<usize> = self
             .edges
             .iter()
-            .find(|e| e.from == from && e.kind == kind && e.tag == tag)
-            .map(|e| e.flow)
-            .unwrap_or_else(|| self.edges.iter().map(|e| e.flow + 1).max().unwrap_or(0));
-        self.edges.push(Edge { from, to, kind, flow, tag });
+            .map(|e| {
+                let k = (e.from, e.kind, e.tag);
+                class.iter().position(|c| *c == k).unwrap_or_else(|| {
+                    class.push(k);
+                    class.len() - 1
+                })
+            })
+            .collect();
+        // a class going to one target only joins the others doing the same (same target, kind and tag); not one
+        // with an edge inside a layer (it enters its target from the other side)
+        let nodes = &self.nodes;
+        let inside = |e: &Edge| nodes[e.from].layer.is_some() && nodes[e.from].layer == nodes[e.to].layer;
+        let only_to = |c: usize| {
+            let mine: Vec<&Edge> = self.edges.iter().zip(&of).filter(|(_, o)| **o == c).map(|(e, _)| e).collect();
+            let first = mine.first().map(|e| e.to);
+            if mine.iter().all(|e| Some(e.to) == first && !inside(e)) { first } else { None }
+        };
+        let target: Vec<Option<usize>> = (0..class.len()).map(only_to).collect();
+        // a flow: joined by (target, kind, tag), else its class
+        type FlowId = (Option<(usize, Kind, u32)>, usize);
+        let mut flows: Vec<FlowId> = Vec::new();
+        for (k, e) in self.edges.iter_mut().enumerate() {
+            let c = of[k];
+            let id = match target[c] {
+                Some(t) => (Some((t, e.kind, e.tag)), usize::MAX),
+                None => (None, c),
+            };
+            e.flow = flows.iter().position(|f| *f == id).unwrap_or_else(|| {
+                flows.push(id);
+                flows.len() - 1
+            }) as u32;
+        }
     }
 }
 

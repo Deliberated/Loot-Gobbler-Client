@@ -111,11 +111,19 @@ pub(crate) fn ports(g: &Graph, l: &Layered, order: &[Vec<usize>]) -> Ports {
             let at = spread(v, total, above.len() + flows.len() + i);
             if from { e.0 = at } else { e.1 = at }
         }
-        // arriving: one port per step
-        let mut ins: Vec<(usize, u32, usize)> = st.iter().filter(|s| s.1 == v).map(|s| (pos[s.0], s.2, s.0)).collect();
+        // arriving: one port per flow (the lines of a flow from several sources join into it), in the order of the
+        // highest vertex each comes from
+        let mut ins: Vec<(usize, u32)> = Vec::new();
+        for s in st.iter().filter(|s| s.1 == v) {
+            match ins.iter_mut().find(|x| x.1 == s.2) {
+                Some(x) => x.0 = x.0.min(pos[s.0]),
+                None => ins.push((pos[s.0], s.2)),
+            }
+        }
         ins.sort_unstable();
-        for (i, &(_, f, a)) in ins.iter().enumerate() {
-            p.into.insert((a, v, f), spread(v, ins.len(), i));
+        for s in st.iter().filter(|s| s.1 == v) {
+            let i = ins.iter().position(|x| x.1 == s.2).unwrap_or(0);
+            p.into.insert((s.0, v, s.2), spread(v, ins.len(), i));
         }
     }
     p
@@ -257,6 +265,22 @@ pub(crate) fn assign(g: &Graph, l: &Layered, order: &[Vec<usize>], gap: f64) -> 
     }
     for ly in 0..order.len() {
         place(&mut y, ly, true, true);
+    }
+    // no empty bands: where no vertex of any layer stands for more than two gaps, everything below moves up (lines
+    // only run straight across such a band, so they just get shorter)
+    let mut spans: Vec<(f64, f64)> = (0..n).map(|v| (y[v] - l.vertices[v].h / 2.0, y[v] + l.vertices[v].h / 2.0)).collect();
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut cuts: Vec<(f64, f64)> = Vec::new(); // (from height, by how much)
+    let mut reach = f64::MIN;
+    for (lo, hi) in spans {
+        if reach > f64::MIN && lo - reach > 2.0 * gap {
+            cuts.push((lo, lo - reach - 2.0 * gap));
+        }
+        reach = reach.max(hi);
+    }
+    for v in 0..n {
+        let top_v = y[v] - l.vertices[v].h / 2.0;
+        y[v] -= cuts.iter().filter(|c| top_v >= c.0 - 1e-9).map(|c| c.1).sum::<f64>();
     }
     // from the top
     let top = (0..n).map(|v| y[v] - l.vertices[v].h / 2.0).fold(f64::MAX, f64::min);
