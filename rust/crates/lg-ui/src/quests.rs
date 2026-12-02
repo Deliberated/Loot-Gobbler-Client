@@ -18,6 +18,17 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 const CLAIMABLE: Color32 = Color32::from_rgb(0xF2, 0xC2, 0x30);
+/// Each tracked mission's colour (in the order tracked): its frame, and the arrows from what it needs first.
+const LANES: [Color32; 6] = [
+    Color32::from_rgb(0xE5, 0xB2, 0x3A),
+    Color32::from_rgb(0x3F, 0xC4, 0xD6),
+    Color32::from_rgb(0xE0, 0x67, 0x9C),
+    Color32::from_rgb(0x7F, 0xD0, 0x5A),
+    Color32::from_rgb(0xF0, 0x8A, 0x3A),
+    Color32::from_rgb(0x9A, 0x8A, 0xF0),
+];
+/// The room of one lane of arrows left of the list.
+const LANE_W: f32 = 14.0;
 const CLAIMED: Color32 = Color32::from_rgb(0x5F, 0xB0, 0x4A);
 const NOT_FOR_YOU: Color32 = Color32::from_rgb(0xE0, 0x67, 0x9C);
 const ONE_OF: Color32 = Color32::from_rgb(0x3F, 0xC4, 0xD6);
@@ -312,11 +323,24 @@ impl QuestsView {
         // the missions you track, and those they need first
         let track_value = c.props.get(lg_app::quest_route::KEY).unwrap_or("").to_string();
         let goals = lg_app::quest_route::goals(&track_value);
-        let needed = lg_app::quest_route::needed(&app.missions, &goals, now_s);
+        // each goal's own chain (it and what it needs first), in its colour
+        let chains: Vec<std::collections::BTreeSet<String>> =
+            goals.iter().map(|g| lg_app::quest_route::needed(&app.missions, std::slice::from_ref(g), now_s)).collect();
+        let color_of = |k: &str| chains.iter().position(|c| c.contains(k)).map(|i| LANES[i % LANES.len()]);
         let track_of = |v: &View| {
             let k = format!("{}:{}", v.season.id, v.mission.id);
-            (goals.contains(&k), needed.contains(&k))
+            (goals.contains(&k), color_of(&k))
         };
+        // where each mission's row was drawn (for the arrows)
+        let placed: std::cell::RefCell<std::collections::HashMap<String, (f32, f32)>> = Default::default();
+        let parents: std::collections::HashMap<String, Vec<String>> = views
+            .iter()
+            .flat_map(|(s, l)| {
+                l.iter().map(move |v| {
+                    (format!("{}:{}", s.id, v.mission.id), v.mission.parents().iter().map(|p| format!("{}:{p}", s.id)).collect())
+                })
+            })
+            .collect();
         let clicked: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
         let all = std::cell::Cell::new(self.all_missions);
         let refresh = std::cell::Cell::new(false);
@@ -451,13 +475,17 @@ impl QuestsView {
                     };
                     claimable.sort_by(order);
                     rest.sort_by(order);
-                    let x0 = (mid - ROW_W / 2.0).max(top.x);
+                    // room left of the list for a lane of arrows per tracked mission
+                    let lanes_w = chains.len() as f32 * LANE_W + if chains.is_empty() { 0.0 } else { 10.0 };
+                    let x0 = (mid - ROW_W / 2.0).max(top.x + lanes_w);
                     let mut rows = 0;
                     let row = |ui: &Ui, icons: &mut crate::icons::Icons, v: &View, y: f32| -> f32 {
                         let (h, click) = mission_row(ui, &p, icons, app, v, for_you(v.mission), track_of(v), pos2(x0, y));
+                        let k = format!("{}:{}", v.season.id, v.mission.id);
                         if click {
-                            *clicked.borrow_mut() = Some(format!("{}:{}", v.season.id, v.mission.id));
+                            *clicked.borrow_mut() = Some(k.clone());
                         }
+                        placed.borrow_mut().insert(k, (y, h));
                         h
                     };
                     for v in &claimable {
@@ -473,6 +501,24 @@ impl QuestsView {
                     for v in &rest {
                         y += row(ui, icons, v, y) + ROW_GAP;
                         rows += 1;
+                    }
+                    // the arrows: in each tracked mission's lane and colour, from every mission of its chain into the
+                    // missions that need it
+                    let placed = placed.borrow();
+                    for (i, chain) in chains.iter().enumerate() {
+                        let color = LANES[i % LANES.len()];
+                        let lx = x0 - 8.0 - (i as f32 + 0.5) * LANE_W;
+                        for k in chain {
+                            let Some(&(ky, kh)) = placed.get(k) else { continue };
+                            for pk in parents.get(k).into_iter().flatten() {
+                                let Some(&(py, ph)) = placed.get(pk) else { continue };
+                                if !chain.contains(pk) {
+                                    continue;
+                                }
+                                // out a little above the middle, in a little below: a row both gets and gives one
+                                lane_arrow(&painter, x0, lx, py + ph / 2.0 - 7.0, ky + kh / 2.0 + 7.0, color);
+                            }
+                        }
                     }
                     if rows == 0 && !views.is_empty() {
                         jtext::draw(&painter, pos2(mid, y), Align2::CENTER_TOP, "Nothing to do here right now.", &sm, fixed::MUTED);
@@ -631,7 +677,7 @@ fn mission_row(
     app: &lg_app::App,
     v: &View,
     not_for_you: Option<String>,
-    (goal, needed): (bool, bool),
+    (goal, tracked): (bool, Option<Color32>),
     at: Pos2,
 ) -> (f32, bool) {
     let painter = ui.painter().clone();
@@ -651,24 +697,27 @@ fn mission_row(
         } else {
             "Click to track it: it and every mission it needs first, with the dungeons on the way on the Overview"
         });
-    if goal || needed {
-        painter.rect_filled(r, 8.0, p.gold.gamma_multiply(if goal { 0.10 } else { 0.05 }));
+    // a tracked mission in its goal's colour
+    let needed = tracked.is_some();
+    let tc = tracked.unwrap_or(p.gold);
+    if needed {
+        painter.rect_filled(r, 8.0, tc.gamma_multiply(if goal { 0.10 } else { 0.05 }));
     } else if resp.hovered() {
         painter.rect_filled(r, 8.0, p.ink.gamma_multiply(0.04));
     }
     if v.status == Status::Claimable {
         painter.rect_stroke(r, 8.0, Stroke::new(2.0, CLAIMABLE), StrokeKind::Inside);
-    } else if goal || needed {
+    } else if needed {
         painter.rect_stroke(
             r,
             8.0,
-            Stroke::new(if goal { 2.0 } else { 1.0 }, p.gold.gamma_multiply(if goal { 1.0 } else { 0.6 })),
+            Stroke::new(if goal { 2.0 } else { 1.0 }, tc.gamma_multiply(if goal { 1.0 } else { 0.6 })),
             StrokeKind::Inside,
         );
     }
-    if goal || needed {
+    if needed {
         let t = if goal { "★ TRACKED" } else { "NEEDED FIRST" };
-        jtext::draw(&painter, pos2(r.right() - 10.0, r.top() + 5.0), Align2::RIGHT_TOP, t, &crate::theme::head(12.0), p.gold);
+        jtext::draw(&painter, pos2(r.right() - 10.0, r.top() + 5.0), Align2::RIGHT_TOP, t, &crate::theme::head(12.0), tc);
     }
     let cy = r.center().y;
     let mut x = r.left() + 8.0;
@@ -873,4 +922,34 @@ fn tinkerer_row(
         widgets::tip(ui, r, ("tinkerer-row", q.id.as_str()), &q.description);
     }
     h
+}
+
+/// An arrow in a lane left of the list: out of the row at `from_y` to the lane at `lx`, along it, into the row at
+/// `to_y` (the list's left edge at `x0`), the corners rounded.
+fn lane_arrow(painter: &egui::Painter, x0: f32, lx: f32, from_y: f32, to_y: f32, color: Color32) {
+    let s = Stroke::new(2.0, color);
+    let r = 6.0f32.min((to_y - from_y).abs() / 2.0);
+    let dir = if to_y > from_y { 1.0 } else { -1.0 };
+    let tip = x0 - 2.0;
+    let mut pts = vec![pos2(x0, from_y), pos2(lx + r, from_y)];
+    // the corners as short curves
+    let corner = |c: Pos2, a: Pos2, b: Pos2| -> Vec<Pos2> {
+        (0..=4)
+            .map(|i| {
+                let t = i as f32 / 4.0;
+                let u = 1.0 - t;
+                pos2(u * u * a.x + 2.0 * u * t * c.x + t * t * b.x, u * u * a.y + 2.0 * u * t * c.y + t * t * b.y)
+            })
+            .collect()
+    };
+    pts.extend(corner(pos2(lx, from_y), pos2(lx + r, from_y), pos2(lx, from_y + dir * r)));
+    pts.extend(corner(pos2(lx, to_y), pos2(lx, to_y - dir * r), pos2(lx + r, to_y)));
+    pts.push(pos2(tip - 7.0, to_y));
+    painter.add(egui::Shape::line(pts, s));
+    painter.circle_filled(pos2(x0 - 1.0, from_y), 2.5, color);
+    painter.add(egui::Shape::convex_polygon(
+        vec![pos2(tip, to_y), pos2(tip - 8.0, to_y - 5.0), pos2(tip - 8.0, to_y + 5.0)],
+        color,
+        Stroke::NONE,
+    ));
 }
