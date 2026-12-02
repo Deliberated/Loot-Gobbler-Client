@@ -4,6 +4,7 @@ v0.0.11:
 - Click a mission under Quests to track it: it and every mission it needs first are marked, and clicking it again stops tracking it
 - Each mission you track has its own colour, kept while it is tracked: arrows in its colour bow left of the list from every mission it needs first into the ones that need it, out of and into each mission at the same point
 - A full line where one mission is needed, dashed lines where either of two will do: both ways show
+- On a tracked mission you can do now, the bars still to fill glow softly
 - A tracked mission that needs another one you track joins its chain and colour
 - Where two missions lead into one (either opens it), the way with fewer runs left is taken; such a mission counts as open as soon as either is done
 - The Overview shows the way there in a box of its own: the dungeons flow from left to right in the order the missions open, those in one column open at the same time
