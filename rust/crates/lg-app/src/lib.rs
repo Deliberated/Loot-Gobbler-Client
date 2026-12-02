@@ -39,6 +39,7 @@ pub mod pet_store;
 pub mod players;
 pub mod profile;
 pub mod properties;
+pub mod quest_graph;
 pub mod quest_route;
 pub mod realm_character;
 pub mod resources;

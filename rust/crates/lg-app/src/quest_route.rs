@@ -160,15 +160,15 @@ impl Step {
     }
 }
 
-fn key(v: &View) -> String {
+pub(crate) fn key(v: &View) -> String {
     format!("{}:{}", v.season.id, v.mission.id)
 }
 
-fn done(v: &View) -> bool {
+pub(crate) fn done(v: &View) -> bool {
     matches!(v.status, Status::Claimed | Status::Cooldown | Status::Claimable)
 }
 
-fn name(v: &View) -> String {
+pub(crate) fn name(v: &View) -> String {
     v.mission.name.as_deref().unwrap_or("?").replace("(Repeatable)", "").trim().to_string()
 }
 
@@ -223,7 +223,7 @@ fn wait<'a>(
 }
 
 /// The way back from each mission tracked: the mission it waits for on the path taken.
-fn waits(missions: &Missions, goal_keys: &[String], now_s: i64) -> (BTreeSet<String>, HashMap<String, String>) {
+pub(crate) fn waits(missions: &Missions, goal_keys: &[String], now_s: i64) -> (BTreeSet<String>, HashMap<String, String>) {
     let views = missions.views(now_s);
     let by: HashMap<String, &View> = views.iter().flat_map(|(_, l)| l.iter()).map(|v| (key(v), v)).collect();
     let mut memo = HashMap::new();
@@ -267,7 +267,7 @@ pub fn needed(missions: &Missions, goal_keys: &[String], now_s: i64) -> BTreeSet
 }
 
 /// "6-10" or "8.5-10" (a single number: that and harder).
-fn range(t: &str) -> (f64, f64) {
+pub(crate) fn range(t: &str) -> (f64, f64) {
     match t.split_once('-') {
         Some((a, b)) => (a.trim().parse().unwrap_or(0.0), b.trim().parse().unwrap_or(10.0)),
         None => (t.trim().parse().unwrap_or(0.0), 10.0),

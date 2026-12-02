@@ -1,7 +1,6 @@
-//! The Overview's quest route, a box of its own: the dungeons between you and the missions you track (Quests page:
-//! click a mission), flowing from left to right as the missions open one after another. Dungeons standing in one
-//! column are open at the same time, so each of their runs counts for every mission they serve (see
-//! `lg_app::quest_route`); lines join each column to the next, the goals at the end.
+//! The Overview's quest route, a box of its own: bundles of the dungeons between you and the missions (and fame
+//! bonuses) you track, from what you can do now at the left to the rewards at the right, a line from each bundle to
+//! what it opens; dashed lines where runs count elsewhere too (see `lg_app::quest_graph`).
 
 use crate::icons::Icons;
 use crate::jtext;
@@ -9,69 +8,14 @@ use crate::theme::{Palette, fixed};
 use crate::widgets::{self, text};
 use egui::{Align2, Color32, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 use lg_app::App;
-use lg_app::quest_route::{self, BonusTask, RangeTask, RouteDungeon, Step};
+use lg_app::quest_graph::{Bundle, Graph};
+use lg_app::quest_route::{self, RouteDungeon};
 
 const COL_W: f32 = 232.0;
-const GAP: f32 = 52.0;
-const NODE_H: f32 = 50.0;
 /// A goal's box: its rewards, the points below.
 const GOAL_H: f32 = 58.0;
-const SMALL_H: f32 = 28.0;
-const NODE_GAP: f32 = 8.0;
 const ICON: f32 = 30.0;
-/// A row of a one-of-several box: a dungeon shown in it.
-const CHOICE_ROW: f32 = 34.0;
-const CAPTION: f32 = 17.0;
 const CLAIM: Color32 = Color32::from_rgb(0xF2, 0xC2, 0x30);
-
-/// One box of the flow.
-enum Node<'a> {
-    Dungeon(&'a RouteDungeon),
-    /// Dungeons of a difficulty: those still lacking (no dungeon found for them), or (none lacking) met by the runs of
-    /// dungeons the route takes for other missions.
-    Range(&'a RangeTask),
-    Text(String, Color32),
-    /// A goal: its key, name and height (as tall as its rewards need).
-    Goal(&'a str, &'a str, f32),
-    /// A fame bonus's dungeons still to do (those the route runs anyway count where they are).
-    Bonus(&'a BonusTask),
-    /// A line passing through a column, to a box further on.
-    Pass,
-}
-
-impl Node<'_> {
-    fn height(&self) -> f32 {
-        match self {
-            // one of several: a row for each dungeon shown
-            Node::Dungeon(d) if d.choice.as_ref().is_some_and(|c| c.shown.len() > 1) => {
-                d.choice.as_ref().map_or(NODE_H, |c| (c.shown.len() as f32 * CHOICE_ROW + 10.0).max(NODE_H))
-            }
-            Node::Dungeon(_) | Node::Range(..) | Node::Bonus(..) => NODE_H,
-            Node::Goal(_, _, h) => *h,
-            Node::Text(..) => SMALL_H,
-            Node::Pass => 2.0,
-        }
-    }
-}
-
-/// A step's boxes, each with the missions ("season:mission") it leads on to. A difficulty asked for gets a box of
-/// its own where it lacks runs, or where the runs meeting it are another mission's (the dungeon then leads on only
-/// to that other mission; a dotted line shows the runs counting).
-fn nodes(s: &Step) -> Vec<(Node<'_>, Vec<String>)> {
-    let key = |name: &str| s.missions.iter().find(|(_, n, _)| n == name).map(|(k, _, _)| k.clone());
-    let owns = |m: &str| s.dungeons.iter().any(|d| d.missions.first().is_some_and(|f| f == m));
-    let ranges: Vec<&RangeTask> = s.ranges.iter().filter(|r| r.covered < r.needed || !owns(&r.mission)).collect();
-    let own_box: Vec<String> = ranges.iter().filter_map(|r| key(&r.mission)).collect();
-    let mut out: Vec<(Node, Vec<String>)> =
-        s.dungeons.iter().map(|d| (Node::Dungeon(d), d.keys.iter().filter(|k| !own_box.contains(k)).cloned().collect())).collect();
-    out.extend(ranges.into_iter().map(|r| (Node::Range(r), key(&r.mission).into_iter().collect())));
-    out.extend(s.bonuses.iter().map(|b| (Node::Bonus(b), vec![b.key.clone()])));
-    out.extend(s.others.iter().map(|(t, m)| (Node::Text(t.clone(), fixed::MUTED), key(m).into_iter().collect())));
-    out.extend(s.ready.iter().map(|n| (Node::Text(format!("{n}: done, opens here"), fixed::GREEN), key(n).into_iter().collect())));
-    out.extend(s.to_claim.iter().map(|n| (Node::Text(format!("Claim {n}"), CLAIM), key(n).into_iter().collect())));
-    out.extend(s.finished.iter().map(|n| (Node::Text(format!("{n}: done already"), fixed::GREEN), key(n).into_iter().collect())));
-    out
-}
 
 /// "8.5" or "6" (no ".0").
 fn trim(v: f64) -> String {
@@ -126,12 +70,12 @@ pub fn section(
             let data = app.world.data();
             let pool = pool(app);
             let picks = quest_route::choices(props.get(quest_route::CHOICES_KEY).unwrap_or(""));
-            let steps = quest_route::route(&app.missions, &goals, &data.difficulty, &pool, &picks, &bonuses, now / 1000);
-            if steps.is_empty() {
+            let graph = lg_app::quest_graph::graph(&app.missions, &goals, &data.difficulty, &pool, &picks, &bonuses, now / 1000);
+            if graph.nodes.is_empty() && graph.goals.is_empty() {
                 widgets::muted(ui, "The missions you track load when you log in to the game.");
                 return;
             }
-            let total: i32 = steps.iter().map(Step::runs).sum();
+            let total = graph.runs();
             widgets::soft(
                 ui,
                 p,
@@ -143,8 +87,8 @@ pub fn section(
             );
             ui.add_space(12.0);
             egui::ScrollArea::horizontal().id_salt("quest-route").show(ui, |ui| {
-                let rewards = goal_rewards(app, &steps, now / 1000);
-                untrack = flow(ui, p, app, icons, &steps, &pool, props.get(quest_route::CHOICES_KEY).unwrap_or(""), &rewards);
+                let rewards = goal_rewards(app, &graph, now / 1000);
+                untrack = flow(ui, p, app, icons, &graph, &pool, props.get(quest_route::CHOICES_KEY).unwrap_or(""), &rewards);
             });
         })],
     );
@@ -158,66 +102,311 @@ pub fn section(
     }
 }
 
-/// The columns, the boxes in lanes (a box sits level with the one it follows, so missions open side by side run in
-/// lanes of their own), and their lines; the goal whose cross was clicked.
+/// A portal in a bundle: its cell's width, the picture's size.
+const CELL: f32 = 46.0;
+const PORTAL: f32 = 36.0;
+/// A bundle's height (one row of portals), a row more.
+const TRAY_H: f32 = 74.0;
+const TRAY_ROW: f32 = 58.0;
+/// At most this many portals in a row of a bundle.
+const PER_ROW: usize = 8;
+/// The room above a one-of-several bundle for its label.
+const LABEL_H: f32 = 16.0;
+const ONE_OF: Color32 = Color32::from_rgb(0x3F, 0xC4, 0xD6);
+const GOAL_W: f32 = 230.0;
+
+/// A box of the drawing: a bundle, a goal (its key), or a line passing through a column.
+#[derive(Clone)]
+enum Item {
+    Bundle(usize),
+    Goal(String),
+    Pass,
+}
+
+/// A bundle's size (a one-of-several's with its label above it).
+fn bundle_size(painter: &egui::Painter, b: &Bundle) -> egui::Vec2 {
+    let grid = |n: usize| {
+        let per = n.clamp(1, PER_ROW);
+        let rows = n.div_ceil(PER_ROW).max(1);
+        vec2(per as f32 * CELL + 16.0, TRAY_H + (rows - 1) as f32 * TRAY_ROW)
+    };
+    match b {
+        Bundle::All(v) => grid(v.len()),
+        Bundle::Bonus(v) => grid(v.len()),
+        Bundle::OneOf { options, .. } => vec2(options.len() as f32 * (CELL + 10.0) + 6.0, TRAY_H + LABEL_H),
+        Bundle::Range { .. } => vec2(190.0, TRAY_H),
+        Bundle::Other(t) => vec2((jtext::width(painter, t, &text(14.0)) + 24.0).clamp(120.0, 260.0), 34.0),
+    }
+}
+
+/// A dungeon's portal at `c`, `size` wide, tinted.
+#[allow(clippy::too_many_arguments)]
+fn portal_at(
+    ui: &Ui,
+    painter: &egui::Painter,
+    data: &lg_gamedata::GameData,
+    icons: &mut Icons,
+    name: &str,
+    c: Pos2,
+    size: f32,
+    tint: Color32,
+) {
+    if let Some(t) = crate::fame_bonuses::portal_id(data, name).and_then(|id| icons.object(ui.ctx(), data, id, size as u32)) {
+        painter.image(t.id(), Rect::from_center_size(c, vec2(size, size) * crate::icons::portal_scale(name)), crate::detail::uv(), tint);
+    }
+}
+
+/// A dashed rectangle.
+fn dashed_rect(painter: &egui::Painter, r: Rect, stroke: Stroke) {
+    let pts = vec![
+        r.left_top(),
+        r.right_top(),
+        r.right_top(),
+        r.right_bottom(),
+        r.right_bottom(),
+        r.left_bottom(),
+        r.left_bottom(),
+        r.left_top(),
+    ];
+    painter.extend(Shape::dashed_line(&pts, stroke, 6.0, 4.0));
+}
+
+/// A dashed line bowed between two points, an arrow at its end (runs counting there too).
+fn dashed_link(painter: &egui::Painter, a: Pos2, b: Pos2, color: Color32) {
+    let dx = ((b.x - a.x) * 0.5).max(30.0);
+    let (c1, c2) = (pos2(a.x + dx, a.y), pos2(b.x - dx, b.y));
+    let pts: Vec<Pos2> = (0..=40)
+        .map(|i| {
+            let t = i as f32 / 40.0;
+            let u = 1.0 - t;
+            (a.to_vec2() * (u * u * u) + c1.to_vec2() * (3.0 * u * u * t) + c2.to_vec2() * (3.0 * u * t * t) + b.to_vec2() * (t * t * t))
+                .to_pos2()
+        })
+        .collect();
+    painter.extend(Shape::dashed_line(&pts, Stroke::new(1.5, color), 5.0, 4.0));
+    arrow(painter, b, color);
+}
+
+/// A bundle: all of these (plain), one of these (cyan, slashes between; a click on a portal picks it), any of a
+/// difficulty (dashed, a stack of what fits), anything else (a line of text), a fame bonus's dungeons. Its runs below
+/// each portal. A click elsewhere on it: the mission (or fame bonus) it is for.
+#[allow(clippy::too_many_arguments)]
+fn bundle_box(
+    ui: &Ui,
+    painter: &egui::Painter,
+    p: &Palette,
+    data: &lg_gamedata::GameData,
+    icons: &mut Icons,
+    pool: &[String],
+    choices_value: &str,
+    r: Rect,
+    i: usize,
+    n: &lg_app::quest_graph::Node,
+    now: bool,
+) {
+    let edge = if now { p.gold } else { p.line };
+    let runs_f = crate::theme::head(15.0);
+    let small = text(13.0);
+    let rating = |d: &str| data.difficulty.get(d).copied();
+    let diff_text = |d: &str| rating(d).map_or(String::new(), |v| format!(" (difficulty {})", trim(v)));
+    let tip_name = format!("{}: click for the mission", n.name);
+    match &n.bundle {
+        Bundle::All(_) | Bundle::Bonus(_) => {
+            let list: Vec<(String, i32)> = match &n.bundle {
+                Bundle::All(v) => v.clone(),
+                Bundle::Bonus(v) => v.iter().map(|d| (d.clone(), 1)).collect(),
+                _ => Vec::new(),
+            };
+            open_mission(ui, r, ("route-bundle", i), Some(&n.mission));
+            painter.rect_filled(r, 10.0, p.header);
+            painter.rect_stroke(r, 10.0, Stroke::new(if now { 1.5 } else { 1.0 }, edge), StrokeKind::Inside);
+            for (k, (d, runs)) in list.iter().enumerate() {
+                let (col, row) = ((k % PER_ROW) as f32, (k / PER_ROW) as f32);
+                let c = pos2(r.left() + 8.0 + CELL * (col + 0.5), r.top() + 8.0 + PORTAL / 2.0 + row * TRAY_ROW);
+                portal_at(ui, painter, data, icons, d, c, PORTAL, Color32::WHITE);
+                jtext::draw(painter, pos2(c.x, c.y + PORTAL / 2.0 + 13.0), Align2::CENTER_CENTER, &format!("×{runs}"), &runs_f, p.gold);
+                let cell = Rect::from_center_size(c, vec2(CELL, PORTAL));
+                widgets::tip(ui, cell, ("route-portal", i, k), &format!("{d}{}\n{}", diff_text(d), tip_name));
+            }
+        }
+        Bundle::OneOf { id, options, picked, front } => {
+            let tr = Rect::from_min_max(pos2(r.left(), r.top() + LABEL_H), r.max);
+            open_mission(ui, tr, ("route-bundle", i), Some(&n.mission));
+            painter.rect_filled(tr, 10.0, p.header);
+            painter.rect_stroke(tr, 10.0, Stroke::new(1.5, ONE_OF), StrokeKind::Inside);
+            jtext::draw(
+                painter,
+                pos2(tr.left() + 10.0, tr.top() - 2.0),
+                Align2::LEFT_BOTTOM,
+                &format!("ONE OF {}", options.len()),
+                &crate::theme::head(12.0),
+                ONE_OF,
+            );
+            for (k, (d, left, asked)) in options.iter().enumerate() {
+                let x = tr.left() + 8.0 + k as f32 * (CELL + 10.0) + CELL / 2.0;
+                let c = pos2(x, tr.top() + 8.0 + PORTAL / 2.0);
+                let taken = d == front;
+                let cell = Rect::from_center_size(c, vec2(CELL, PORTAL + 6.0));
+                let resp = ui
+                    .interact(cell, ui.scope_id().with(("route-pick", i, k)), Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let tint = if taken || resp.hovered() { Color32::WHITE } else { Color32::from_gray(115) };
+                if picked.contains(d) {
+                    painter.rect_stroke(cell.expand(1.0), 5.0, Stroke::new(1.5, p.gold), StrokeKind::Inside);
+                }
+                portal_at(ui, painter, data, icons, d, c, PORTAL, tint);
+                jtext::draw(
+                    painter,
+                    pos2(x, c.y + PORTAL / 2.0 + 13.0),
+                    Align2::CENTER_CENTER,
+                    &format!("{}/{asked}", asked - left),
+                    &small,
+                    if taken { p.ink } else { fixed::MUTED },
+                );
+                if k + 1 < options.len() {
+                    let sx = x + CELL / 2.0 + 5.0;
+                    painter.line_segment(
+                        [pos2(sx + 4.0, tr.top() + 14.0), pos2(sx - 4.0, tr.top() + 46.0)],
+                        Stroke::new(1.5, ONE_OF.gamma_multiply(0.7)),
+                    );
+                }
+                let what = if picked.contains(d) { "picked: click to let it go" } else { "click to pick it" };
+                widgets::tip(ui, cell, ("route-pick-tip", i, k), &format!("{d}{}: {}/{asked}\n{what}", diff_text(d), asked - left));
+                if resp.clicked() {
+                    let value = quest_route::toggled_choice(choices_value, id, d);
+                    crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(quest_route::CHOICES_KEY.into(), value));
+                }
+            }
+        }
+        Bundle::Range { low, high, needed, fed, front } => {
+            painter.rect_filled(r, 10.0, p.header);
+            dashed_rect(painter, r.shrink(1.0), Stroke::new(1.5, p.gold.gamma_multiply(if now { 1.0 } else { 0.7 })));
+            let fits = |d: &str| rating(d).is_some_and(|v| v >= low - 1e-9 && v <= high + 1e-9);
+            let mut all: Vec<&String> = pool.iter().filter(|d| fits(d)).collect();
+            all.sort_by(|a, b| rating(b).unwrap_or(0.0).total_cmp(&rating(a).unwrap_or(0.0)).then(a.cmp(b)));
+            let ir = Rect::from_center_size(pos2(r.left() + 30.0 + PORTAL / 2.0, r.center().y + 2.0), vec2(PORTAL, PORTAL));
+            for (k, d) in all.iter().filter(|d| Some(**d) != front.as_ref()).take(2).enumerate().collect::<Vec<_>>().into_iter().rev() {
+                portal_at(ui, painter, data, icons, d, ir.center() - vec2(8.0, 8.0) * (k + 1) as f32, PORTAL, Color32::from_gray(130));
+            }
+            if let Some(f) = front {
+                portal_at(ui, painter, data, icons, f, ir.center(), PORTAL, Color32::WHITE);
+            }
+            let tx = ir.right() + 14.0;
+            jtext::draw(
+                painter,
+                pos2(tx, r.top() + 8.0),
+                Align2::LEFT_TOP,
+                &format!("×{}", (needed - fed).max(0)),
+                &crate::theme::head(24.0),
+                p.gold,
+            );
+            jtext::draw(
+                painter,
+                pos2(tx, r.top() + 36.0),
+                Align2::LEFT_TOP,
+                &format!("any {}–{}", trim(*low), trim(*high)),
+                &small,
+                p.ink_soft,
+            );
+            if *fed > 0 {
+                jtext::draw(painter, pos2(tx, r.top() + 52.0), Align2::LEFT_TOP, &format!("+{fed} flow in"), &small, fixed::GREEN);
+            }
+            let entries: Vec<Entry> = all
+                .iter()
+                .map(|d| {
+                    let on = Some(*d) == front.as_ref();
+                    Entry { name: (*d).clone(), note: rating(d).map_or(String::new(), trim), picked: on, on, diff: None }
+                })
+                .collect();
+            let shown = RouteDungeon {
+                name: format!("range {i}"),
+                runs: *needed,
+                missions: vec![n.name.clone()],
+                keys: Vec::new(),
+                instead_of: Vec::new(),
+                under: None,
+                fills: Vec::new(),
+                choice: None,
+                alt_of: None,
+            };
+            let panel_open = entries.len() > 1 && stack_panel(ui, p, data, icons, ir.expand(6.0), &shown, &entries, i, "");
+            if !panel_open {
+                open_mission(ui, r, ("route-bundle", i), Some(&n.mission));
+            }
+            let tip = format!(
+                "{}: any {needed} dungeons of difficulty {}–{}{}\n{tip_name}",
+                n.name,
+                trim(*low),
+                trim(*high),
+                if *fed > 0 { format!("\n{fed} of them from the runs beside it (dashed)") } else { String::new() }
+            );
+            widgets::tip(ui, Rect::from_min_max(pos2(ir.right() + 8.0, r.top()), r.max), ("route-range", i), &tip);
+        }
+        Bundle::Other(t) => {
+            open_mission(ui, r, ("route-bundle", i), Some(&n.mission));
+            painter.rect_stroke(r, 14.0, Stroke::new(1.0, p.line), StrokeKind::Inside);
+            let f = text(14.0);
+            let col = if t.ends_with("claim it") { CLAIM } else { fixed::MUTED };
+            jtext::draw(
+                painter,
+                pos2(r.left() + 12.0, r.center().y),
+                Align2::LEFT_CENTER,
+                &widgets::fit(painter, t, &f, r.width() - 24.0),
+                &f,
+                col,
+            );
+            widgets::tip(ui, r, ("route-other", i), &format!("{t}\n{tip_name}"));
+        }
+    }
+}
+
+/// The route: bundles from the left (all that can be done now in the first column), lines to what they open, the
+/// goals' rewards at the right; dashed lines where runs count elsewhere too. The goal whose cross was clicked.
 #[allow(clippy::too_many_arguments)]
 fn flow(
     ui: &mut Ui,
     p: &Palette,
     app: &App,
     icons: &mut Icons,
-    steps: &[Step],
+    g: &Graph,
     pool: &[String],
     choices_value: &str,
     rewards: &std::collections::HashMap<String, GoalReward>,
 ) -> Option<String> {
     let data = app.world.data();
-    let last = steps.len();
-    // every box with its column and the missions ("season:mission") it serves; the goals at the end
-    let mut node: Vec<Node> = Vec::new();
-    let mut serves: Vec<Vec<String>> = Vec::new();
+    let measure = ui.painter().clone();
+    // the columns: one per step, two where a run is split off ahead of a difficulty; the goals last
+    let levels = g.nodes.iter().map(|n| n.level).max().map_or(0, |l| l + 1);
+    let mut base = vec![0usize; levels + 1];
+    for l in 0..levels {
+        let two = g.nodes.iter().any(|n| n.level == l && n.sub == 1);
+        base[l + 1] = base[l] + if two { 2 } else { 1 };
+    }
+    let goal_col = base[levels];
+    let cols = goal_col + 1;
+    let mut items: Vec<Item> = Vec::new();
     let mut col_of: Vec<usize> = Vec::new();
-    let mut ids: Vec<Vec<usize>> = Vec::new();
-    for (c, s) in steps.iter().enumerate() {
-        let mut here = Vec::new();
-        for (n, k) in nodes(s) {
-            here.push(node.len());
-            node.push(n);
-            serves.push(k);
-            col_of.push(c);
-        }
-        ids.push(here);
+    let mut size: Vec<egui::Vec2> = Vec::new();
+    let mut ids: Vec<Vec<usize>> = vec![Vec::new(); cols];
+    let mut node_item = vec![0usize; g.nodes.len()];
+    for (i, n) in g.nodes.iter().enumerate() {
+        node_item[i] = items.len();
+        ids[base[n.level] + n.sub].push(items.len());
+        col_of.push(base[n.level] + n.sub);
+        size.push(bundle_size(&measure, &n.bundle));
+        items.push(Item::Bundle(i));
     }
-    let mut here = Vec::new();
-    for (k, n, _) in steps.iter().flat_map(|s| s.missions.iter()).filter(|m| m.2) {
-        here.push(node.len());
-        node.push(Node::Goal(k.as_str(), n.as_str(), goal_height(rewards.get(k))));
-        serves.push(vec![k.clone()]);
-        col_of.push(last);
+    let mut goal_item: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for (k, _) in &g.goals {
+        goal_item.insert(k.as_str(), items.len());
+        ids[goal_col].push(items.len());
+        col_of.push(goal_col);
+        size.push(vec2(GOAL_W, goal_height(rewards.get(k))));
+        items.push(Item::Goal(k.clone()));
     }
-    ids.push(here);
-    let cols = ids.len();
-    // the lines: from a box to the boxes of the missions waiting for one it serves (the next column), to a goal from
-    // the boxes serving it (a box with nothing found: from the whole column before)
-    let mut edges: Vec<(usize, usize)> = Vec::new();
-    for c in 1..cols {
-        for &b in &ids[c] {
-            let from: Vec<usize> = if c == last {
-                let g = &serves[b][0];
-                ids[..last].iter().flatten().copied().filter(|&a| serves[a].contains(g)).collect()
-            } else {
-                let after = &steps[c].after;
-                ids[c - 1]
-                    .iter()
-                    .copied()
-                    .filter(|&a| serves[b].iter().any(|k| after.get(k).is_some_and(|q| serves[a].contains(q))))
-                    .collect()
-            };
-            let from = if from.is_empty() { ids[c - 1].clone() } else { from };
-            edges.extend(from.into_iter().map(|a| (a, b)));
-        }
-    }
-    // a line passing columns: through a gap of its own in each (one per box it leaves)
+    // the solid lines (passing columns through gaps of their own)
+    let mut edges: Vec<(usize, usize)> = g.opens.iter().map(|(a, b)| (node_item[*a], node_item[*b])).collect();
+    edges.extend(g.to_goal.iter().filter_map(|(a, k)| goal_item.get(k.as_str()).map(|t| (node_item[*a], *t))));
     let mut passes: std::collections::HashMap<(usize, usize), usize> = std::collections::HashMap::new();
     let mut segs: Vec<(usize, usize)> = Vec::new();
     for (a, b) in edges {
@@ -225,11 +414,11 @@ fn flow(
         #[allow(clippy::needless_range_loop)]
         for cc in col_of[a] + 1..col_of[b] {
             let d = *passes.entry((a, cc)).or_insert_with(|| {
-                node.push(Node::Pass);
-                serves.push(Vec::new());
+                items.push(Item::Pass);
                 col_of.push(cc);
-                ids[cc].push(node.len() - 1);
-                node.len() - 1
+                size.push(vec2(0.0, 2.0));
+                ids[cc].push(items.len() - 1);
+                items.len() - 1
             });
             if !segs.contains(&(prev, d)) {
                 segs.push((prev, d));
@@ -240,32 +429,29 @@ fn flow(
             segs.push((prev, b));
         }
     }
-    // the places: each box level with the boxes it follows, pushed apart where they would overlap
-    let n = node.len();
-    let h: Vec<f32> = node.iter().map(Node::height).collect();
+    // the places: each box level with those it follows, pushed apart where they would overlap
+    let n = items.len();
     let mut cy = vec![0.0f32; n];
-    let mut order = ids.clone();
-    for list in order.iter_mut() {
+    for list in ids.iter_mut() {
         let want = |i: usize| {
             let ps: Vec<f32> = segs.iter().filter(|s| s.1 == i).map(|s| cy[s.0]).collect();
             (!ps.is_empty()).then(|| ps.iter().sum::<f32>() / ps.len() as f32)
         };
-        let wants: Vec<(usize, Option<f32>)> = list.iter().map(|&i| (i, want(i))).collect();
-        let mut sorted = wants.clone();
+        let mut sorted: Vec<(usize, Option<f32>)> = list.iter().map(|&i| (i, want(i))).collect();
         sorted.sort_by(|a, b| a.1.unwrap_or(f32::MAX).total_cmp(&b.1.unwrap_or(f32::MAX)));
         let mut bottom: Option<f32> = None;
         for (i, w) in &sorted {
-            let below = bottom.map(|b| b + NODE_GAP);
+            let h = size[*i].y;
+            let below = bottom.map(|b| b + 14.0);
             let top = match (w, below) {
-                (Some(w), Some(b)) => (w - h[*i] / 2.0).max(b),
-                (Some(w), None) => w - h[*i] / 2.0,
+                (Some(w), Some(b)) => (w - h / 2.0).max(b),
+                (Some(w), None) => w - h / 2.0,
                 (None, Some(b)) => b,
                 (None, None) => 0.0,
             };
-            cy[*i] = top + h[*i] / 2.0;
-            bottom = Some(top + h[*i]);
+            cy[*i] = top + h / 2.0;
+            bottom = Some(top + h);
         }
-        // the column as a whole as near as it gets to where its boxes want to be
         let off: Vec<f32> = sorted.iter().filter_map(|(i, w)| w.map(|w| w - cy[*i])).collect();
         if !off.is_empty() {
             let shift = off.iter().sum::<f32>() / off.len() as f32;
@@ -275,45 +461,53 @@ fn flow(
         }
         *list = sorted.into_iter().map(|(i, _)| i).collect();
     }
-    let lo = (0..n).map(|i| cy[i] - h[i] / 2.0).fold(f32::MAX, f32::min);
-    let hi = (0..n).map(|i| cy[i] + h[i] / 2.0).fold(f32::MIN, f32::max);
-    let tallest = (hi - lo).max(NODE_H);
-    // what each column completes, below it
-    let captions: Vec<Vec<(String, bool)>> =
-        steps.iter().map(|s| s.missions.iter().map(|(_, n, g)| (n.clone(), *g)).collect()).chain(std::iter::once(Vec::new())).collect();
-    let caption_h = captions.iter().map(|c| c.len()).max().unwrap_or(0) as f32 * CAPTION + 22.0;
-    let top_h = 20.0;
-    let w = cols as f32 * COL_W + (cols - 1) as f32 * GAP;
-    let (area, _) = ui.allocate_exact_size(vec2(w.max(ui.available_width()), top_h + tallest + caption_h), Sense::hover());
+    let lo = (0..n).map(|i| cy[i] - size[i].y / 2.0).fold(f32::MAX, f32::min);
+    let hi = (0..n).map(|i| cy[i] + size[i].y / 2.0).fold(f32::MIN, f32::max);
+    let tallest = (hi - lo).max(TRAY_H);
+    // the columns' widths: their widest box
+    let col_w: Vec<f32> = (0..cols).map(|c| ids[c].iter().map(|&i| size[i].x).fold(40.0, f32::max)).collect();
+    let gap = 64.0;
+    let w = col_w.iter().sum::<f32>() + gap * (cols - 1) as f32;
+    let top_h = 22.0;
+    let (area, _) = ui.allocate_exact_size(vec2(w.max(ui.available_width()), top_h + tallest + 16.0), Sense::hover());
     let painter = ui.painter().clone();
-    // the flow in the middle of the box when narrower than it
     let left = area.left() + ((area.width() - w) / 2.0).max(0.0);
+    let mut col_x = vec![left; cols];
+    for c in 1..cols {
+        col_x[c] = col_x[c - 1] + col_w[c - 1] + gap;
+    }
     let y0 = area.top() + top_h - lo;
     let rects: Vec<Rect> = (0..n)
-        .map(|i| Rect::from_center_size(pos2(left + col_of[i] as f32 * (COL_W + GAP) + COL_W / 2.0, y0 + cy[i]), vec2(COL_W, h[i])))
+        .map(|i| {
+            let c = col_of[i];
+            // a pass spans its column; a box starts at its column's left
+            let wdt = if matches!(items[i], Item::Pass) { col_w[c] } else { size[i].x };
+            Rect::from_min_size(pos2(col_x[c], y0 + cy[i] - size[i].y / 2.0), vec2(wdt, size[i].y))
+        })
         .collect();
-    // the lines first (under the boxes): boxes leaving for the same boxes join in a knot between the columns
-    let line = p.gold.gamma_multiply(0.55);
-    let is_pass = |i: usize| matches!(node[i], Node::Pass);
-    let start = |i: usize| pos2(rects[i].right(), rects[i].center().y);
-    let end =
-        |i: usize| if is_pass(i) { pos2(rects[i].left(), rects[i].center().y) } else { pos2(rects[i].left() - 3.0, rects[i].center().y) };
+    // where a line leaves a box and enters one (a one-of-several below its label)
+    let mid_y = |i: usize| match &items[i] {
+        Item::Bundle(b) if matches!(g.nodes[*b].bundle, Bundle::OneOf { .. }) => rects[i].center().y + LABEL_H / 2.0,
+        _ => rects[i].center().y,
+    };
+    let is_pass = |i: usize| matches!(items[i], Item::Pass);
+    let start = |i: usize| pos2(rects[i].right(), mid_y(i));
+    let end = |i: usize| if is_pass(i) { pos2(rects[i].left(), mid_y(i)) } else { pos2(rects[i].left() - 3.0, mid_y(i)) };
+    let line = p.gold.gamma_multiply(0.6);
     let mut done: Vec<usize> = Vec::new();
     for &(_, b) in &segs {
         if done.contains(&b) {
             continue;
         }
-        let from: Vec<usize> = segs.iter().filter(|s| s.1 == b).map(|s| s.0).collect();
-        // every box with these same boxes before it
+        let mut from: Vec<usize> = segs.iter().filter(|s| s.1 == b).map(|s| s.0).collect();
+        from.sort_unstable();
         let group: Vec<usize> = ids[col_of[b]]
             .iter()
             .copied()
             .filter(|&t| {
                 let mut f: Vec<usize> = segs.iter().filter(|s| s.1 == t).map(|s| s.0).collect();
-                let mut g = from.clone();
                 f.sort_unstable();
-                g.sort_unstable();
-                f == g
+                f == from
             })
             .collect();
         done.extend(&group);
@@ -322,8 +516,8 @@ fn flow(
                 curve(&painter, start(from[0]), end(t), line);
             }
         } else {
-            let kx = rects[from[0]].right() + GAP / 2.0;
-            let ky = from.iter().map(|&a| rects[a].center().y).sum::<f32>() / from.len() as f32;
+            let kx = rects[from[0]].left() + col_w[col_of[from[0]]] + gap / 2.0;
+            let ky = from.iter().map(|&a| mid_y(a)).sum::<f32>() / from.len() as f32;
             let knot = pos2(kx, ky);
             for &a in &from {
                 curve(&painter, start(a), knot, line);
@@ -341,173 +535,42 @@ fn flow(
     }
     for i in (0..n).filter(|&i| is_pass(i)) {
         let r = rects[i];
-        painter.line_segment([pos2(r.left(), r.center().y), pos2(r.right(), r.center().y)], Stroke::new(2.0, line));
+        painter.line_segment([pos2(r.left(), mid_y(i)), pos2(r.right(), mid_y(i))], Stroke::new(2.0, line));
     }
-    // dashed: from a fame bonus to the dungeons of its set the route runs further on (their runs count for it there)
-    for b in 0..n {
-        let Node::Bonus(bt) = &node[b] else { continue };
-        for d in 0..n {
-            let Node::Dungeon(dd) = &node[d] else { continue };
-            if col_of[d] <= col_of[b] || !dd.keys.contains(&bt.key) {
-                continue;
-            }
-            let (a, z) = (rects[b], rects[d]);
-            let from = pos2(a.right(), a.top() + a.height() * 0.78);
-            let to = pos2(z.left() - 3.0, z.top() + z.height() * 0.78);
-            let dx = (to.x - from.x) * 0.5;
-            let pts: Vec<Pos2> = (0..=32)
-                .map(|i| {
-                    let t = i as f32 / 32.0;
-                    let u = 1.0 - t;
-                    let (c1, c2) = (pos2(from.x + dx, from.y), pos2(to.x - dx, to.y));
-                    (from.to_vec2() * (u * u * u)
-                        + c1.to_vec2() * (3.0 * u * u * t)
-                        + c2.to_vec2() * (3.0 * u * t * t)
-                        + to.to_vec2() * (t * t * t))
-                        .to_pos2()
-                })
-                .collect();
-            painter.extend(Shape::dashed_line(&pts, Stroke::new(1.5, line), 5.0, 4.0));
-            arrow(&painter, to, line);
+    // dashed: runs flowing into a difficulty (in its column: bowed out right), runs counting for a fame bonus
+    for (a, b, _) in &g.flows {
+        let (ra, rb) = (rects[node_item[*a]], rects[node_item[*b]]);
+        if col_of[node_item[*a]] == col_of[node_item[*b]] {
+            let down = rb.center().y > ra.center().y;
+            let from = pos2(ra.right(), ra.top() + ra.height() * if down { 0.75 } else { 0.25 });
+            let to = pos2(rb.right() + 2.0, rb.top() + rb.height() * if down { 0.25 } else { 0.75 });
+            dotted(&painter, from, to, line);
+        } else if !g.opens.contains(&(*a, *b)) {
+            dashed_link(&painter, pos2(ra.right(), ra.bottom() - 12.0), pos2(rb.left() - 3.0, rb.top() + 14.0), line);
         }
     }
-    // dotted: the runs of a box that count for a difficulty another mission asks for (in the same column)
-    let rating = |name: &str| data.difficulty.get(name).copied();
-    for col in &ids {
-        for &t in col {
-            let Node::Range(task) = &node[t] else { continue };
-            if task.covered <= 0 {
-                continue;
-            }
-            let within = |r: f64| r >= task.low - 1e-9 && r <= task.high + 1e-9;
-            for &s in col {
-                let counts = match &node[s] {
-                    Node::Dungeon(d) => rating(&d.name).is_some_and(within),
-                    Node::Range(o) => s != t && o.mission != task.mission && within(o.low) && within(o.high),
-                    _ => false,
-                };
-                if counts {
-                    let (a, b) = (rects[s], rects[t]);
-                    let from = pos2(a.right(), a.top() + a.height() * if b.center().y > a.center().y { 0.72 } else { 0.28 });
-                    let to = pos2(b.right() + 2.0, b.top() + b.height() * if b.center().y > a.center().y { 0.28 } else { 0.72 });
-                    dotted(&painter, from, to, line);
-                }
-            }
-        }
+    for (a, k) in &g.counts_for {
+        let Some(t) = goal_item.get(k.as_str()) else { continue };
+        let (ra, rt) = (rects[node_item[*a]], rects[*t]);
+        dashed_link(&painter, pos2(ra.center().x, ra.bottom()), pos2(rt.left() - 3.0, rt.top() + rt.height() * 0.3), line);
     }
-    // the first column: what to do now
+    // the boxes
     jtext::draw(&painter, pos2(left, area.top()), Align2::LEFT_TOP, "NOW", &crate::theme::head(14.0), fixed::GREEN);
     let mut untrack = None;
     for i in 0..n {
         let r = rects[i];
-        let c = col_of[i];
-        let key_of = |mission: &str| steps.get(c).and_then(|s| s.missions.iter().find(|(_, n, _)| n == mission)).map(|(k, _, _)| k.clone());
-        match &node[i] {
-            Node::Pass => {}
-            Node::Bonus(b) => bonus_node(ui, &painter, p, data, icons, r, b, c),
-            Node::Dungeon(d) => dungeon_node(ui, &painter, p, data, icons, r, d, c, pool, choices_value),
-            Node::Range(t) => {
-                boxed(&painter, p, r, c == 0);
-                // a stack of the dungeons of that difficulty (the hardest first; in front one the step runs anyway,
-                // else the one you run most), all of them on hover
-                let rating = |n: &str| data.difficulty.get(n).copied().unwrap_or(0.0);
-                let fits = |n: &str| data.difficulty.get(n).is_some_and(|v| *v >= t.low - 1e-9 && *v <= t.high + 1e-9);
-                let front: Option<String> = steps
-                    .get(c)
-                    .and_then(|s| s.dungeons.iter().find(|d| fits(&d.name)).map(|d| d.name.clone()))
-                    .or_else(|| pool.iter().find(|n| fits(n)).cloned());
-                let mut entries: Vec<Entry> = pool
-                    .iter()
-                    .filter(|n| fits(n))
-                    .map(|n| {
-                        let on = front.as_ref() == Some(n);
-                        Entry { name: n.clone(), note: trim(rating(n)), picked: on, on, diff: None }
-                    })
-                    .collect();
-                entries.sort_by(|a, b| rating(&b.name).total_cmp(&rating(&a.name)).then(a.name.cmp(&b.name)));
-                let ir = Rect::from_center_size(pos2(r.left() + 10.0 + ICON / 2.0, r.center().y), vec2(ICON, ICON));
-                let portal = |icons: &mut Icons, name: &str| {
-                    data.dungeons.portal_by_name.get(name).and_then(|id| icons.object(ui.ctx(), data, *id, ICON as u32))
-                };
-                let behind: Vec<&Entry> = entries.iter().filter(|e| Some(&e.name) != front.as_ref()).take(2).collect();
-                for (j, e) in behind.iter().enumerate().rev() {
-                    if let Some(tx) = portal(icons, &e.name) {
-                        let o = 4.0 * (j + 1) as f32;
-                        painter.image(tx.id(), ir.translate(vec2(-o, -o)), crate::detail::uv(), Color32::from_gray(140));
-                    }
-                }
-                if let Some(f) = &front
-                    && let Some(tx) = portal(icons, f)
-                {
-                    painter.image(tx.id(), ir.scale_from_center(crate::icons::portal_scale(f)), crate::detail::uv(), Color32::WHITE);
-                }
-                let shown = RouteDungeon {
-                    name: format!("difficulty {}-{} {}", trim(t.low), trim(t.high), t.mission),
-                    runs: t.needed,
-                    missions: vec![t.mission.clone()],
-                    keys: Vec::new(),
-                    instead_of: Vec::new(),
-                    under: None,
-                    fills: Vec::new(),
-                    choice: None,
-                    alt_of: None,
-                };
-                let panel_open = entries.len() > 1 && stack_panel(ui, p, data, icons, ir, &shown, &entries, c, "");
-                if !panel_open {
-                    open_mission(ui, r, ("route-any", c, i), key_of(&t.mission).as_deref());
-                }
-                let tx = r.left() + 10.0 + ICON + 8.0;
-                jtext::draw(
-                    &painter,
-                    pos2(tx, r.top() + 6.0),
-                    Align2::LEFT_TOP,
-                    &format!("Difficulty {}–{}", trim(t.low), trim(t.high)),
-                    &text(16.0),
-                    p.ink,
-                );
-                let left_runs = t.needed - t.covered;
-                // still lacking runs: those to do; else met by the runs dotted into it
-                let (runs, run_col, sub, sub_col) = if left_runs > 0 {
-                    (left_runs, p.gold, format!("any dungeon · {}", t.mission), fixed::MUTED)
-                } else {
-                    (t.needed, fixed::MUTED, t.mission.clone(), fixed::GREEN)
-                };
-                jtext::draw(
-                    &painter,
-                    pos2(r.right() - 10.0, r.top() + 6.0),
-                    Align2::RIGHT_TOP,
-                    &format!("×{runs}"),
-                    &crate::theme::head(17.0),
-                    run_col,
-                );
-                let sub = widgets::fit(&painter, &sub, &text(13.0), COL_W - ICON - 28.0);
-                jtext::draw(&painter, pos2(tx, r.top() + 27.0), Align2::LEFT_TOP, &sub, &text(13.0), sub_col);
-                let mut tip = format!("{}: {} dungeons of difficulty {}–{}", t.mission, t.needed, trim(t.low), trim(t.high));
-                if t.covered > 0 {
-                    tip += &format!("\n{} of them from runs the route has anyway (dotted lines)", t.covered);
-                }
-                tip += "\nClick: the mission it is for";
-                widgets::tip(ui, Rect::from_min_max(pos2(ir.right() + 6.0, r.top()), r.max), ("route-range", c, i), &tip);
+        match &items[i] {
+            Item::Pass => {}
+            Item::Bundle(b) => {
+                let node = &g.nodes[*b];
+                bundle_box(ui, &painter, p, data, icons, pool, choices_value, r, *b, node, col_of[i] == 0);
             }
-            Node::Text(t, col) => {
-                painter.rect_stroke(r, 14.0, Stroke::new(1.0, p.line), StrokeKind::Inside);
-                let f = text(14.0);
-                let tr = jtext::draw(
-                    &painter,
-                    pos2(r.left() + 12.0, r.center().y),
-                    Align2::LEFT_CENTER,
-                    &widgets::fit(&painter, t, &f, COL_W - 24.0),
-                    &f,
-                    *col,
-                );
-                widgets::tip(ui, tr, ("route-text", c, i), t);
-            }
-            Node::Goal(k, name, _) => {
-                goal_node(ui, &painter, p, app, icons, r, k, name, rewards.get(*k));
-                // its cross: no longer tracked
+            Item::Goal(k) => {
+                let name = g.names.get(k).map_or(k.as_str(), String::as_str);
+                goal_node(ui, &painter, p, app, icons, r, k, name, rewards.get(k));
                 let xr = Rect::from_center_size(pos2(r.right() - 16.0, r.center().y), vec2(16.0, 16.0));
                 let resp = ui
-                    .interact(xr, ui.scope_id().with(("untrack", *k)), Sense::click())
+                    .interact(xr, ui.scope_id().with(("untrack", k.as_str())), Sense::click())
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .on_hover_text("Stop tracking it");
                 let col = if resp.hovered() { p.ink } else { fixed::MUTED };
@@ -515,114 +578,12 @@ fn flow(
                 painter.line_segment([a, b], Stroke::new(1.5, col));
                 painter.line_segment([pos2(a.x, b.y), pos2(b.x, a.y)], Stroke::new(1.5, col));
                 if resp.clicked() {
-                    untrack = Some(k.to_string());
+                    untrack = Some(k.clone());
                 }
             }
         }
     }
-    // below each column: the missions its dungeons complete
-    for (c, caps) in captions.iter().enumerate() {
-        let x = left + c as f32 * (COL_W + GAP);
-        let mut y = area.top() + top_h + tallest + 12.0;
-        if !caps.is_empty() {
-            jtext::draw(&painter, pos2(x, y), Align2::LEFT_TOP, "COMPLETES", &crate::theme::head(12.0), fixed::MUTED);
-            y += 16.0;
-        }
-        for (name, goal) in caps {
-            let f = text(14.0);
-            let t = if *goal { format!("★ {name}") } else { name.clone() };
-            jtext::draw(
-                &painter,
-                pos2(x, y),
-                Align2::LEFT_TOP,
-                &widgets::fit(&painter, &t, &f, COL_W),
-                &f,
-                if *goal { p.gold } else { p.ink_soft },
-            );
-            y += CAPTION;
-        }
-    }
     untrack
-}
-
-/// A fame bonus's box: its dungeons left in a stack (hover: all of them), its name, how many.
-#[allow(clippy::too_many_arguments)]
-fn bonus_node(
-    ui: &Ui,
-    painter: &egui::Painter,
-    p: &Palette,
-    data: &lg_gamedata::GameData,
-    icons: &mut Icons,
-    r: Rect,
-    b: &BonusTask,
-    col: usize,
-) {
-    boxed(painter, p, r, col == 0);
-    let x = r.left() + 10.0;
-    let ir = Rect::from_center_size(pos2(x + ICON / 2.0, r.center().y), vec2(ICON, ICON));
-    let rating = |n: &str| data.difficulty.get(n).copied().unwrap_or(0.0);
-    let mut entries: Vec<Entry> =
-        b.dungeons.iter().map(|n| Entry { name: n.clone(), note: trim(rating(n)), picked: false, on: true, diff: None }).collect();
-    entries.sort_by(|a, b| rating(&b.name).total_cmp(&rating(&a.name)).then(a.name.cmp(&b.name)));
-    let portal = |icons: &mut Icons, name: &str| {
-        crate::fame_bonuses::portal_id(data, name).and_then(|id| icons.object(ui.ctx(), data, id, ICON as u32))
-    };
-    for (j, e) in entries.iter().skip(1).take(2).enumerate().rev() {
-        if let Some(t) = portal(icons, &e.name) {
-            let o = 4.0 * (j + 1) as f32;
-            painter.image(t.id(), ir.translate(vec2(-o, -o)), crate::detail::uv(), Color32::from_gray(200));
-        }
-    }
-    if let Some(e) = entries.first()
-        && let Some(t) = portal(icons, &e.name)
-    {
-        painter.image(t.id(), ir.scale_from_center(crate::icons::portal_scale(&e.name)), crate::detail::uv(), Color32::WHITE);
-    }
-    let shown = RouteDungeon {
-        name: b.name.clone(),
-        runs: b.dungeons.len() as i32,
-        missions: vec![b.name.clone()],
-        keys: vec![b.key.clone()],
-        instead_of: Vec::new(),
-        under: None,
-        fills: Vec::new(),
-        choice: None,
-        alt_of: None,
-    };
-    let panel_open = entries.len() > 1 && stack_panel(ui, p, data, icons, ir, &shown, &entries, col, "");
-    let tx = x + ICON + 8.0;
-    let f = text(16.0);
-    jtext::draw(painter, pos2(tx, r.top() + 6.0), Align2::LEFT_TOP, &widgets::fit(painter, &b.name, &f, COL_W - ICON - 70.0), &f, p.ink);
-    jtext::draw(
-        painter,
-        pos2(r.right() - 10.0, r.top() + 6.0),
-        Align2::RIGHT_TOP,
-        &format!("×{}", b.dungeons.len()),
-        &crate::theme::head(17.0),
-        p.gold,
-    );
-    let sub = "fame bonus · each once".to_string();
-    let sf = text(13.0);
-    jtext::draw(
-        painter,
-        pos2(tx, r.top() + 27.0),
-        Align2::LEFT_TOP,
-        &widgets::fit(painter, &sub, &sf, COL_W - ICON - 28.0),
-        &sf,
-        fixed::MUTED,
-    );
-    if !panel_open {
-        open_mission(ui, r, ("route-bonus", col, b.name.as_str()), Some(&b.key));
-    }
-    let rest = Rect::from_min_max(pos2(ir.right() + 6.0, r.top()), r.max);
-    let tip = format!("{}: complete each once on this character\n{}\nClick: the fame bonus", b.name, b.dungeons.join(", "));
-    widgets::tip(ui, rest, ("route-bonus-tip", col, b.name.as_str()), &tip);
-}
-
-/// A box of the flow (the first column's in gold: to do now).
-fn boxed(painter: &egui::Painter, p: &Palette, r: Rect, now: bool) {
-    painter.rect_filled(r, 8.0, p.header);
-    painter.rect_stroke(r, 8.0, Stroke::new(if now { 1.5 } else { 1.0 }, if now { p.gold } else { p.line }), StrokeKind::Inside);
 }
 
 /// A dungeon in a stack's panel: its name, what shows under it (difficulty, progress), whether it is picked (gold),
@@ -634,191 +595,6 @@ struct Entry {
     on: bool,
     /// Its difficulty, shown under the rest (the options of a one-of-several).
     diff: Option<f64>,
-}
-
-#[allow(clippy::too_many_arguments)]
-fn dungeon_node(
-    ui: &Ui,
-    painter: &egui::Painter,
-    p: &Palette,
-    data: &lg_gamedata::GameData,
-    icons: &mut Icons,
-    r: Rect,
-    d: &RouteDungeon,
-    col: usize,
-    pool: &[String],
-    choices_value: &str,
-) {
-    boxed(painter, p, r, col == 0);
-    if d.choice.as_ref().is_some_and(|c| c.shown.len() > 1) {
-        choice_node(ui, painter, p, data, icons, r, d, col, choices_value);
-        return;
-    }
-    let x = r.left() + 10.0;
-    let ir = Rect::from_center_size(pos2(x + ICON / 2.0, r.center().y), vec2(ICON, ICON));
-    // a stack of the dungeons it could be: for "any dungeon of a difficulty" every one of that difficulty (the hardest
-    // first), for "one of these" its options (picked ones in gold, a click picks); on hover they fold open above it
-    let entries: Vec<Entry> = if let Some(c) = &d.choice {
-        choice_entries(c, data)
-    } else if let Some((lo, hi)) = d.fills.first() {
-        let rating = |n: &str| data.difficulty.get(n).copied().unwrap_or(0.0);
-        let mut all: Vec<&String> = pool.iter().filter(|n| rating(n) >= lo - 1e-9 && rating(n) <= hi + 1e-9).collect();
-        if !all.contains(&&d.name) {
-            all.push(&d.name);
-        }
-        all.sort_by(|a, b| rating(b).total_cmp(&rating(a)).then(a.cmp(b)));
-        all.into_iter()
-            .map(|n| Entry { name: n.clone(), note: trim(rating(n)), picked: *n == d.name, on: *n == d.name, diff: None })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let portal = |icons: &mut Icons, name: &str| {
-        data.dungeons.portal_by_name.get(name).and_then(|id| icons.object(ui.ctx(), data, *id, ICON as u32))
-    };
-    // behind it: the others on the route first (brighter), then the rest
-    let mut behind: Vec<&Entry> = entries.iter().filter(|e| e.name != d.name).collect();
-    behind.sort_by_key(|e| !e.on);
-    for (j, e) in behind.iter().take(2).enumerate().rev() {
-        if let Some(t) = portal(icons, &e.name) {
-            let o = 4.0 * (j + 1) as f32;
-            let tint = if e.on { Color32::from_gray(215) } else { Color32::from_gray(140) };
-            painter.image(t.id(), ir.translate(vec2(-o, -o)), crate::detail::uv(), tint);
-        }
-    }
-    if let Some(t) = portal(icons, &d.name) {
-        painter.image(t.id(), ir.scale_from_center(crate::icons::portal_scale(&d.name)), crate::detail::uv(), Color32::WHITE);
-    }
-    let stacked = entries.len() > 1;
-    let mut panel_open = false;
-    if stacked {
-        panel_open = stack_panel(ui, p, data, icons, ir, d, &entries, col, choices_value);
-    }
-    let tx = x + ICON + 8.0;
-    let f = text(16.0);
-    jtext::draw(painter, pos2(tx, r.top() + 6.0), Align2::LEFT_TOP, &widgets::fit(painter, &d.name, &f, COL_W - ICON - 70.0), &f, p.ink);
-    jtext::draw(
-        painter,
-        pos2(r.right() - 10.0, r.top() + 6.0),
-        Align2::RIGHT_TOP,
-        &format!("×{}", d.runs),
-        &crate::theme::head(17.0),
-        p.gold,
-    );
-    let difficulty = |lo: f64, hi: f64| format!("difficulty {}–{}", trim(lo), trim(hi));
-    let shown_too: Vec<&String> = d.choice.as_ref().map(|c| c.shown.iter().filter(|n| **n != d.name).collect()).unwrap_or_default();
-    let (sub, colr) = if d.missions.len() > 1 {
-        (format!("counts for {}", d.missions.join(" + ")), fixed::MUTED)
-    } else if !shown_too.is_empty() {
-        (format!("or {}", shown_too.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")), fixed::GREEN)
-    } else if let Some(c) = &d.choice {
-        let n = c.options.len() - 1;
-        (format!("or {n} other{}: hover to pick", if n == 1 { "" } else { "s" }), fixed::MUTED)
-    } else if let Some((lo, hi)) = d.fills.first() {
-        (format!("as a dungeon of {}", difficulty(*lo, *hi)), fixed::MUTED)
-    } else if !d.instead_of.is_empty() {
-        (format!("or {}", d.instead_of.join(", ")), fixed::MUTED)
-    } else if let Some(u) = d.under {
-        (format!("in under {}:{:02} min", u / 60, u % 60), fixed::MUTED)
-    } else {
-        (d.missions.first().cloned().unwrap_or_default(), fixed::MUTED)
-    };
-    let sf = text(13.0);
-    jtext::draw(painter, pos2(tx, r.top() + 27.0), Align2::LEFT_TOP, &widgets::fit(painter, &sub, &sf, COL_W - ICON - 28.0), &sf, colr);
-    let mut tip = format!("Counts for: {}", d.missions.join(", "));
-    for (lo, hi) in &d.fills {
-        tip += &format!("\nAs one of the dungeons of {} asked for", difficulty(*lo, *hi));
-    }
-    if !d.instead_of.is_empty() && d.choice.is_none() {
-        tip += &format!("\nCould also be: {}", d.instead_of.join(", "));
-    }
-    if let Some(u) = d.under {
-        tip += &format!("\nIn under {}:{:02} min", u / 60, u % 60);
-    }
-    tip += "\nClick: the mission it is for";
-    // a click: the mission it is for (not while its stack is open)
-    if !panel_open {
-        open_mission(ui, r, ("route-open", col, d.name.as_str()), d.keys.first().map(String::as_str));
-    }
-    // (the stack has its own panel: the tip is for the rest of the box)
-    let tip_r = if stacked { Rect::from_min_max(pos2(ir.right() + 6.0, r.top()), r.max) } else { r };
-    widgets::tip(ui, tip_r, ("route-dungeon", col, d.name.as_str()), &tip);
-}
-
-/// The entries of a one-of-several's panel: every option with your progress, the picked ones gold, those shown on the
-/// route bright.
-fn choice_entries(c: &quest_route::Choice, data: &lg_gamedata::GameData) -> Vec<Entry> {
-    c.options
-        .iter()
-        .map(|(n, left, asked)| Entry {
-            name: n.clone(),
-            note: format!("{}/{}", asked - left, asked),
-            picked: c.picked.contains(n),
-            on: c.shown.contains(n),
-            diff: data.difficulty.get(n).copied().filter(|d| *d > 0.0),
-        })
-        .collect()
-}
-
-/// One of several dungeons will do, more than one shown: one box, a row for each (the picked ones, else the route's,
-/// then greyed any other as far along), its portal, name and your progress; the column of portals opens every option
-/// to pick from.
-#[allow(clippy::too_many_arguments)]
-fn choice_node(
-    ui: &Ui,
-    painter: &egui::Painter,
-    p: &Palette,
-    data: &lg_gamedata::GameData,
-    icons: &mut Icons,
-    r: Rect,
-    d: &RouteDungeon,
-    col: usize,
-    choices_value: &str,
-) {
-    let Some(c) = &d.choice else { return };
-    let x = r.left() + 10.0;
-    let top = r.top() + 5.0;
-    let column = Rect::from_min_size(pos2(x - 4.0, top), vec2(ICON + 8.0, c.shown.len() as f32 * CHOICE_ROW));
-    let tx = x + ICON + 8.0;
-    for (k, name) in c.shown.iter().enumerate() {
-        let y = top + k as f32 * CHOICE_ROW;
-        let mid = y + CHOICE_ROW / 2.0;
-        let greyed = !c.base.contains(name);
-        if let Some(t) = data.dungeons.portal_by_name.get(name).and_then(|id| icons.object(ui.ctx(), data, *id, ICON as u32)) {
-            let ir = Rect::from_center_size(pos2(x + ICON / 2.0, mid), vec2(ICON - 2.0, ICON - 2.0) * crate::icons::portal_scale(name));
-            painter.image(t.id(), ir, crate::detail::uv(), if greyed { Color32::from_gray(120) } else { Color32::WHITE });
-        }
-        let (left, asked) = c.options.iter().find(|(n, ..)| n == name).map_or((0, 0), |(_, l, a)| (*l, *a));
-        let f = text(15.0);
-        let prog = format!("{}/{}", asked - left, asked);
-        let pw = jtext::width(painter, &prog, &crate::theme::head(15.0));
-        jtext::draw(
-            painter,
-            pos2(tx, mid),
-            Align2::LEFT_CENTER,
-            &widgets::fit(painter, name, &f, COL_W - ICON - 30.0 - pw),
-            &f,
-            if greyed { fixed::MUTED } else { p.ink },
-        );
-        jtext::draw(
-            painter,
-            pos2(r.right() - 10.0, mid),
-            Align2::RIGHT_CENTER,
-            &prog,
-            &crate::theme::head(15.0),
-            if greyed { fixed::MUTED } else { p.gold },
-        );
-    }
-    let panel_open = stack_panel(ui, p, data, icons, column, d, &choice_entries(c, data), col, choices_value);
-    let rest = Rect::from_min_max(pos2(column.right() + 2.0, r.top()), r.max);
-    if !panel_open {
-        open_mission(ui, rest, ("route-open", col, d.name.as_str()), d.keys.first().map(String::as_str));
-    }
-    let mut tip = format!("Any one of these will do: {}", d.missions.join(", "));
-    tip += "
-Hover the portals to pick the ones to focus on
-Click: the mission it is for";
-    widgets::tip(ui, rest, ("route-dungeon", col, d.name.as_str()), &tip);
 }
 
 /// A stack's dungeons folded open above it while the mouse is on it (as the fame graph's stacks open): their portals
@@ -996,15 +772,12 @@ struct GoalReward {
 
 /// Each goal's rewards: a mission's own and those of the missions the route completes on the way to it (each counted
 /// for the first goal it leads to; claimed ones not at all); a fame bonus's fame for the character it is for.
-fn goal_rewards(app: &App, steps: &[Step], now_s: i64) -> std::collections::HashMap<String, GoalReward> {
+fn goal_rewards(app: &App, graph: &Graph, now_s: i64) -> std::collections::HashMap<String, GoalReward> {
     let views = app.missions.views(now_s);
     let by: std::collections::HashMap<String, &lg_app::missions::Mission> =
         views.iter().flat_map(|(s, l)| l.iter().map(move |v| (format!("{}:{}", s.id, v.mission.id), v.mission))).collect();
-    let after: std::collections::HashMap<&String, &String> = steps.iter().flat_map(|s| s.after.iter()).collect();
-    let finished: Vec<&String> = steps.iter().flat_map(|s| s.finished.iter()).collect();
-    let name_of: std::collections::HashMap<&String, &String> =
-        steps.iter().flat_map(|s| s.missions.iter().map(|(k, n, _)| (k, n))).collect();
-    let goals: Vec<&String> = steps.iter().flat_map(|s| s.missions.iter()).filter(|m| m.2).map(|m| &m.0).collect();
+    let after: std::collections::HashMap<&String, &String> = graph.after.iter().collect();
+    let goals: Vec<&String> = graph.goals.iter().map(|(k, _)| k).collect();
     let mut taken: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut out = std::collections::HashMap::new();
     for g in &goals {
@@ -1028,14 +801,14 @@ fn goal_rewards(app: &App, steps: &[Step], now_s: i64) -> std::collections::Hash
             }
             let own = k == *g;
             let other_goal = !own && goals.contains(&k);
-            let done = name_of.get(k).is_some_and(|n| finished.contains(n));
+            let done = graph.finished.contains(k);
             if !other_goal
                 && !done
                 && taken.insert(k.clone())
                 && let Some(m) = by.get(k)
             {
                 add_rewards(&mut r, m, k);
-                r.missions.push(name_of.get(k).map_or_else(|| k.clone(), |n| n.to_string()));
+                r.missions.push(graph.names.get(k).cloned().unwrap_or_else(|| k.clone()));
             }
             if other_goal {
                 break;
