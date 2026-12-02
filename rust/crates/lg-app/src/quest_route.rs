@@ -7,23 +7,40 @@
 use crate::missions::{Missions, Status, View};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-/// The setting holding the tracked missions ("season:mission", comma-separated).
+/// The setting holding the tracked missions, comma-separated: "season:mission@colour" (the colour each keeps while
+/// tracked, a number).
 pub const KEY: &str = "trackedMissions";
+
+/// The tracked missions in a setting's value, with their colours (one without a colour: its place).
+pub fn tracked(value: &str) -> Vec<(String, usize)> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .enumerate()
+        .map(|(i, e)| match e.split_once('@') {
+            Some((k, c)) => (k.to_string(), c.parse().unwrap_or(i)),
+            None => (e.to_string(), i),
+        })
+        .collect()
+}
 
 /// The tracked missions in a setting's value.
 pub fn goals(value: &str) -> Vec<String> {
-    value.split(',').map(str::trim).filter(|k| !k.is_empty()).map(str::to_string).collect()
+    tracked(value).into_iter().map(|(k, _)| k).collect()
 }
 
-/// The value with a mission tracked, or no longer.
+/// The value with a mission tracked (in the first colour none of the others has), or no longer (the others keep
+/// theirs).
 pub fn toggled(value: &str, key: &str) -> String {
-    let mut g = goals(value);
-    if let Some(i) = g.iter().position(|k| k == key) {
+    let mut g = tracked(value);
+    if let Some(i) = g.iter().position(|(k, _)| k == key) {
         g.remove(i);
     } else {
-        g.push(key.to_string());
+        let free = (0..).find(|c| !g.iter().any(|(_, x)| x == c)).unwrap_or(0);
+        g.push((key.to_string(), free));
     }
-    g.join(",")
+    g.iter().map(|(k, c)| format!("{k}@{c}")).collect::<Vec<_>>().join(",")
 }
 
 /// A dungeon to run in a step.
@@ -382,8 +399,16 @@ mod tests {
     }
 
     #[test]
-    fn toggles() {
-        assert_eq!(toggled("", "9:4"), "9:4");
-        assert_eq!(toggled("9:4,9:5", "9:4"), "9:5");
+    fn toggles_keeping_the_colours() {
+        assert_eq!(toggled("", "9:4"), "9:4@0");
+        let two = toggled("9:4@0", "9:5");
+        assert_eq!(two, "9:4@0,9:5@1");
+        // the first gone: the second keeps its colour, a new one takes the free one
+        let one = toggled(&two, "9:4");
+        assert_eq!(one, "9:5@1");
+        assert_eq!(toggled(&one, "9:6"), "9:5@1,9:6@0");
+        assert_eq!(goals("9:5@1,9:6@0"), vec!["9:5".to_string(), "9:6".to_string()]);
+        // as saved before colours were
+        assert_eq!(tracked("9:4,9:5"), vec![("9:4".to_string(), 0), ("9:5".to_string(), 1)]);
     }
 }

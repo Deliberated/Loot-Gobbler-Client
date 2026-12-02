@@ -28,7 +28,7 @@ const LANES: [Color32; 6] = [
     Color32::from_rgb(0x9A, 0x8A, 0xF0),
 ];
 /// The room of one lane of arrows left of the list.
-const LANE_W: f32 = 14.0;
+const LANE_W: f32 = 18.0;
 const CLAIMED: Color32 = Color32::from_rgb(0x5F, 0xB0, 0x4A);
 const NOT_FOR_YOU: Color32 = Color32::from_rgb(0xE0, 0x67, 0x9C);
 const ONE_OF: Color32 = Color32::from_rgb(0x3F, 0xC4, 0xD6);
@@ -324,9 +324,24 @@ impl QuestsView {
         let track_value = c.props.get(lg_app::quest_route::KEY).unwrap_or("").to_string();
         let goals = lg_app::quest_route::goals(&track_value);
         // each goal's own chain (it and what it needs first), in its colour
-        let chains: Vec<std::collections::BTreeSet<String>> =
-            goals.iter().map(|g| lg_app::quest_route::needed(&app.missions, std::slice::from_ref(g), now_s)).collect();
-        let color_of = |k: &str| chains.iter().position(|c| c.contains(k)).map(|i| LANES[i % LANES.len()]);
+        // each goal's chain (it and what it needs first); goals building on one another (one needs the other)
+        // share a chain, in the colour of the first of them
+        // (each goal keeps the colour it was given when tracked)
+        let mut groups: Vec<(Vec<String>, std::collections::BTreeSet<String>, usize)> = Vec::new();
+        for (g, colour) in lg_app::quest_route::tracked(&track_value) {
+            let mine = lg_app::quest_route::needed(&app.missions, std::slice::from_ref(&g), now_s);
+            let joins = groups.iter().position(|(gs, c, _)| mine.iter().any(|k| gs.contains(k)) || c.contains(&g));
+            match joins {
+                Some(i) => {
+                    groups[i].0.push(g);
+                    groups[i].1.extend(mine);
+                }
+                None => groups.push((vec![g], mine, colour)),
+            }
+        }
+        let chains: Vec<(std::collections::BTreeSet<String>, Color32)> =
+            groups.into_iter().map(|(_, c, colour)| (c, LANES[colour % LANES.len()])).collect();
+        let color_of = |k: &str| chains.iter().find(|(c, _)| c.contains(k)).map(|(_, colour)| *colour);
         let track_of = |v: &View| {
             let k = format!("{}:{}", v.season.id, v.mission.id);
             (goals.contains(&k), color_of(&k))
@@ -505,8 +520,8 @@ impl QuestsView {
                     // the arrows: in each tracked mission's lane and colour, from every mission of its chain into the
                     // missions that need it
                     let placed = placed.borrow();
-                    for (i, chain) in chains.iter().enumerate() {
-                        let color = LANES[i % LANES.len()];
+                    for (i, (chain, color)) in chains.iter().enumerate() {
+                        let color = *color;
                         let lx = x0 - 8.0 - (i as f32 + 0.5) * LANE_W;
                         for k in chain {
                             let Some(&(ky, kh)) = placed.get(k) else { continue };
@@ -924,28 +939,22 @@ fn tinkerer_row(
     h
 }
 
-/// An arrow in a lane left of the list: out of the row at `from_y` to the lane at `lx`, along it, into the row at
-/// `to_y` (the list's left edge at `x0`), the corners rounded.
+/// An arrow left of the list: a dashed bow out of the row at `from_y`, reaching left to its lane at `lx`, back into
+/// the row at `to_y` (the list's left edge at `x0`), an arrow head there.
 fn lane_arrow(painter: &egui::Painter, x0: f32, lx: f32, from_y: f32, to_y: f32, color: Color32) {
-    let s = Stroke::new(2.0, color);
-    let r = 6.0f32.min((to_y - from_y).abs() / 2.0);
-    let dir = if to_y > from_y { 1.0 } else { -1.0 };
     let tip = x0 - 2.0;
-    let mut pts = vec![pos2(x0, from_y), pos2(lx + r, from_y)];
-    // the corners as short curves
-    let corner = |c: Pos2, a: Pos2, b: Pos2| -> Vec<Pos2> {
-        (0..=4)
-            .map(|i| {
-                let t = i as f32 / 4.0;
-                let u = 1.0 - t;
-                pos2(u * u * a.x + 2.0 * u * t * c.x + t * t * b.x, u * u * a.y + 2.0 * u * t * c.y + t * t * b.y)
-            })
-            .collect()
-    };
-    pts.extend(corner(pos2(lx, from_y), pos2(lx + r, from_y), pos2(lx, from_y + dir * r)));
-    pts.extend(corner(pos2(lx, to_y), pos2(lx, to_y - dir * r), pos2(lx + r, to_y)));
-    pts.push(pos2(tip - 7.0, to_y));
-    painter.add(egui::Shape::line(pts, s));
+    // a cubic bow: level out of the row and into the other, its deepest point near the lane
+    let reach = (x0 - lx) * 1.33;
+    let (p0, p1, p2, p3) = (pos2(x0, from_y), pos2(x0 - reach, from_y), pos2(x0 - reach, to_y), pos2(tip - 6.0, to_y));
+    let pts: Vec<Pos2> = (0..=48)
+        .map(|i| {
+            let t = i as f32 / 48.0;
+            let u = 1.0 - t;
+            let w = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
+            pos2(w[0] * p0.x + w[1] * p1.x + w[2] * p2.x + w[3] * p3.x, w[0] * p0.y + w[1] * p1.y + w[2] * p2.y + w[3] * p3.y)
+        })
+        .collect();
+    painter.extend(egui::Shape::dashed_line(&pts, Stroke::new(2.0, color), 6.0, 4.0));
     painter.circle_filled(pos2(x0 - 1.0, from_y), 2.5, color);
     painter.add(egui::Shape::convex_polygon(
         vec![pos2(tip, to_y), pos2(tip - 8.0, to_y - 5.0), pos2(tip - 8.0, to_y + 5.0)],
