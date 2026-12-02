@@ -199,7 +199,9 @@ impl CharactersView {
                     h.start = Some(self.focus_on);
                     h.note = c.props.get(crate::fame_bonuses::HINT_OFF_KEY) != Some("true");
                 }
-                if self.focus_on.is_some() && Some(self.focus_on) != h.start {
+                // a character focused, or Esc: back to the fame bonuses
+                let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                if esc || (self.focus_on.is_some() && Some(self.focus_on) != h.start) {
                     self.pick = None;
                     crate::window::open_later(ui.ctx(), "Profile:fame");
                 }
@@ -511,12 +513,14 @@ impl CharactersView {
         }
     }
 
-    /// The note while picking a character for the fame bonuses: over the list's top, closed by its cross or after five
+    /// The note while picking a character for the fame bonuses: in the middle of the window, closed by its cross or after five
     /// seconds (the clock stops while the mouse is on it); "don't show this again" turns it off for good.
     fn pick_note(&mut self, ui: &Ui, p: &Palette, list: Rect) {
         let Some(h) = &mut self.pick else { return };
-        let (w, ht) = (430.0, 128.0);
-        let r = Rect::from_min_size(pos2(list.center().x - w / 2.0, list.top() + 52.0), vec2(w, ht));
+        // over the middle of the characters' column, a third of the way down the window
+        let (w, ht) = (440.0, 150.0);
+        let screen = ui.ctx().content_rect();
+        let r = Rect::from_min_size(pos2(list.center().x - w / 2.0, screen.top() + screen.height() * 0.34 - ht / 2.0), vec2(w, ht));
         let id = ui.scope_id().with("fame-pick-note");
         let hover = ui.input(|i| i.pointer.hover_pos()).is_some_and(|q| r.contains(q));
         if !hover {
@@ -557,6 +561,14 @@ impl CharactersView {
                 "you want to track fame bonus for!",
                 &f,
                 p.ink,
+            );
+            jtext::draw(
+                painter,
+                pos2(area.left() + 62.0, area.top() + 82.0),
+                Align2::LEFT_CENTER,
+                "Press \"Esc\" to cancel",
+                &text(15.0),
+                fixed::MUTED,
             );
             // don't show this again
             let cr = crate::social::pixel_check(painter, p, pos2(area.left() + 16.0, area.bottom() - 32.0), h.never);

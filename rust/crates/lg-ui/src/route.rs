@@ -343,6 +343,34 @@ fn flow(
         let r = rects[i];
         painter.line_segment([pos2(r.left(), r.center().y), pos2(r.right(), r.center().y)], Stroke::new(2.0, line));
     }
+    // dashed: from a fame bonus to the dungeons of its set the route runs further on (their runs count for it there)
+    for b in 0..n {
+        let Node::Bonus(bt) = &node[b] else { continue };
+        for d in 0..n {
+            let Node::Dungeon(dd) = &node[d] else { continue };
+            if col_of[d] <= col_of[b] || !dd.keys.contains(&bt.key) {
+                continue;
+            }
+            let (a, z) = (rects[b], rects[d]);
+            let from = pos2(a.right(), a.top() + a.height() * 0.78);
+            let to = pos2(z.left() - 3.0, z.top() + z.height() * 0.78);
+            let dx = (to.x - from.x) * 0.5;
+            let pts: Vec<Pos2> = (0..=32)
+                .map(|i| {
+                    let t = i as f32 / 32.0;
+                    let u = 1.0 - t;
+                    let (c1, c2) = (pos2(from.x + dx, from.y), pos2(to.x - dx, to.y));
+                    (from.to_vec2() * (u * u * u)
+                        + c1.to_vec2() * (3.0 * u * u * t)
+                        + c2.to_vec2() * (3.0 * u * t * t)
+                        + to.to_vec2() * (t * t * t))
+                        .to_pos2()
+                })
+                .collect();
+            painter.extend(Shape::dashed_line(&pts, Stroke::new(1.5, line), 5.0, 4.0));
+            arrow(&painter, to, line);
+        }
+    }
     // dotted: the runs of a box that count for a difficulty another mission asks for (in the same column)
     let rating = |name: &str| data.difficulty.get(name).copied();
     for col in &ids {
@@ -380,10 +408,54 @@ fn flow(
             Node::Dungeon(d) => dungeon_node(ui, &painter, p, data, icons, r, d, c, pool, choices_value),
             Node::Range(t) => {
                 boxed(&painter, p, r, c == 0);
-                open_mission(ui, r, ("route-any", c, i), key_of(&t.mission).as_deref());
-                let dr = Rect::from_center_size(pos2(r.left() + 10.0 + ICON / 2.0, r.center().y), vec2(24.0, 24.0));
-                painter.rect_stroke(dr, 4.0, Stroke::new(1.5, p.gold), StrokeKind::Inside);
-                jtext::draw(&painter, dr.center(), Align2::CENTER_CENTER, &trim(t.low), &text(12.0), p.gold);
+                // a stack of the dungeons of that difficulty (the hardest first; in front one the step runs anyway,
+                // else the one you run most), all of them on hover
+                let rating = |n: &str| data.difficulty.get(n).copied().unwrap_or(0.0);
+                let fits = |n: &str| data.difficulty.get(n).is_some_and(|v| *v >= t.low - 1e-9 && *v <= t.high + 1e-9);
+                let front: Option<String> = steps
+                    .get(c)
+                    .and_then(|s| s.dungeons.iter().find(|d| fits(&d.name)).map(|d| d.name.clone()))
+                    .or_else(|| pool.iter().find(|n| fits(n)).cloned());
+                let mut entries: Vec<Entry> = pool
+                    .iter()
+                    .filter(|n| fits(n))
+                    .map(|n| {
+                        let on = front.as_ref() == Some(n);
+                        Entry { name: n.clone(), note: trim(rating(n)), picked: on, on, diff: None }
+                    })
+                    .collect();
+                entries.sort_by(|a, b| rating(&b.name).total_cmp(&rating(&a.name)).then(a.name.cmp(&b.name)));
+                let ir = Rect::from_center_size(pos2(r.left() + 10.0 + ICON / 2.0, r.center().y), vec2(ICON, ICON));
+                let portal = |icons: &mut Icons, name: &str| {
+                    data.dungeons.portal_by_name.get(name).and_then(|id| icons.object(ui.ctx(), data, *id, ICON as u32))
+                };
+                let behind: Vec<&Entry> = entries.iter().filter(|e| Some(&e.name) != front.as_ref()).take(2).collect();
+                for (j, e) in behind.iter().enumerate().rev() {
+                    if let Some(tx) = portal(icons, &e.name) {
+                        let o = 4.0 * (j + 1) as f32;
+                        painter.image(tx.id(), ir.translate(vec2(-o, -o)), crate::detail::uv(), Color32::from_gray(140));
+                    }
+                }
+                if let Some(f) = &front
+                    && let Some(tx) = portal(icons, f)
+                {
+                    painter.image(tx.id(), ir.scale_from_center(crate::icons::portal_scale(f)), crate::detail::uv(), Color32::WHITE);
+                }
+                let shown = RouteDungeon {
+                    name: format!("difficulty {}-{} {}", trim(t.low), trim(t.high), t.mission),
+                    runs: t.needed,
+                    missions: vec![t.mission.clone()],
+                    keys: Vec::new(),
+                    instead_of: Vec::new(),
+                    under: None,
+                    fills: Vec::new(),
+                    choice: None,
+                    alt_of: None,
+                };
+                let panel_open = entries.len() > 1 && stack_panel(ui, p, data, icons, ir, &shown, &entries, c, "");
+                if !panel_open {
+                    open_mission(ui, r, ("route-any", c, i), key_of(&t.mission).as_deref());
+                }
                 let tx = r.left() + 10.0 + ICON + 8.0;
                 jtext::draw(
                     &painter,
@@ -415,7 +487,7 @@ fn flow(
                     tip += &format!("\n{} of them from runs the route has anyway (dotted lines)", t.covered);
                 }
                 tip += "\nClick: the mission it is for";
-                widgets::tip(ui, r, ("route-range", c, i), &tip);
+                widgets::tip(ui, Rect::from_min_max(pos2(ir.right() + 6.0, r.top()), r.max), ("route-range", c, i), &tip);
             }
             Node::Text(t, col) => {
                 painter.rect_stroke(r, 14.0, Stroke::new(1.0, p.line), StrokeKind::Inside);
@@ -636,7 +708,7 @@ fn dungeon_node(
     let difficulty = |lo: f64, hi: f64| format!("difficulty {}–{}", trim(lo), trim(hi));
     let shown_too: Vec<&String> = d.choice.as_ref().map(|c| c.shown.iter().filter(|n| **n != d.name).collect()).unwrap_or_default();
     let (sub, colr) = if d.missions.len() > 1 {
-        (format!("counts for {} missions at once", d.missions.len()), fixed::GREEN)
+        (format!("counts for {}", d.missions.join(" + ")), fixed::MUTED)
     } else if !shown_too.is_empty() {
         (format!("or {}", shown_too.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")), fixed::GREEN)
     } else if let Some(c) = &d.choice {
@@ -1075,6 +1147,8 @@ fn goal_node(
 ) {
     painter.rect_filled(r, 8.0, p.gold.gamma_multiply(0.16));
     painter.rect_stroke(r, 8.0, Stroke::new(2.0, p.gold), StrokeKind::Inside);
+    // a click on the box (not its cross): the mission, or the fame bonus (its rewards open their own missions)
+    open_mission(ui, Rect::from_min_max(r.min, pos2(r.right() - 30.0, r.bottom())), ("route-goal-open", k), Some(k));
     jtext::draw(painter, pos2(r.left() + 12.0, r.center().y), Align2::LEFT_CENTER, "★", &text(18.0), p.gold);
     let data = app.world.data();
     let x0 = r.left() + 36.0;
