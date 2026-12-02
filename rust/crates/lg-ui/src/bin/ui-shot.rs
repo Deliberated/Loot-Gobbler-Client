@@ -172,7 +172,7 @@ fn main() {
             continue;
         }
         // "mock:route": the quest route's rework (a mockup), in three moments
-        if tab == "mock:route" || tab == "mock:route-example" {
+        if tab == "mock:route" || tab == "mock:route-example" || tab == "mock:merge" {
             let pal = lg_ui::theme::palette(None);
             let mut win = lg_ui::window::Window::new(&assets, props.clone());
             let mut harness = egui_kittest::Harness::builder()
@@ -184,6 +184,8 @@ fn main() {
                     lg_ui::theme::apply(ui.ctx(), &pal);
                     if tab == "mock:route" {
                         route_mock(ui, &pal, &mut win.icons, app.world.data());
+                    } else if tab == "mock:merge" {
+                        merge_mock(ui, &pal, &mut win.icons, app.world.data());
                     } else {
                         route_example_mock(ui, &pal, &mut win.icons, app.world.data());
                     }
@@ -1715,5 +1717,267 @@ fn route_example_mock(ui: &egui::Ui, pal: &lg_ui::theme::Palette, icons: &mut lg
         if state < 2 {
             painter.line_segment([pos2(40.0, top + block - 14.0), pos2(cr + 210.0, top + block - 14.0)], egui::Stroke::new(1.0, pal.line));
         }
+    }
+}
+
+// ---- how lines could meet at the rewards (mockups) ----
+
+const M_PINK: egui::Color32 = egui::Color32::from_rgb(0xE0, 0x67, 0x9C);
+const M_GREEN: egui::Color32 = egui::Color32::from_rgb(0x7F, 0xD0, 0x5A);
+const M_BLUE: egui::Color32 = egui::Color32::from_rgb(0x5A, 0x8C, 0xF0);
+
+/// Points along a cubic from `a` to `b`, leaving and arriving level.
+fn m_s(a: egui::Pos2, b: egui::Pos2) -> Vec<egui::Pos2> {
+    let dx = (b.x - a.x) * 0.5;
+    let (c1, c2) = (egui::pos2(a.x + dx, a.y), egui::pos2(b.x - dx, b.y));
+    (0..=24)
+        .map(|i| {
+            let t = i as f32 / 24.0;
+            let u = 1.0 - t;
+            (a.to_vec2() * (u * u * u) + c1.to_vec2() * (3.0 * u * u * t) + c2.to_vec2() * (3.0 * u * t * t) + b.to_vec2() * (t * t * t))
+                .to_pos2()
+        })
+        .collect()
+}
+
+/// A line through the gaps: out of `a`, along the channel `ch` (between the rows of boxes), into `b`.
+fn m_route(a: egui::Pos2, b: egui::Pos2, ch: f32, x_in: f32, x_out: f32) -> Vec<egui::Pos2> {
+    let mut v = m_s(a, egui::pos2(x_in, ch));
+    v.extend(m_s(egui::pos2(x_out, ch), b));
+    v
+}
+
+/// An orthogonal line with rounded corners: right from `a`, down/up at `x_turn`, right into `b` (a metro map's).
+fn m_metro(a: egui::Pos2, b: egui::Pos2, x_turn: f32) -> Vec<egui::Pos2> {
+    let r = 14.0f32.min((b.y - a.y).abs() / 2.0);
+    if (b.y - a.y).abs() < 1.0 {
+        return vec![a, b];
+    }
+    let s = if b.y > a.y { 1.0 } else { -1.0 };
+    let mut v = vec![a, egui::pos2(x_turn - r, a.y)];
+    for i in 0..=6 {
+        let t = i as f32 / 6.0 * std::f32::consts::FRAC_PI_2;
+        v.push(egui::pos2(x_turn - r + r * t.sin(), a.y + s * (r - r * t.cos())));
+    }
+    v.push(egui::pos2(x_turn, b.y - s * r));
+    for i in 0..=6 {
+        let t = i as f32 / 6.0 * std::f32::consts::FRAC_PI_2;
+        v.push(egui::pos2(x_turn + r - r * t.cos(), b.y - s * r + s * r * t.sin()));
+    }
+    v.push(b);
+    v
+}
+
+/// A line to draw: its points, colour, width, whether dashed.
+type MLine = (Vec<egui::Pos2>, egui::Color32, f32, bool);
+
+fn m_line(ls: &mut Vec<MLine>, pts: Vec<egui::Pos2>, c: egui::Color32, w: f32) {
+    ls.push((pts, c, w, false));
+}
+
+fn m_dashed(ls: &mut Vec<MLine>, pts: Vec<egui::Pos2>, c: egui::Color32) {
+    ls.push((pts, c, 1.5, true));
+}
+
+fn m_len(v: &[egui::Pos2]) -> f32 {
+    v.windows(2).map(|w| (w[1] - w[0]).length()).sum()
+}
+
+/// Where two segments cross (the share along the first), if they do.
+fn m_cross(a: egui::Pos2, b: egui::Pos2, c: egui::Pos2, d: egui::Pos2) -> Option<f32> {
+    let (r, s) = (b - a, d - c);
+    let den = r.x * s.y - r.y * s.x;
+    if den.abs() < 1e-6 {
+        return None;
+    }
+    let t = ((c.x - a.x) * s.y - (c.y - a.y) * s.x) / den;
+    let u = ((c.x - a.x) * r.y - (c.y - a.y) * r.x) / den;
+    (t > 0.0 && t < 1.0 && u > 0.0 && u < 1.0).then_some(t)
+}
+
+/// Every line drawn; where two cross, the one giving way arches over the other: a dashed one over a solid one, of
+/// two alike the shorter over the longer.
+fn m_draw_lines(painter: &egui::Painter, ls: &[MLine]) {
+    const HOP: f32 = 7.0;
+    // the order of way: solid before dashed, the longer first
+    let mut order: Vec<usize> = (0..ls.len()).collect();
+    order.sort_by(|a, b| ls[*a].3.cmp(&ls[*b].3).then(m_len(&ls[*b].0).total_cmp(&m_len(&ls[*a].0))));
+    for (rank, &i) in order.iter().enumerate() {
+        let (pts, col, w, dashed) = &ls[i];
+        let above: Vec<&Vec<egui::Pos2>> = order[..rank].iter().map(|&j| &ls[j].0).collect();
+        // the line with an arch over each crossing with one that has way
+        let mut out: Vec<egui::Pos2> = vec![pts[0]];
+        for seg in pts.windows(2) {
+            let (a, b) = (seg[0], seg[1]);
+            let mut ts: Vec<f32> = Vec::new();
+            for o in &above {
+                for os in o.windows(2) {
+                    if let Some(t) = m_cross(a, b, os[0], os[1]) {
+                        ts.push(t);
+                    }
+                }
+            }
+            ts.sort_by(f32::total_cmp);
+            let dir = (b - a).normalized();
+            let n = if dir.x >= 0.0 { egui::vec2(dir.y, -dir.x) } else { egui::vec2(-dir.y, dir.x) };
+            for t in ts {
+                let p = a + (b - a) * t;
+                // drop the points too close before it, then the arch
+                while out.last().is_some_and(|q| (*q - p).length() < HOP) && out.len() > 1 {
+                    out.pop();
+                }
+                for k in 0..=8 {
+                    let ang = std::f32::consts::PI * k as f32 / 8.0;
+                    out.push(p - dir * HOP * ang.cos() + n * HOP * ang.sin());
+                }
+            }
+            if out.last().is_none_or(|q| (*q - b).length() >= HOP * 0.5) {
+                out.push(b);
+            }
+        }
+        if *dashed {
+            painter.extend(egui::Shape::dashed_line(&out, egui::Stroke::new(*w, *col), 5.0, 4.0));
+        } else {
+            painter.add(egui::Shape::line(out, egui::Stroke::new(*w, *col)));
+        }
+    }
+}
+
+fn m_arrow(painter: &egui::Painter, tip: egui::Pos2, c: egui::Color32) {
+    use egui::pos2;
+    painter.add(egui::Shape::convex_polygon(
+        vec![tip, pos2(tip.x - 9.0, tip.y - 5.0), pos2(tip.x - 9.0, tip.y + 5.0)],
+        c,
+        egui::Stroke::NONE,
+    ));
+}
+
+/// Ways the lines could meet at the rewards, each on the same small route: three bundles at the left (the first
+/// leads to two rewards, the second to two, the third to one), a difficulty in the middle the lines go around (never
+/// behind it), three rewards at the right; more room between the columns.
+fn merge_mock(ui: &egui::Ui, pal: &lg_ui::theme::Palette, icons: &mut lg_ui::icons::Icons, data: &lg_gamedata::GameData) {
+    use egui::{Align2, pos2, vec2};
+    let painter = ui.painter();
+    let ctx = ui.ctx().clone();
+    painter.rect_filled(ui.max_rect(), 0.0, pal.paper);
+    let names = [
+        "A · Ports: no merging, each line its own place on the reward's edge",
+        "B · Rails: lines of a reward run together and flow into one, no dot",
+        "C · Bracket: lines end on a bar in the reward's colour, one arrow on",
+        "D · Metro: straight lanes side by side, rounded corners, into the reward together",
+    ];
+    for (k, title) in names.iter().enumerate() {
+        let o = vec2((k % 2) as f32 * 800.0 + 20.0, (k / 2) as f32 * 420.0 + 20.0);
+        lg_ui::jtext::draw(painter, pos2(o.x, o.y), Align2::LEFT_TOP, title, &lg_ui::theme::head(16.0), pal.gold);
+        let y = o.y + 50.0;
+        // the boxes: three bundles, a difficulty in the middle, three rewards
+        let a = mock_tray(painter, &ctx, icons, data, pal, pos2(o.x, y), &MockTray::All(vec![("Abyss of Demons", 1)]), true);
+        let b = mock_tray(painter, &ctx, icons, data, pal, pos2(o.x, y + 120.0), &MockTray::All(vec![("Spectral Penitentiary", 1)]), true);
+        let c = mock_tray(
+            painter,
+            &ctx,
+            icons,
+            data,
+            pal,
+            pos2(o.x, y + 240.0),
+            &MockTray::All(vec![("The Hive", 1), ("Toxic Sewers", 1), ("Cursed Library", 1)]),
+            true,
+        );
+        let m = mock_tray(
+            painter,
+            &ctx,
+            icons,
+            data,
+            pal,
+            pos2(o.x + 250.0, y + 120.0),
+            &MockTray::Range(7.0, 10.0, 4, vec!["Lost Halls", "The Void"], 1),
+            false,
+        );
+        let r1 = mock_reward(painter, &ctx, icons, data, pal, pos2(o.x + 560.0, y), &[], &[], "+3,000 Fame", true);
+        let r2 = mock_reward(painter, &ctx, icons, data, pal, pos2(o.x + 560.0, y + 120.0), &[], &[], "+5,000 Fame", true);
+        let r3 = mock_reward(painter, &ctx, icons, data, pal, pos2(o.x + 560.0, y + 240.0), &[64911], &[], "+7,500,000 BXP", false);
+        let out = |r: egui::Rect, dy: f32| pos2(r.right(), r.center().y + dy);
+        // the channels: the gaps between the rows (lines run there, never through a box)
+        let ch1 = y + MOCK_TRAY_H + 23.0;
+        let ch2 = y + 120.0 + MOCK_TRAY_H + 23.0;
+        // who goes where: A → pink (1) and green (2); B → green (2, over the difficulty) and blue (into the difficulty,
+        // on to 3); C → green (2); dashed: C's runs could count for the difficulty
+        let mut ls: Vec<MLine> = Vec::new();
+        m_dashed(&mut ls, m_s(pos2(c.right(), c.top() + 14.0), pos2(m.left() - 3.0, m.bottom() - 14.0)), M_BLUE.gamma_multiply(0.8));
+        m_arrow(painter, pos2(m.left() - 3.0, m.bottom() - 14.0), M_BLUE.gamma_multiply(0.8));
+        // a line out of a box, along a channel, into a point (smooth or, for the metro, with rounded corners)
+        let via = |src: egui::Pos2, ch: f32, dst: egui::Pos2, x_end: f32, metro: bool| -> Vec<egui::Pos2> {
+            if metro {
+                let mut v = m_metro(src, pos2(x_end - 60.0, ch), src.x + 30.0);
+                v.extend(m_metro(pos2(x_end - 60.0, ch), dst, x_end - 30.0));
+                v
+            } else {
+                m_route(src, dst, ch, src.x + 50.0, x_end - 50.0)
+            }
+        };
+        let metro = k == 3;
+        // where each line ends: a reward's ports (A, D), one join (B), the bar (C)
+        let end = |r: egui::Rect, i: f32, n: f32| -> egui::Pos2 {
+            match k {
+                0 => pos2(r.left() - 3.0, r.top() + r.height() * (i + 1.0) / (n + 1.0)),
+                1 => pos2(r.left() - 60.0, r.center().y),
+                2 => pos2(r.left() - 26.0, r.top() + r.height() * (i + 1.0) / (n + 1.0)),
+                _ => pos2(r.left() - 3.0, r.center().y + (i - (n - 1.0) / 2.0) * 6.0),
+            }
+        };
+        let w = if metro { 2.5 } else { 2.0 };
+        // pink: A to 1 (its row)
+        let p1 = end(r1, 0.0, 1.0);
+        m_line(&mut ls, if metro { m_metro(out(a, -8.0), p1, p1.x - 40.0) } else { m_s(out(a, -8.0), p1) }, M_PINK, w);
+        // green into 2: from A down the first channel, from B up the first channel (over the difficulty), from C up the
+        // second
+        let (g1, g2, g3) = (end(r2, 0.0, 3.0), end(r2, 1.0, 3.0), end(r2, 2.0, 3.0));
+        m_line(&mut ls, via(out(a, 8.0), ch1 - 6.0, g1, g1.x.min(r2.left() - 3.0), metro), M_GREEN, w);
+        m_line(&mut ls, via(out(b, -8.0), ch1 + 6.0, g2, g2.x.min(r2.left() - 3.0), metro), M_GREEN, w);
+        m_line(&mut ls, via(out(c, 0.0), ch2 - 6.0, g3, g3.x.min(r2.left() - 3.0), metro), M_GREEN, w);
+        // blue: B into the difficulty (its row), the difficulty down the second channel into 3
+        let bm = pos2(m.left() - 3.0, m.center().y);
+        m_line(&mut ls, if metro { m_metro(out(b, 8.0), bm, bm.x - 30.0) } else { m_s(out(b, 8.0), bm) }, M_BLUE, w);
+        m_arrow(painter, bm, M_BLUE);
+        let b3 = end(r3, 0.0, 1.0);
+        let blue_out = out(m, 0.0);
+        m_line(
+            &mut ls,
+            if metro {
+                let mut v = m_metro(blue_out, pos2(b3.x - 60.0, ch2 + 6.0), blue_out.x + 20.0);
+                v.extend(m_metro(pos2(b3.x - 60.0, ch2 + 6.0), b3, b3.x - 30.0));
+                v
+            } else {
+                m_route(blue_out, b3, ch2 + 6.0, blue_out.x + 30.0, b3.x - 50.0)
+            },
+            M_BLUE,
+            w,
+        );
+        // the ends
+        match k {
+            1 => {
+                // one line on from each join, thicker
+                for (r, col) in [(r1, M_PINK), (r2, M_GREEN), (r3, M_BLUE)] {
+                    let j = end(r, 0.0, 1.0);
+                    m_line(&mut ls, vec![j, pos2(r.left() - 3.0, r.center().y)], col, 4.0);
+                    m_arrow(painter, pos2(r.left() - 3.0, r.center().y), col);
+                }
+            }
+            2 => {
+                // the bar in the reward's colour, one arrow on into the box
+                for (r, col) in [(r1, M_PINK), (r2, M_GREEN), (r3, M_BLUE)] {
+                    let x = r.left() - 26.0;
+                    painter.line_segment([pos2(x, r.top() + 6.0), pos2(x, r.bottom() - 6.0)], egui::Stroke::new(3.0, col));
+                    painter.line_segment([pos2(x, r.center().y), pos2(r.left() - 3.0, r.center().y)], egui::Stroke::new(2.0, col));
+                    m_arrow(painter, pos2(r.left() - 3.0, r.center().y), col);
+                }
+            }
+            _ => {
+                for (p, col) in [(p1, M_PINK), (g1, M_GREEN), (g2, M_GREEN), (g3, M_GREEN), (b3, M_BLUE)] {
+                    m_arrow(painter, p, col);
+                }
+            }
+        }
+        m_draw_lines(painter, &ls);
     }
 }
