@@ -28,7 +28,9 @@ const LANES: [Color32; 6] = [
     Color32::from_rgb(0x9A, 0x8A, 0xF0),
 ];
 /// The room of one lane of arrows left of the list.
-const LANE_W: f32 = 18.0;
+const LANE_W: f32 = 24.0;
+/// How far a long arrow bows out beyond its lane, at most.
+const BOW: f32 = 46.0;
 const CLAIMED: Color32 = Color32::from_rgb(0x5F, 0xB0, 0x4A);
 const NOT_FOR_YOU: Color32 = Color32::from_rgb(0xE0, 0x67, 0x9C);
 const ONE_OF: Color32 = Color32::from_rgb(0x3F, 0xC4, 0xD6);
@@ -492,7 +494,7 @@ impl QuestsView {
                     claimable.sort_by(order);
                     rest.sort_by(order);
                     // room left of the list for a lane of arrows per tracked mission
-                    let lanes_w = chains.len() as f32 * LANE_W + if chains.is_empty() { 0.0 } else { 10.0 };
+                    let lanes_w = chains.len() as f32 * LANE_W + if chains.is_empty() { 0.0 } else { 10.0 + BOW };
                     let x0 = (mid - ROW_W / 2.0).max(top.x + lanes_w);
                     let mut rows = 0;
                     let row = |ui: &Ui, icons: &mut crate::icons::Icons, v: &View, y: f32| -> f32 {
@@ -948,7 +950,8 @@ fn tinkerer_row(
 fn lane_arrow(painter: &egui::Painter, x0: f32, lx: f32, from_y: f32, to_y: f32, color: Color32, either: bool) {
     let tip = x0 - 2.0;
     // a cubic bow: level out of the row and into the other, its deepest point near the lane
-    let reach = (x0 - lx) * 1.33;
+    // the longer the arrow, the further it bows out
+    let reach = ((x0 - lx) + ((to_y - from_y).abs() * 0.12).min(BOW)) * 1.33;
     let (p0, p1, p2, p3) = (pos2(x0, from_y), pos2(x0 - reach, from_y), pos2(x0 - reach, to_y), pos2(tip - 6.0, to_y));
     let pts: Vec<Pos2> = (0..=48)
         .map(|i| {
