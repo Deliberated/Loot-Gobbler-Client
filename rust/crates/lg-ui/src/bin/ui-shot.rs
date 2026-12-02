@@ -1814,6 +1814,8 @@ fn m_draw_lines(painter: &egui::Painter, ls: &[MLine]) {
                 }
             }
         }
+        // (lines meeting where they start or end, as at a merge point, do not cross)
+        hits.retain(|h| *h > 16.0 && *h < total - 16.0);
         hits.sort_by(f32::total_cmp);
         // the spans to arch over (close crossings: one span)
         let mut spans: Vec<(f32, f32)> = Vec::new();
@@ -1933,20 +1935,36 @@ fn merge_mock(ui: &egui::Ui, pal: &lg_ui::theme::Palette, icons: &mut lg_ui::ico
     // pink: A to 1, alone: straight in
     m_line(&mut ls, vec![out(a, -8.0), pos2(r1.left() - 3.0, r1.center().y + -8.0)], M_PINK, w);
     m_arrow(painter, pos2(r1.left() - 3.0, r1.center().y - 8.0), M_PINK);
-    // (the lowest goes up only once past where the dashed line climbs: no crossing there)
-    // green: three lines into 2, side by side (6 px apart) up to the merge, then smoothly into one; a line coming down
-    // from higher turns later than one below it (no crossing at the corners)
-    let into2 = |i: f32| pos2(merge_x(r2) - 60.0, r2.center().y + (i - 1.0) * 6.0);
-    let mut g1 = lane(out(a, 8.0), ch1 - 6.0, a.right() + 40.0, merge_x(r2) - 98.0, into2(0.0));
-    g1.extend(m_s(into2(0.0), pos2(merge_x(r2), r2.center().y)));
-    let mut g2 = lane(out(b, -8.0), ch1 + 6.0, b.right() + 30.0, merge_x(r2) - 106.0, into2(1.0));
-    g2.extend(m_s(into2(1.0), pos2(merge_x(r2), r2.center().y)));
-    let mut g3 = lane(out(c, 0.0), ch2 - 6.0, m.left() - 30.0, merge_x(r2) - 114.0, into2(2.0));
-    g3.extend(m_s(into2(2.0), pos2(merge_x(r2), r2.center().y)));
+    // green: three lines into 2 meeting at one point: each leaves its gap at its own place and curves straight into
+    // the merge point, all at once (the one from higher up leaving further right: they do not cross); the lowest goes up
+    // only once past where the dashed line climbs (no crossing there)
+    let join = pos2(merge_x(r2), r2.center().y);
+    let into = |from: egui::Pos2| -> Vec<egui::Pos2> {
+        let (c1, c2) = (pos2(from.x, from.y + (join.y - from.y) * 0.75), pos2(from.x + (join.x - from.x) * 0.45, join.y));
+        (0..=28)
+            .map(|i| {
+                let t = i as f32 / 28.0;
+                let u = 1.0 - t;
+                (from.to_vec2() * (u * u * u)
+                    + c1.to_vec2() * (3.0 * u * u * t)
+                    + c2.to_vec2() * (3.0 * u * t * t)
+                    + join.to_vec2() * (t * t * t))
+                    .to_pos2()
+            })
+            .collect()
+    };
+    let leave = |src: egui::Pos2, ch: f32, turn_in: f32, x: f32| -> Vec<egui::Pos2> {
+        let mut v = m_metro(src, pos2(x, ch), turn_in);
+        v.extend(into(pos2(x, ch)));
+        v
+    };
+    let g1 = leave(out(a, 8.0), ch1 - 6.0, a.right() + 40.0, join.x - 70.0);
+    let g2 = leave(out(b, -8.0), ch1 + 6.0, b.right() + 30.0, join.x - 82.0);
+    let g3 = leave(out(c, 0.0), ch2 - 6.0, m.left() - 30.0, join.x - 76.0);
     m_line(&mut ls, g1, M_GREEN, w);
     m_line(&mut ls, g2, M_GREEN, w);
     m_line(&mut ls, g3, M_GREEN, w);
-    m_line(&mut ls, vec![pos2(merge_x(r2), r2.center().y), pos2(r2.left() - 3.0, r2.center().y)], M_GREEN, 4.5);
+    m_line(&mut ls, vec![join, pos2(r2.left() - 3.0, r2.center().y)], M_GREEN, 4.5);
     m_arrow(painter, pos2(r2.left() - 3.0, r2.center().y), M_GREEN);
     // blue: B into the difficulty (its row), the difficulty down the lower gap into 3 (alone: as it is); its corners
     // away from the green ones
