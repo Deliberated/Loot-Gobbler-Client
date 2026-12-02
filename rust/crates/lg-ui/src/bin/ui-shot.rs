@@ -172,7 +172,7 @@ fn main() {
             continue;
         }
         // "mock:route": the quest route's rework (a mockup), in three moments
-        if tab == "mock:route" {
+        if tab == "mock:route" || tab == "mock:route-example" {
             let pal = lg_ui::theme::palette(None);
             let mut win = lg_ui::window::Window::new(&assets, props.clone());
             let mut harness = egui_kittest::Harness::builder()
@@ -182,11 +182,15 @@ fn main() {
                 .wgpu()
                 .build_ui(|ui| {
                     lg_ui::theme::apply(ui.ctx(), &pal);
-                    route_mock(ui, &pal, &mut win.icons, app.world.data());
+                    if tab == "mock:route" {
+                        route_mock(ui, &pal, &mut win.icons, app.world.data());
+                    } else {
+                        route_example_mock(ui, &pal, &mut win.icons, app.world.data());
+                    }
                 });
             harness.run_steps(6);
             let img = harness.render().expect("render");
-            img.save(std::path::Path::new(out).join("route-mock.png")).expect("save");
+            img.save(std::path::Path::new(out).join(format!("{}.png", tab.replace(':', "-")))).expect("save");
             println!("route mock");
             continue;
         }
@@ -1426,29 +1430,11 @@ fn mock_link(painter: &egui::Painter, a: egui::Pos2, b: egui::Pos2, color: egui:
     ));
 }
 
-/// The rework's route for the goals tracked now (Echoes of Winter, The Frostbound Depths, Tunnel Rat), in three
-/// moments: now, once the first bundle is done, once the difficulty 5.5–10 runs are done.
-fn route_mock(ui: &egui::Ui, pal: &lg_ui::theme::Palette, icons: &mut lg_ui::icons::Icons, data: &lg_gamedata::GameData) {
-    use egui::{Align2, Color32, pos2, vec2};
-    let painter = ui.painter();
-    let ctx = ui.ctx().clone();
-    painter.rect_filled(ui.max_rect(), 0.0, pal.paper);
+/// The legend over a mockup.
+fn mock_legend(painter: &egui::Painter, pal: &lg_ui::theme::Palette) {
+    use egui::{Align2, pos2, vec2};
     let line = pal.gold.gamma_multiply(0.6);
-    let head = lg_ui::theme::head(17.0);
     let note = lg_ui::widgets::text(14.0);
-    let tunnel_all: Vec<(&str, i32)> = vec![
-        ("Pirate Cave", 1),
-        ("Forbidden Jungle", 1),
-        ("Snake Pit", 1),
-        ("Undead Lair", 1),
-        ("Manor of the Immortals", 1),
-        ("Ocean Trench", 1),
-        ("Tomb of the Ancients", 1),
-    ];
-    let choice = || MockTray::OneOf(vec!["Cnidarian Reef", "The Crawling Depths", "Parasite Chambers"], 3);
-    let blizzard = |fed: i32| MockTray::Range(5.5, 10.0, 4, vec!["Lair of Shaitan", "The Nest", "Cultist Hideout"], fed);
-    let frost = || MockTray::Range(7.0, 10.0, 5, vec!["Spectral Penitentiary", "Lost Halls", "The Void"], 0);
-    // the legend
     let mut lx = 40.0;
     let ly = 26.0;
     for (t, c, dashed) in
@@ -1456,16 +1442,15 @@ fn route_mock(ui: &egui::Ui, pal: &lg_ui::theme::Palette, icons: &mut lg_ui::ico
     {
         let r = egui::Rect::from_min_size(pos2(lx, ly - 9.0), vec2(28.0, 18.0));
         if dashed {
-            let rr = r;
             let pts = vec![
-                rr.left_top(),
-                rr.right_top(),
-                rr.right_top(),
-                rr.right_bottom(),
-                rr.right_bottom(),
-                rr.left_bottom(),
-                rr.left_bottom(),
-                rr.left_top(),
+                r.left_top(),
+                r.right_top(),
+                r.right_top(),
+                r.right_bottom(),
+                r.right_bottom(),
+                r.left_bottom(),
+                r.left_bottom(),
+                r.left_top(),
             ];
             painter.extend(egui::Shape::dashed_line(&pts, egui::Stroke::new(1.5, c), 4.0, 3.0));
         } else {
@@ -1478,83 +1463,257 @@ fn route_mock(ui: &egui::Ui, pal: &lg_ui::theme::Palette, icons: &mut lg_ui::ico
     let tr = lg_ui::jtext::draw(painter, pos2(lx + 60.0, ly), Align2::LEFT_CENTER, "opens / brings", &note, pal.ink_soft);
     mock_link(painter, pos2(tr.right() + 30.0, ly), pos2(tr.right() + 80.0, ly), line, true);
     lg_ui::jtext::draw(painter, pos2(tr.right() + 90.0, ly), Align2::LEFT_CENTER, "its runs count there too", &note, pal.ink_soft);
+}
 
-    let (c0, c1, c2, cr) = (40.0, 470.0, 820.0, 1150.0);
+/// A moment's title, "NOW" below it.
+fn mock_title(painter: &egui::Painter, pal: &lg_ui::theme::Palette, top: f32, title: &str) {
+    use egui::{Align2, pos2};
+    lg_ui::jtext::draw(painter, pos2(40.0, top), Align2::LEFT_TOP, title, &lg_ui::theme::head(17.0), pal.gold);
+    lg_ui::jtext::draw(painter, pos2(40.0, top + 26.0), Align2::LEFT_TOP, "NOW", &lg_ui::theme::head(13.0), lg_ui::theme::fixed::GREEN);
+}
+
+/// The rework's route for the goals tracked now (Echoes of Winter, The Frostbound Depths, Tunnel Rat, Travel of the
+/// Decade), in three moments: now, once the first bundle is done, once the difficulty 5.5–10 runs are done. The
+/// Spectral Penitentiary runs split: one for Travel of the Decade too, the other four for The Frostbound Depths.
+fn route_mock(ui: &egui::Ui, pal: &lg_ui::theme::Palette, icons: &mut lg_ui::icons::Icons, data: &lg_gamedata::GameData) {
+    use egui::{Align2, pos2, vec2};
+    let painter = ui.painter();
+    let ctx = ui.ctx().clone();
+    painter.rect_filled(ui.max_rect(), 0.0, pal.paper);
+    let line = pal.gold.gamma_multiply(0.6);
+    mock_legend(painter, pal);
+    let tunnel_all: Vec<(&str, i32)> = vec![
+        ("Pirate Cave", 1),
+        ("Forbidden Jungle", 1),
+        ("Snake Pit", 1),
+        ("Undead Lair", 1),
+        ("Manor of the Immortals", 1),
+        ("Ocean Trench", 1),
+        ("Tomb of the Ancients", 1),
+    ];
+    let travel_all: Vec<(&str, i32)> = [
+        "The Hive",
+        "Toxic Sewers",
+        "Cursed Library",
+        "Puppet Master's Encore",
+        "Sulfurous Wetlands",
+        "Mountain Temple",
+        "The Third Dimension",
+        "Secluded Thicket",
+        "High Tech Terror",
+        "The Nest",
+        "Lost Halls",
+        "The Void",
+    ]
+    .into_iter()
+    .map(|n| (n, 1))
+    .collect();
+    let choice = || MockTray::OneOf(vec!["Cnidarian Reef", "The Crawling Depths", "Parasite Chambers"], 3);
+    let blizzard = |fed: i32| MockTray::Range(5.5, 10.0, 4, vec!["Lair of Shaitan", "The Nest", "Cultist Hideout"], fed);
+    let spectral = || MockTray::All(vec![("Spectral Penitentiary", 1)]);
+    let frost = || MockTray::Range(7.0, 10.0, 5, vec!["Spectral Penitentiary", "Lost Halls", "The Void"], 1);
+    let small = lg_ui::widgets::text(12.0);
+    let (c0, c1, c2, c3, cr) = (40.0, 470.0, 730.0, 860.0, 1150.0);
+    let block = 470.0;
     for state in 0..3 {
-        let top = 70.0 + state as f32 * 366.0;
+        let top = 70.0 + state as f32 * block;
         let title =
             ["1 · Now", "2 · Abyss of Demons and Puppet Master's Theatre done", "3 · The four runs of difficulty 5.5–10 done too"][state];
-        lg_ui::jtext::draw(painter, pos2(c0, top), Align2::LEFT_TOP, title, &head, pal.gold);
-        lg_ui::jtext::draw(painter, pos2(c0, top + 26.0), Align2::LEFT_TOP, "NOW", &lg_ui::theme::head(13.0), lg_ui::theme::fixed::GREEN);
+        mock_title(painter, pal, top, title);
         let y = top + 70.0;
-        // the rewards, right
         let r1 = mock_reward(painter, &ctx, icons, data, pal, pos2(cr, y), &[65280, 64926], &[], "+5,000,000 BXP", false);
         let r2 = mock_reward(painter, &ctx, icons, data, pal, pos2(cr, y + 100.0), &[64911], &[751, 814, 47361], "+7,500,000 BXP", false);
         let r3 = mock_reward(painter, &ctx, icons, data, pal, pos2(cr, y + 200.0), &[], &[], "+3,000 Fame", true);
+        let r4 = mock_reward(painter, &ctx, icons, data, pal, pos2(cr, y + 300.0), &[], &[], "+5,000 Fame", true);
         let into = |r: egui::Rect| pos2(r.left() - 3.0, r.center().y);
         let out = |r: egui::Rect| pos2(r.right(), r.center().y);
+        let below = |r: egui::Rect| pos2(r.center().x, r.bottom());
+        // the columns of this moment: the bundles from the left, the split Spectral Penitentiary run, the rest
+        let (ch_at, bl_at, sp_at, fr_at) = match state {
+            0 => (Some(pos2(c1, y)), Some(pos2(c1, y + 100.0)), pos2(c2, y + 100.0), pos2(c3, y + 100.0)),
+            1 => (Some(pos2(c0, y)), Some(pos2(c0, y + 100.0)), pos2(c1, y + 100.0), pos2(c1 + 130.0, y + 100.0)),
+            _ => (Some(pos2(c0, y)), None, pos2(c0, y + 100.0), pos2(c0 + 130.0, y + 100.0)),
+        };
+        let tunnel = mock_tray(painter, &ctx, icons, data, pal, pos2(c0, y + 200.0), &MockTray::All(tunnel_all.clone()), true);
+        let travel = mock_tray(painter, &ctx, icons, data, pal, pos2(c0, y + 300.0), &MockTray::All(travel_all.clone()), true);
+        let ch = ch_at.map(|at| mock_tray(painter, &ctx, icons, data, pal, at, &choice(), at.x == c0));
+        let bl = bl_at.map(|at| mock_tray(painter, &ctx, icons, data, pal, at, &blizzard(3), at.x == c0));
+        let sp = mock_tray(painter, &ctx, icons, data, pal, sp_at, &spectral(), sp_at.x == c0);
+        let fr = mock_tray(painter, &ctx, icons, data, pal, fr_at, &frost(), false);
+        if state == 0 {
+            let night = mock_tray(
+                painter,
+                &ctx,
+                icons,
+                data,
+                pal,
+                pos2(c0, y + 45.0),
+                &MockTray::All(vec![("Abyss of Demons", 1), ("Puppet Master's Theatre", 1)]),
+                true,
+            );
+            if let Some(ch) = ch {
+                mock_link(painter, out(night), into(ch), line, false);
+            }
+            if let Some(bl) = bl {
+                mock_link(painter, out(night), into(bl), line, false);
+            }
+            // Abyss of Demons counts for Tunnel Rat too: from its portal
+            let abyss = pos2(night.left() + 8.0 + MOCK_CELL * 0.5, night.bottom());
+            mock_link(painter, abyss + vec2(0.0, -2.0), pos2(tunnel.right() + 40.0, tunnel.top() + 18.0), line, true);
+            lg_ui::jtext::draw(
+                painter,
+                pos2(tunnel.right() + 44.0, tunnel.top() + 18.0),
+                Align2::LEFT_CENTER,
+                "(Abyss counts)",
+                &small,
+                lg_ui::theme::fixed::MUTED,
+            );
+        }
+        if let Some(ch) = ch {
+            mock_link(painter, out(ch), into(r1), line, false);
+            // the dungeon picked: its runs count for Travel of the Decade too
+            mock_link(painter, pos2(ch.left() + 8.0 + MOCK_CELL * 0.5, ch.bottom()), pos2(r4.left() - 3.0, r4.top() + 16.0), line, true);
+            if let Some(bl) = bl {
+                mock_link(painter, pos2(ch.right(), ch.bottom() - 16.0), pos2(bl.right() + 3.0, bl.top() + 16.0), line, true);
+            }
+        }
+        if let Some(bl) = bl {
+            mock_link(painter, out(bl), into(sp), line, false);
+        }
+        // the split: one Spectral Penitentiary run for both, then four more of any 7–10
+        mock_link(painter, out(sp), into(fr), line, false);
+        mock_link(painter, below(sp), pos2(r4.left() - 3.0, r4.top() + 30.0), line, true);
+        lg_ui::jtext::draw(
+            painter,
+            pos2(sp.center().x, sp.top() - 3.0),
+            Align2::CENTER_BOTTOM,
+            "1 of the 5",
+            &small,
+            lg_ui::theme::fixed::MUTED,
+        );
+        mock_link(painter, out(fr), into(r2), line, false);
+        mock_link(painter, out(tunnel), into(r3), line, false);
+        mock_link(painter, out(travel), into(r4), line, false);
+        if state < 2 {
+            painter.line_segment([pos2(c0, top + block - 14.0), pos2(cr + 210.0, top + block - 14.0)], egui::Stroke::new(1.0, pal.line));
+        }
+    }
+}
+
+/// The user's example: three rewards; red, yellow and green for the first (green two separate runs), yellow opening
+/// blue (the second) too, grey for the third; in three moments: now, red done, green done.
+fn route_example_mock(ui: &egui::Ui, pal: &lg_ui::theme::Palette, icons: &mut lg_ui::icons::Icons, data: &lg_gamedata::GameData) {
+    use egui::{Align2, pos2};
+    let painter = ui.painter();
+    let ctx = ui.ctx().clone();
+    painter.rect_filled(ui.max_rect(), 0.0, pal.paper);
+    let line = pal.gold.gamma_multiply(0.6);
+    mock_legend(painter, pal);
+    let all = |v: &[&'static str]| MockTray::All(v.iter().map(|n| (*n, 1)).collect());
+    // red: three for one mission; yellow: the mission after it; green: two runs, split; blue; grey
+    let red = || all(&["Pirate Cave", "Forest Maze", "Spider Den"]);
+    let yellow = || all(&["Undead Lair"]);
+    let green = || all(&["Snake Pit"]);
+    let blue = || all(&["Mad Lab"]);
+    let grey_a = || all(&["Haunted Cemetery"]);
+    let grey_b = || all(&["Abyss of Demons"]);
+    let small = lg_ui::widgets::text(12.0);
+    let cr = 1150.0;
+    let block = 360.0;
+    for state in 0..3 {
+        let top = 70.0 + state as f32 * block;
+        let title =
+            ["Your example · 1 · Now", "2 · Red done: yellow is next", "3 · Green done too: yellow points on to the last for reward 3"]
+                [state];
+        mock_title(painter, pal, top, title);
+        let y = top + 60.0;
+        let reward = |k: usize| {
+            let r = egui::Rect::from_min_size(pos2(cr, y + k as f32 * 100.0), egui::vec2(210.0, MOCK_TRAY_H));
+            painter.rect_filled(r, 8.0, pal.gold.gamma_multiply(0.16));
+            painter.rect_stroke(r, 8.0, egui::Stroke::new(2.0, pal.gold), egui::StrokeKind::Inside);
+            lg_ui::jtext::draw(
+                painter,
+                pos2(r.left() + 12.0, r.center().y),
+                Align2::LEFT_CENTER,
+                "★",
+                &lg_ui::widgets::text(18.0),
+                pal.gold,
+            );
+            lg_ui::jtext::draw(
+                painter,
+                pos2(r.left() + 36.0, r.center().y),
+                Align2::LEFT_CENTER,
+                &format!("Reward {}", k + 1),
+                &lg_ui::theme::head(20.0),
+                pal.gold,
+            );
+            r
+        };
+        let (r1, r2, r3) = (reward(0), reward(1), reward(2));
+        let into = |r: egui::Rect| pos2(r.left() - 3.0, r.center().y);
+        let out = |r: egui::Rect| pos2(r.right(), r.center().y);
+        let gy = y + 200.0;
+        let ga = mock_tray(painter, &ctx, icons, data, pal, pos2(40.0, gy), &grey_a(), true);
         match state {
             0 => {
-                let mut tun = tunnel_all.clone();
-                tun.retain(|_| true);
-                let night = mock_tray(
-                    painter,
-                    &ctx,
-                    icons,
-                    data,
-                    pal,
-                    pos2(c0, y + 45.0),
-                    &MockTray::All(vec![("Abyss of Demons", 1), ("Puppet Master's Theatre", 1)]),
-                    true,
-                );
-                let tunnel = mock_tray(painter, &ctx, icons, data, pal, pos2(c0, y + 200.0), &MockTray::All(tun), true);
-                let ch = mock_tray(painter, &ctx, icons, data, pal, pos2(c1, y), &choice(), false);
-                let bl = mock_tray(painter, &ctx, icons, data, pal, pos2(c1, y + 100.0), &blizzard(3), false);
-                let fr = mock_tray(painter, &ctx, icons, data, pal, pos2(c2, y + 100.0), &frost(), false);
-                mock_link(painter, out(night), into(ch), line, false);
-                mock_link(painter, out(night), into(bl), line, false);
-                mock_link(painter, out(ch), into(r1), line, false);
-                mock_link(painter, out(bl), into(fr), line, false);
-                mock_link(painter, out(fr), into(r2), line, false);
-                mock_link(painter, out(tunnel), into(r3), line, false);
-                // Abyss of Demons counts for Tunnel Rat too: from its portal
-                let abyss = pos2(night.left() + 8.0 + MOCK_CELL * 0.5, night.bottom());
-                mock_link(painter, abyss + vec2(0.0, -2.0), pos2(tunnel.right() + 40.0, tunnel.top() + 18.0), line, true);
-                // the chosen dungeon's runs count for the difficulty
-                mock_link(painter, pos2(ch.right(), ch.bottom() - 16.0), pos2(bl.right() + 3.0, bl.top() + 16.0), line, true);
+                let rd = mock_tray(painter, &ctx, icons, data, pal, pos2(40.0, y), &red(), true);
+                let ye = mock_tray(painter, &ctx, icons, data, pal, pos2(300.0, y), &yellow(), false);
+                // green: two separate runs of it, each its own box in the flow
+                let g1 = mock_tray(painter, &ctx, icons, data, pal, pos2(620.0, y), &green(), false);
+                let g2 = mock_tray(painter, &ctx, icons, data, pal, pos2(690.0, y), &green(), false);
+                let bl = mock_tray(painter, &ctx, icons, data, pal, pos2(560.0, y + 100.0), &blue(), false);
+                let gb = mock_tray(painter, &ctx, icons, data, pal, pos2(820.0, gy), &grey_b(), false);
+                mock_link(painter, out(rd), into(ye), line, false);
+                mock_link(painter, out(ye), into(g1), line, false);
+                mock_link(painter, out(g1), into(g2), line, false);
+                mock_link(painter, out(g2), into(r1), line, false);
+                mock_link(painter, out(ye), into(bl), line, false);
+                mock_link(painter, out(bl), into(r2), line, false);
+                mock_link(painter, out(ga), pos2(g1.left() - 3.0, g1.bottom() - 14.0), line, false);
+                mock_link(painter, out(ga), into(gb), line, false);
+                mock_link(painter, pos2(g2.center().x, g2.bottom()), pos2(gb.left() - 3.0, gb.top() + 16.0), line, false);
+                mock_link(painter, out(gb), into(r3), line, false);
                 lg_ui::jtext::draw(
                     painter,
-                    pos2(tunnel.right() + 44.0, tunnel.top() + 18.0),
-                    Align2::LEFT_CENTER,
-                    "(Abyss counts)",
-                    &lg_ui::widgets::text(12.0),
+                    pos2(g1.right() + 2.0, g1.top() - 3.0),
+                    Align2::CENTER_BOTTOM,
+                    "two runs",
+                    &small,
                     lg_ui::theme::fixed::MUTED,
                 );
             }
             1 => {
-                let ch = mock_tray(painter, &ctx, icons, data, pal, pos2(c0, y), &choice(), true);
-                let bl = mock_tray(painter, &ctx, icons, data, pal, pos2(c0, y + 100.0), &blizzard(3), true);
-                let tunnel = mock_tray(painter, &ctx, icons, data, pal, pos2(c0, y + 200.0), &MockTray::All(tunnel_all.clone()), true);
-                let fr = mock_tray(painter, &ctx, icons, data, pal, pos2(c1, y + 100.0), &frost(), false);
-                mock_link(painter, out(ch), into(r1), line, false);
-                mock_link(painter, out(bl), into(fr), line, false);
-                mock_link(painter, out(fr), into(r2), line, false);
-                mock_link(painter, out(tunnel), into(r3), line, false);
-                mock_link(painter, pos2(ch.right(), ch.bottom() - 16.0), pos2(bl.right() + 3.0, bl.top() + 16.0), line, true);
+                let ye = mock_tray(painter, &ctx, icons, data, pal, pos2(40.0, y), &yellow(), true);
+                let g1 = mock_tray(painter, &ctx, icons, data, pal, pos2(620.0, y), &green(), false);
+                let g2 = mock_tray(painter, &ctx, icons, data, pal, pos2(690.0, y), &green(), false);
+                let bl = mock_tray(painter, &ctx, icons, data, pal, pos2(560.0, y + 100.0), &blue(), false);
+                let gb = mock_tray(painter, &ctx, icons, data, pal, pos2(820.0, gy), &grey_b(), false);
+                mock_link(painter, out(ye), into(g1), line, false);
+                mock_link(painter, out(g1), into(g2), line, false);
+                mock_link(painter, out(g2), into(r1), line, false);
+                mock_link(painter, out(ye), into(bl), line, false);
+                mock_link(painter, out(bl), into(r2), line, false);
+                mock_link(painter, out(ga), pos2(g1.left() - 3.0, g1.bottom() - 14.0), line, false);
+                mock_link(painter, out(ga), into(gb), line, false);
+                mock_link(painter, pos2(g2.center().x, g2.bottom()), pos2(gb.left() - 3.0, gb.top() + 16.0), line, false);
+                mock_link(painter, out(gb), into(r3), line, false);
             }
             _ => {
-                let ch = mock_tray(painter, &ctx, icons, data, pal, pos2(c0, y), &choice(), true);
-                let fr = mock_tray(painter, &ctx, icons, data, pal, pos2(c0, y + 100.0), &frost(), true);
-                let tunnel = mock_tray(painter, &ctx, icons, data, pal, pos2(c0, y + 200.0), &MockTray::All(tunnel_all.clone()), true);
-                mock_link(painter, out(ch), into(r1), line, false);
-                mock_link(painter, out(fr), into(r2), line, false);
-                mock_link(painter, out(tunnel), into(r3), line, false);
+                let ye = mock_tray(painter, &ctx, icons, data, pal, pos2(40.0, y), &yellow(), true);
+                let bl = mock_tray(painter, &ctx, icons, data, pal, pos2(560.0, y + 100.0), &blue(), false);
+                let gb = mock_tray(painter, &ctx, icons, data, pal, pos2(820.0, gy), &grey_b(), false);
+                // yellow (reward 1's) now leads straight to the last for reward 3; grey on to reward 1
+                mock_link(painter, out(ye), into(r1), line, false);
+                mock_link(painter, out(ye), into(bl), line, false);
+                mock_link(painter, pos2(ye.center().x, ye.bottom()), pos2(gb.left() - 3.0, gb.top() + 16.0), line, false);
+                mock_link(painter, out(bl), into(r2), line, false);
+                mock_link(painter, out(ga), pos2(r1.left() - 3.0, r1.bottom() - 14.0), line, false);
+                mock_link(painter, out(ga), into(gb), line, false);
+                mock_link(painter, out(gb), into(r3), line, false);
             }
         }
-        let _ = c2;
         if state < 2 {
-            painter.line_segment([pos2(c0, top + 352.0), pos2(cr + 210.0, top + 352.0)], egui::Stroke::new(1.0, pal.line));
+            painter.line_segment([pos2(40.0, top + block - 14.0), pos2(cr + 210.0, top + block - 14.0)], egui::Stroke::new(1.0, pal.line));
         }
-        let _ = Color32::WHITE;
     }
 }
