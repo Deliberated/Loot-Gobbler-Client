@@ -13,9 +13,24 @@ fn the_screenshot_crosses_no_more_than_it_did() {
 #[test]
 fn the_simple_cases_cross_nothing() {
     for (name, g) in fixtures::all() {
-        if name == "screenshot" {
+        if name == "screenshot" || name == "tracked" {
             continue;
         }
         assert_eq!(metrics::measure(&g, &layout(&g, &Default::default())).crossings, 0, "{name}");
+    }
+}
+
+#[test]
+fn no_line_runs_far_off() {
+    // once a crowded layer pushed one cluster ever further down each sweep: the drawing ~5 times its stacked height
+    for (name, g) in fixtures::all() {
+        let l = layout(&g, &Default::default());
+        let mut stacked = std::collections::BTreeMap::new();
+        for n in &g.nodes {
+            *stacked.entry(n.layer).or_insert(0.0) += n.h + 20.0;
+        }
+        let tallest = stacked.values().copied().fold(0.0f64, f64::max);
+        let bottom = l.edges.iter().flatten().map(|p| p.y).chain(l.nodes.iter().map(|r| r.bottom())).fold(0.0f64, f64::max);
+        assert!(bottom <= 2.0 * tallest, "{name}: {bottom} vs {tallest}");
     }
 }

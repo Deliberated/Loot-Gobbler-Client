@@ -251,7 +251,7 @@ type Score = (usize, usize, i64);
 
 fn score(g: &Graph, l: &Layout) -> Score {
     let m = metrics::measure(g, l);
-    (m.crossings, m.bends, (m.length * 10.0).round() as i64)
+    (m.weighted, m.bends, (m.length * 10.0).round() as i64)
 }
 
 /// The drawing for an order: coordinates, routes, hops.

@@ -106,6 +106,44 @@ pub fn screenshot() -> Graph {
 }
 
 /// Every fixture, by name.
+/// The route of the test app (three tracked missions, two tracked bonuses), where lines once ran far off the drawing.
+pub fn tracked() -> Graph {
+    let mut g = Graph::default();
+    g.node("The King's Winter Feast", 62.0, 74.0, Some(0));
+    g.node("Nightmares in the Snow", 62.0, 74.0, Some(0));
+    g.node("Nightmares in the Snow", 62.0, 74.0, Some(0));
+    g.node("Echoes of Winter", 174.0, 90.0, Some(1));
+    g.node("The Blizzard Grows", 214.0, 74.0, Some(2));
+    g.node("The Frostbound Depths", 214.0, 74.0, Some(3));
+    g.node("Tunnel Rat", 338.0, 74.0, Some(0));
+    g.node("The Blizzard Grows", 62.0, 74.0, Some(1));
+    g.node("Travel of the Decade", 384.0, 132.0, Some(0));
+    g.node("59:107", 230.0, 68.0, Some(4));
+    g.node("59:6", 230.0, 68.0, Some(4));
+    g.node("59:9", 230.0, 68.0, Some(4));
+    g.node("bonus:Tunnel Rat", 230.0, 58.0, Some(4));
+    g.node("bonus:Travel of the Decade", 230.0, 58.0, Some(4));
+    g.edge(1, 3, Kind::Solid, 1);
+    g.edge(2, 3, Kind::Solid, 1);
+    g.edge(1, 7, Kind::Solid, 2);
+    g.edge(2, 7, Kind::Solid, 2);
+    g.edge(4, 5, Kind::Solid, 2);
+    g.edge(7, 4, Kind::Solid, 2);
+    g.edge(0, 9, Kind::Solid, 0);
+    g.edge(3, 10, Kind::Solid, 1);
+    g.edge(5, 11, Kind::Solid, 2);
+    g.edge(6, 12, Kind::Solid, 3);
+    g.edge(8, 13, Kind::Solid, 4);
+    g.edge(1, 12, Kind::Solid, 3);
+    g.edge(3, 13, Kind::Solid, 4);
+    g.edge(7, 13, Kind::Solid, 4);
+    g.edge(3, 4, Kind::Dotted, 2);
+    g.edge(6, 4, Kind::Dotted, 2);
+    g.edge(8, 4, Kind::Dotted, 2);
+    g.edge(8, 5, Kind::Dotted, 2);
+    g
+}
+
 pub fn all() -> Vec<(&'static str, Graph)> {
     vec![
         ("fan_out", fan_out()),
@@ -114,5 +152,6 @@ pub fn all() -> Vec<(&'static str, Graph)> {
         ("cycle", cycle()),
         ("dotted", dotted()),
         ("screenshot", screenshot()),
+        ("tracked", tracked()),
     ]
 }

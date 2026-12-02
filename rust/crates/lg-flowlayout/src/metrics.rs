@@ -1,15 +1,18 @@
-//! What a layout optimises, in this order: fewer crossings, fewer bends, shorter lines. A flow's shared trunk is
+//! What a layout optimises, in this order: fewer crossings (one with a dotted line costing half), fewer bends,
+//! shorter lines. A flow's shared trunk is
 //! counted once: crossings are the places two flows cross, bends the distinct corners of each flow, length the ink
 //! each flow puts down.
 
 use crate::rules::{crossing, level, segs, upright};
-use crate::{Graph, Layout};
+use crate::{Graph, Kind, Layout};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Metrics {
     /// Where lines of two different flows cross.
     pub crossings: usize,
+    /// The crossings weighed: two each, one where a dotted line (a could-also) is in it.
+    pub weighted: usize,
     /// Corners, each flow's counted once.
     pub bends: usize,
     /// Drawn length, each flow's shared stretches counted once.
@@ -40,6 +43,8 @@ pub fn measure(g: &Graph, l: &Layout) -> Metrics {
                         let k = (at(p.x), at(p.y), fi.min(fj), fi.max(fj));
                         if !seen.contains(&k) {
                             seen.push(k);
+                            let dotted = g.edges[i].kind == Kind::Dotted || g.edges[j].kind == Kind::Dotted;
+                            m.weighted += if dotted { 1 } else { 2 };
                         }
                     }
                 }
@@ -120,6 +125,26 @@ mod tests {
             hops: Vec::new(),
         };
         assert_eq!(measure(&g, &l).crossings, 1);
+        assert_eq!(measure(&g, &l).weighted, 2);
+    }
+
+    #[test]
+    fn a_dotted_crossing_weighs_half() {
+        let mut g = Graph::default();
+        for name in ["A", "B", "C", "D"] {
+            g.node(name, 10.0, 10.0, None);
+        }
+        g.edge(0, 1, Kind::Solid, 0);
+        g.edge(2, 3, Kind::Dotted, 1);
+        let p = Point::new;
+        let l = Layout {
+            nodes: Vec::new(),
+            edges: vec![vec![p(0.0, 0.0), p(100.0, 0.0)], vec![p(30.0, -20.0), p(30.0, 20.0)]],
+            junctions: Vec::new(),
+            hops: Vec::new(),
+        };
+        let m = measure(&g, &l);
+        assert_eq!((m.crossings, m.weighted), (1, 1));
     }
 
     #[test]

@@ -121,43 +121,60 @@ pub(crate) fn ports(g: &Graph, l: &Layered, order: &[Vec<usize>]) -> Ports {
     p
 }
 
-/// Places one layer by priority: each vertex, the most important first, as near its wish as the vertices already
-/// placed allow (keeping the order and `gap[i]`, the least distance between the centres of vertices i and i+1), so the
-/// most important lines run straight and the others give way. `cur` is where they stand now.
+/// Places a layer: each vertex as near its wish as it can be (by its weight), the order and the gaps kept. The least
+/// weighted distance from the wishes (pool adjacent violators: vertices too close merge into a block standing at its
+/// weighted median), so no direction is preferred and repeated sweeps never drift. A vertex without wishes stays put,
+/// giving way to all.
 fn by_priority(cur: &[f64], want: &[f64], prio: &[f64], gap: &[f64]) -> Vec<f64> {
     let n = want.len();
-    let mut y = cur.to_vec();
     let mut c = vec![0.0; n];
     for i in 1..n {
         c[i] = c[i - 1] + gap[i - 1];
     }
-    let mut placed = vec![false; n];
-    // equally important vertices wishing one height: the middle one of them gets it, the others give way above and
-    // below (a fan stays balanced)
-    let middle = |i: usize| {
-        let same: Vec<usize> = (0..n).filter(|&j| (want[j] - want[i]).abs() < 1.0 && (prio[j] - prio[i]).abs() < 1e-9).collect();
-        let m = same.iter().sum::<usize>() as f64 / same.len() as f64;
-        (i as f64 - m).abs()
-    };
-    let mut by: Vec<usize> = (0..n).collect();
-    by.sort_by(|a, b| prio[*b].total_cmp(&prio[*a]).then(middle(*a).total_cmp(&middle(*b))).then(a.cmp(b)));
-    for &i in &by {
-        let (mut lo, mut hi) = (f64::MIN, f64::MAX);
-        for j in 0..n {
-            if placed[j] && j < i {
-                lo = lo.max(y[j] + c[i] - c[j]);
-            } else if placed[j] && j > i {
-                hi = hi.min(y[j] - (c[j] - c[i]));
-            }
-        }
-        y[i] = want[i].clamp(lo, hi.max(lo));
-        placed[i] = true;
+    // with the gaps taken out the heights only need to rise: z = y - c
+    struct Block {
+        members: Vec<(f64, f64)>,
+        z: f64,
+        len: usize,
     }
-    // the ones placed early may have left the ones after too little room: push those on
-    for i in 1..n {
-        y[i] = y[i].max(y[i - 1] + gap[i - 1]);
+    let mut blocks: Vec<Block> = Vec::new();
+    for i in 0..n {
+        let w = if prio[i] > 0.0 { prio[i] } else { 1e-3 };
+        let t = if prio[i] > 0.0 { want[i] } else { cur[i] } - c[i];
+        blocks.push(Block { members: vec![(t, w)], z: t, len: 1 });
+        while blocks.len() >= 2 && blocks[blocks.len() - 2].z > blocks[blocks.len() - 1].z - 1e-9 {
+            let top = blocks.pop().unwrap();
+            let last = blocks.last_mut().unwrap();
+            last.members.extend(top.members);
+            last.len += top.len;
+            last.z = balanced_median(&last.members);
+        }
+    }
+    let mut y = Vec::with_capacity(n);
+    for bl in &blocks {
+        for _ in 0..bl.len {
+            y.push(bl.z + c[y.len()]);
+        }
     }
     y
+}
+
+/// The weighted median, the middle of the two when the weight splits exactly in half (no side preferred).
+fn balanced_median(w: &[(f64, f64)]) -> f64 {
+    let mut w = w.to_vec();
+    w.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let half = w.iter().map(|x| x.1).sum::<f64>() / 2.0;
+    let mut acc = 0.0;
+    for (k, (v, wt)) in w.iter().enumerate() {
+        acc += wt;
+        if (acc - half).abs() < 1e-9 && k + 1 < w.len() {
+            return (v + w[k + 1].0) / 2.0;
+        }
+        if acc > half {
+            return *v;
+        }
+    }
+    w.last().map_or(0.0, |x| x.0)
 }
 
 /// The weighted median of wishes (value, weight): a height one of them gets exactly.
