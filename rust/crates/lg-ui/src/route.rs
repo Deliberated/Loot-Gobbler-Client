@@ -9,7 +9,7 @@ use crate::theme::{Palette, fixed};
 use crate::widgets::{self, text};
 use egui::{Align2, Color32, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 use lg_app::App;
-use lg_app::quest_route::{self, RangeTask, RouteDungeon, Step};
+use lg_app::quest_route::{self, BonusTask, RangeTask, RouteDungeon, Step};
 
 const COL_W: f32 = 232.0;
 const GAP: f32 = 52.0;
@@ -30,6 +30,8 @@ enum Node<'a> {
     Range(&'a RangeTask),
     Text(String, Color32),
     Goal(&'a str, &'a str),
+    /// A fame bonus's dungeons still to do (those the route runs anyway count where they are).
+    Bonus(&'a BonusTask),
     /// A line passing through a column, to a box further on.
     Pass,
 }
@@ -41,7 +43,7 @@ impl Node<'_> {
             Node::Dungeon(d) if d.choice.as_ref().is_some_and(|c| c.shown.len() > 1) => {
                 d.choice.as_ref().map_or(NODE_H, |c| (c.shown.len() as f32 * CHOICE_ROW + 10.0).max(NODE_H))
             }
-            Node::Dungeon(_) | Node::Range(..) | Node::Goal(..) => NODE_H,
+            Node::Dungeon(_) | Node::Range(..) | Node::Goal(..) | Node::Bonus(..) => NODE_H,
             Node::Text(..) => SMALL_H,
             Node::Pass => 2.0,
         }
@@ -59,6 +61,7 @@ fn nodes(s: &Step) -> Vec<(Node<'_>, Vec<String>)> {
     let mut out: Vec<(Node, Vec<String>)> =
         s.dungeons.iter().map(|d| (Node::Dungeon(d), d.keys.iter().filter(|k| !own_box.contains(k)).cloned().collect())).collect();
     out.extend(ranges.into_iter().map(|r| (Node::Range(r), key(&r.mission).into_iter().collect())));
+    out.extend(s.bonuses.iter().map(|b| (Node::Bonus(b), vec![b.key.clone()])));
     out.extend(s.others.iter().map(|(t, m)| (Node::Text(t.clone(), fixed::MUTED), key(m).into_iter().collect())));
     out.extend(s.ready.iter().map(|n| (Node::Text(format!("{n}: done, opens here"), fixed::GREEN), key(n).into_iter().collect())));
     out.extend(s.to_claim.iter().map(|n| (Node::Text(format!("Claim {n}"), CLAIM), key(n).into_iter().collect())));
@@ -98,6 +101,8 @@ pub fn section(
 ) {
     let value = props.get(quest_route::KEY).unwrap_or("").to_string();
     let goals = quest_route::goals(&value);
+    let bonus_value = props.get(lg_app::fame_bonus::KEY).unwrap_or("").to_string();
+    let bonuses = crate::fame_bonuses::route_bonuses(app, props);
     let mut untrack: Option<String> = None;
     widgets::row(
         ui,
@@ -107,17 +112,17 @@ pub fn section(
         vec![Box::new(|ui: &mut Ui, icons: &mut Icons| {
             widgets::heading(ui, p, "Quest route");
             ui.add_space(6.0);
-            if goals.is_empty() {
+            if goals.is_empty() && bonuses.is_empty() {
                 widgets::muted(
                     ui,
-                    "Click a mission under Quests to track it: the dungeons on the way to it flow here, in the order they open.",
+                    "Click a mission under Quests (or a fame bonus's route mark) to track it: the dungeons on the way to it flow here, in the order they open.",
                 );
                 return;
             }
             let data = app.world.data();
             let pool = pool(app);
             let picks = quest_route::choices(props.get(quest_route::CHOICES_KEY).unwrap_or(""));
-            let steps = quest_route::route(&app.missions, &goals, &data.difficulty, &pool, &picks, now / 1000);
+            let steps = quest_route::route(&app.missions, &goals, &data.difficulty, &pool, &picks, &bonuses, now / 1000);
             if steps.is_empty() {
                 widgets::muted(ui, "The missions you track load when you log in to the game.");
                 return;
@@ -129,7 +134,7 @@ pub fn section(
                 &format!(
                     "You need {total} dungeon{} to complete your goal{}. Click on the dungeons for more information.",
                     if total == 1 { "" } else { "s" },
-                    if goals.len() == 1 { "" } else { "s" }
+                    if goals.len() + bonuses.len() == 1 { "" } else { "s" }
                 ),
             );
             ui.add_space(12.0);
@@ -139,7 +144,12 @@ pub fn section(
         })],
     );
     if let Some(k) = untrack {
-        asks.push(crate::window::Ask::Set(quest_route::KEY.into(), quest_route::toggled(&value, &k)));
+        match k.strip_prefix("bonus:") {
+            Some(name) => {
+                asks.push(crate::window::Ask::Set(lg_app::fame_bonus::KEY.into(), lg_app::fame_bonus::toggled(&bonus_value, name)))
+            }
+            None => asks.push(crate::window::Ask::Set(quest_route::KEY.into(), quest_route::toggled(&value, &k))),
+        }
     }
 }
 
@@ -179,13 +189,7 @@ fn flow(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, steps: &[Step], 
         for &b in &ids[c] {
             let from: Vec<usize> = if c == last {
                 let g = &serves[b][0];
-                (0..last)
-                    .rev()
-                    .find_map(|cc| {
-                        let v: Vec<usize> = ids[cc].iter().copied().filter(|&a| serves[a].contains(g)).collect();
-                        (!v.is_empty()).then_some(v)
-                    })
-                    .unwrap_or_default()
+                ids[..last].iter().flatten().copied().filter(|&a| serves[a].contains(g)).collect()
             } else {
                 let after = &steps[c].after;
                 ids[c - 1]
@@ -357,6 +361,7 @@ fn flow(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, steps: &[Step], 
         let key_of = |mission: &str| steps.get(c).and_then(|s| s.missions.iter().find(|(_, n, _)| n == mission)).map(|(k, _, _)| k.clone());
         match &node[i] {
             Node::Pass => {}
+            Node::Bonus(b) => bonus_node(ui, &painter, p, data, icons, r, b, c),
             Node::Dungeon(d) => dungeon_node(ui, &painter, p, data, icons, r, d, c, pool, choices_value),
             Node::Range(t) => {
                 boxed(&painter, p, r, c == 0);
@@ -423,7 +428,8 @@ fn flow(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, steps: &[Step], 
                     &f,
                     p.ink,
                 );
-                widgets::tip(ui, tr, ("route-goal", *k), "A mission you track");
+                let tip = if k.starts_with("bonus:") { "A fame bonus you track (Profile › Fame Bonuses)" } else { "A mission you track" };
+                widgets::tip(ui, tr, ("route-goal", *k), tip);
                 // its cross: no longer tracked
                 let xr = Rect::from_center_size(pos2(r.right() - 16.0, r.center().y), vec2(16.0, 16.0));
                 let resp = ui
@@ -463,6 +469,80 @@ fn flow(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, steps: &[Step], 
         }
     }
     untrack
+}
+
+/// A fame bonus's box: its dungeons left in a stack (hover: all of them), its name, how many.
+#[allow(clippy::too_many_arguments)]
+fn bonus_node(
+    ui: &Ui,
+    painter: &egui::Painter,
+    p: &Palette,
+    data: &lg_gamedata::GameData,
+    icons: &mut Icons,
+    r: Rect,
+    b: &BonusTask,
+    col: usize,
+) {
+    boxed(painter, p, r, col == 0);
+    let x = r.left() + 10.0;
+    let ir = Rect::from_center_size(pos2(x + ICON / 2.0, r.center().y), vec2(ICON, ICON));
+    let rating = |n: &str| data.difficulty.get(n).copied().unwrap_or(0.0);
+    let mut entries: Vec<Entry> =
+        b.dungeons.iter().map(|n| Entry { name: n.clone(), note: trim(rating(n)), picked: false, on: true, diff: None }).collect();
+    entries.sort_by(|a, b| rating(&b.name).total_cmp(&rating(&a.name)).then(a.name.cmp(&b.name)));
+    let portal = |icons: &mut Icons, name: &str| {
+        crate::fame_bonuses::portal_id(data, name).and_then(|id| icons.object(ui.ctx(), data, id, ICON as u32))
+    };
+    for (j, e) in entries.iter().skip(1).take(2).enumerate().rev() {
+        if let Some(t) = portal(icons, &e.name) {
+            let o = 4.0 * (j + 1) as f32;
+            painter.image(t.id(), ir.translate(vec2(-o, -o)), crate::detail::uv(), Color32::from_gray(200));
+        }
+    }
+    if let Some(e) = entries.first()
+        && let Some(t) = portal(icons, &e.name)
+    {
+        painter.image(t.id(), ir.scale_from_center(crate::icons::portal_scale(&e.name)), crate::detail::uv(), Color32::WHITE);
+    }
+    let shown = RouteDungeon {
+        name: b.name.clone(),
+        runs: b.dungeons.len() as i32,
+        missions: vec![b.name.clone()],
+        keys: vec![b.key.clone()],
+        instead_of: Vec::new(),
+        under: None,
+        fills: Vec::new(),
+        choice: None,
+        alt_of: None,
+    };
+    let panel_open = entries.len() > 1 && stack_panel(ui, p, data, icons, ir, &shown, &entries, col, "");
+    let tx = x + ICON + 8.0;
+    let f = text(16.0);
+    jtext::draw(painter, pos2(tx, r.top() + 6.0), Align2::LEFT_TOP, &widgets::fit(painter, &b.name, &f, COL_W - ICON - 70.0), &f, p.ink);
+    jtext::draw(
+        painter,
+        pos2(r.right() - 10.0, r.top() + 6.0),
+        Align2::RIGHT_TOP,
+        &format!("×{}", b.dungeons.len()),
+        &crate::theme::head(17.0),
+        p.gold,
+    );
+    let sub = "fame bonus · each once".to_string();
+    let sf = text(13.0);
+    jtext::draw(
+        painter,
+        pos2(tx, r.top() + 27.0),
+        Align2::LEFT_TOP,
+        &widgets::fit(painter, &sub, &sf, COL_W - ICON - 28.0),
+        &sf,
+        fixed::MUTED,
+    );
+    if !panel_open {
+        open_mission(ui, r, ("route-bonus", col, b.name.as_str()), Some(&b.key));
+    }
+    let rest = Rect::from_min_max(pos2(ir.right() + 6.0, r.top()), r.max);
+    let tip = format!("{}: complete each once on this character\n{}\nClick: the fame bonus", b.name, b.dungeons.join(", "));
+    widgets::tip(ui, rest, ("route-bonus-tip", col, b.name.as_str()), &tip);
 }
 
 /// A box of the flow (the first column's in gold: to do now).
@@ -819,6 +899,9 @@ fn open_mission(ui: &Ui, r: Rect, id: impl std::hash::Hash + std::fmt::Debug, ke
     let Some(key) = key else { return };
     let resp = ui.interact(r, ui.scope_id().with(id), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
     if resp.clicked() {
-        crate::window::open_later(ui.ctx(), format!("Profile:quests:{key}"));
+        match key.strip_prefix("bonus:") {
+            Some(name) => crate::window::open_later(ui.ctx(), format!("Profile:fame:{name}")),
+            None => crate::window::open_later(ui.ctx(), format!("Profile:quests:{key}")),
+        }
     }
 }

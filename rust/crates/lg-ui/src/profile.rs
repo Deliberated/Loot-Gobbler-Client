@@ -59,6 +59,7 @@ impl Ctx<'_> {
 pub struct Profile {
     pub page: usize,
     pub(crate) quests: crate::quests::QuestsView,
+    pub(crate) fame: crate::fame_bonuses::FameBonusesView,
     greeting: &'static str,
     /// The frame it was last drawn in, the account then and when the guild card was last asked for (Java loads it
     /// when shown, after logging in or out, every minute and after your uploads).
@@ -73,6 +74,7 @@ impl Default for Profile {
         Profile {
             page: 0,
             quests: Default::default(),
+            fame: Default::default(),
             greeting: GREETINGS[pick % GREETINGS.len()],
             last_pass: 0,
             last_account: String::new(),
@@ -194,7 +196,7 @@ impl Profile {
         let all = ui.max_rect().shrink(8.0);
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(all).layout(egui::Layout::top_down(egui::Align::Min)));
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-        pages(&mut ui, &p, &["Overview", "Quests", "Dungeon Stats"], &mut self.page, &[2]);
+        pages(&mut ui, &p, &["Overview", "Quests", "Fame Bonuses", "Dungeon Stats"], &mut self.page, &[3]);
         ui.add_space(8.0);
         let rest = ui.available_rect_before_wrap();
         let (mut ui, _) = widgets::section_slide(&mut ui, &p, self.page, true, rest);
@@ -216,6 +218,10 @@ impl Profile {
             1 => {
                 let body = ui.available_rect_before_wrap();
                 self.quests.show(&mut ui, c, body);
+            }
+            2 => {
+                let body = ui.available_rect_before_wrap();
+                self.fame.show(&mut ui, c, body);
             }
             _ => {
                 muted(&mut ui, "Coming soon.");

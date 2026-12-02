@@ -47,6 +47,33 @@ pub struct CharactersView {
     /// The line beside REFRESH (Java's status label).
     pub refresh_status: String,
     tips: StatsTips,
+    /// Picking a character for the fame bonuses (Profile): the focus eyes lit, a note on top; once a character is
+    /// focused, back to the fame bonuses.
+    pub pick: Option<PickHint>,
+}
+
+/// The pick from the Fame Bonuses page under way.
+pub struct PickHint {
+    /// The focus when it began (set on the first frame shown).
+    start: Option<Option<i32>>,
+    /// The frame last shown (left: the pick is over).
+    pass: u64,
+    /// The note: shown, its seconds left (frozen while the mouse is on it), "don't show this again" ticked.
+    note: bool,
+    left: f32,
+    never: bool,
+}
+
+impl PickHint {
+    pub fn new() -> Self {
+        PickHint { start: None, pass: 0, note: true, left: 5.0, never: false }
+    }
+}
+
+impl Default for PickHint {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Default for CharactersView {
@@ -65,6 +92,7 @@ impl Default for CharactersView {
             pets: Default::default(),
             refresh_status: String::new(),
             tips: StatsTips::default(),
+            pick: None,
         }
     }
 }
@@ -160,6 +188,23 @@ impl CharactersView {
         self.ensure_textures(ui.ctx());
         self.focus_chars = crate::focus::chars(c.props);
         self.focus_on = crate::focus::focused_char(c.app, c.props).map(|ch| ch.char_id);
+        // a pick for the fame bonuses: over once a character is focused (back to them) or the tab was left
+        let pass = ui.ctx().cumulative_pass_nr();
+        if let Some(h) = &mut self.pick {
+            if h.start.is_some() && pass > h.pass + 1 {
+                self.pick = None;
+            } else {
+                h.pass = pass;
+                if h.start.is_none() {
+                    h.start = Some(self.focus_on);
+                    h.note = c.props.get(crate::fame_bonuses::HINT_OFF_KEY) != Some("true");
+                }
+                if self.focus_on.is_some() && Some(self.focus_on) != h.start {
+                    self.pick = None;
+                    crate::window::open_later(ui.ctx(), "Profile:fame");
+                }
+            }
+        }
         let p = *c.p;
         let all = ui.max_rect().shrink(8.0);
         let painter = ui.painter().clone();
@@ -446,6 +491,9 @@ impl CharactersView {
             },
         );
         crate::guide::mark(ui, "characters.list", left);
+        if self.pick.as_ref().is_some_and(|h| h.note) {
+            self.pick_note(ui, &p, left);
+        }
         if range != self.range {
             self.range = range;
         }
@@ -461,6 +509,74 @@ impl CharactersView {
             let ch = ch.clone();
             self.detail_panel(&mut side_ui, c, &ch, since, right);
         }
+    }
+
+    /// The note while picking a character for the fame bonuses: over the list's top, closed by its cross or after five
+    /// seconds (the clock stops while the mouse is on it); "don't show this again" turns it off for good.
+    fn pick_note(&mut self, ui: &Ui, p: &Palette, list: Rect) {
+        let Some(h) = &mut self.pick else { return };
+        let (w, ht) = (430.0, 128.0);
+        let r = Rect::from_min_size(pos2(list.center().x - w / 2.0, list.top() + 52.0), vec2(w, ht));
+        let id = ui.scope_id().with("fame-pick-note");
+        let hover = ui.input(|i| i.pointer.hover_pos()).is_some_and(|q| r.contains(q));
+        if !hover {
+            h.left -= ui.input(|i| i.stable_dt).min(0.1);
+        }
+        let mut close = h.left <= 0.0;
+        let mut tick = false;
+        egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(r.min).show(ui.ctx(), |aui| {
+            let (area, _) = aui.allocate_exact_size(r.size(), Sense::hover());
+            let painter = aui.painter();
+            painter.rect(area, 8.0, p.paper, Stroke::new(2.0, p.gold), StrokeKind::Inside);
+            // the cross, the clock left of it
+            let xr = Rect::from_center_size(pos2(area.right() - 20.0, area.top() + 20.0), vec2(18.0, 18.0));
+            let xresp = aui.interact(xr, id.with("close"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let col = if xresp.hovered() { p.ink } else { fixed::MUTED };
+            let (a, b) = (xr.shrink(3.0).min, xr.shrink(3.0).max);
+            painter.line_segment([a, b], Stroke::new(2.0, col));
+            painter.line_segment([pos2(a.x, b.y), pos2(b.x, a.y)], Stroke::new(2.0, col));
+            close |= xresp.clicked();
+            countdown(painter, pos2(xr.left() - 16.0, xr.center().y), 9.0, (h.left / 5.0).clamp(0.0, 1.0));
+            eye(painter, Rect::from_center_size(pos2(area.left() + 34.0, area.top() + 42.0), vec2(32.0, 32.0)), p.gold, p.paper);
+            let f = text(18.0);
+            jtext::draw(
+                painter,
+                pos2(area.left() + 62.0, area.top() + 30.0),
+                Align2::LEFT_CENTER,
+                "Focus any of your characters,",
+                &f,
+                p.ink,
+            );
+            jtext::draw(
+                painter,
+                pos2(area.left() + 62.0, area.top() + 54.0),
+                Align2::LEFT_CENTER,
+                "you want to track fame bonus for!",
+                &f,
+                p.ink,
+            );
+            // don't show this again
+            let cr = crate::social::pixel_check(painter, p, pos2(area.left() + 16.0, area.bottom() - 32.0), h.never);
+            let lr = jtext::draw(
+                painter,
+                pos2(cr.right() + 8.0, cr.center().y),
+                Align2::LEFT_CENTER,
+                "Don't show this again",
+                &text(15.0),
+                p.ink_soft,
+            );
+            let cresp = aui.interact(cr.union(lr), id.with("never"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            tick = cresp.clicked();
+        });
+        if tick {
+            h.never = !h.never;
+            let v = if h.never { "true" } else { "" };
+            crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(crate::fame_bonuses::HINT_OFF_KEY.into(), v.into()));
+        }
+        if close {
+            h.note = false;
+        }
+        ui.ctx().request_repaint();
     }
 
     /// The "All characters" card on top of the list (Java `totalCard`).
@@ -709,6 +825,21 @@ impl CharactersView {
             } else {
                 p.ink_soft
             };
+            if self.pick.is_some() {
+                // picking for the fame bonuses: every eye lit, pulsing
+                let t = ui.input(|i| i.time) as f32;
+                let pulse = 0.5 + 0.5 * (t * 4.0).sin();
+                for k in 0..3 {
+                    let rad = 17.0 + k as f32 * 3.0 + pulse * 2.0;
+                    painter.circle_stroke(
+                        er.center(),
+                        rad,
+                        Stroke::new(2.0, p.gold.gamma_multiply((0.7 - k as f32 * 0.22) * (0.5 + 0.5 * pulse))),
+                    );
+                }
+                ui.ctx().request_repaint();
+            }
+            let ink = if self.pick.is_some() { p.gold } else { ink };
             eye(&painter, er.shrink(1.0), ink, card_fill);
             if resp.clicked() {
                 let mut ids = self.focus_chars.clone();
@@ -1415,7 +1546,7 @@ fn flame(painter: &egui::Painter, at: egui::Pos2) {
 
 /// The focus eye (16 x 16 pixels, two per pixel here, centred in `r`): an almond outline, the iris in `ink`, the
 /// pupil cut out in `hole`.
-fn eye(painter: &egui::Painter, r: Rect, ink: Color32, hole: Color32) {
+pub(crate) fn eye(painter: &egui::Painter, r: Rect, ink: Color32, hole: Color32) {
     const PX: f32 = 2.0;
     let o = r.center() - vec2(8.0 * PX, 8.0 * PX);
     let cells: [(f32, f32, f32, f32); 14] = [

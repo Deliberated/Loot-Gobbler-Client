@@ -17,10 +17,10 @@ use lg_app::missions::{Mission, Status, View};
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
-const CLAIMABLE: Color32 = Color32::from_rgb(0xF2, 0xC2, 0x30);
+pub(crate) const CLAIMABLE: Color32 = Color32::from_rgb(0xF2, 0xC2, 0x30);
 /// Each tracked mission's colour (in the order tracked): its frame, and the arrows from what it needs first.
 /// (No gold: a full gold frame is a mission done.)
-const LANES: [Color32; 6] = [
+pub(crate) const LANES: [Color32; 6] = [
     Color32::from_rgb(0x3F, 0xC4, 0xD6),
     Color32::from_rgb(0x5A, 0x8C, 0xF0),
     Color32::from_rgb(0xE0, 0x67, 0x9C),
@@ -187,7 +187,7 @@ fn arrow_head(painter: &egui::Painter, x: f32, y: f32, size: f32, color: Color32
 }
 
 /// The gold divider between choices: a slim line with small end caps.
-fn divider(painter: &egui::Painter, x: f32, y0: f32, y1: f32, color: Color32) {
+pub(crate) fn divider(painter: &egui::Painter, x: f32, y0: f32, y1: f32, color: Color32) {
     let st = Stroke::new(2.0, color);
     painter.line_segment([pos2(x, y0), pos2(x, y1)], st);
     painter.line_segment([pos2(x - 3.0, y0), pos2(x + 3.0, y0)], st);
@@ -1109,7 +1109,7 @@ fn lane_arrow(painter: &egui::Painter, x0: f32, lx: f32, from_y: f32, to_y: f32,
 }
 
 /// A rounded frame in dashes.
-fn dashed_frame(painter: &egui::Painter, r: Rect, radius: f32, stroke: Stroke) {
+pub(crate) fn dashed_frame(painter: &egui::Painter, r: Rect, radius: f32, stroke: Stroke) {
     let mut pts: Vec<Pos2> = Vec::new();
     // the corners' quarter circles, clockwise from the top left, joined by the straight sides
     let corners = [

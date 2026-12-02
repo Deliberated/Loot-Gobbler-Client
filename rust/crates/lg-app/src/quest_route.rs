@@ -120,6 +120,16 @@ pub struct RangeTask {
     pub mission: String,
 }
 
+/// A fame bonus tracked: the dungeons of its set still to do that the route does not run anyway (those it runs count
+/// for it there).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BonusTask {
+    /// "bonus:<name>".
+    pub key: String,
+    pub name: String,
+    pub dungeons: Vec<String>,
+}
+
 /// One step: missions open at the same time, and what they ask.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Step {
@@ -138,12 +148,15 @@ pub struct Step {
     pub finished: Vec<String>,
     /// Each mission's ("season:mission") the mission before it it waits for.
     pub after: BTreeMap<String, String>,
+    /// The fame bonuses tracked (the first step only: their dungeons can be run any time).
+    pub bonuses: Vec<BonusTask>,
 }
 
 impl Step {
     pub fn runs(&self) -> i32 {
         self.dungeons.iter().filter(|d| d.alt_of.is_none()).map(|d| d.runs).sum::<i32>()
             + self.ranges.iter().map(|r| (r.needed - r.covered).max(0)).sum::<i32>()
+            + self.bonuses.iter().map(|b| b.dungeons.len() as i32).sum::<i32>()
     }
 }
 
@@ -263,13 +276,15 @@ fn range(t: &str) -> (f64, f64) {
 
 /// The steps to the goals; `difficulty`: each dungeon's rating; `pool`: the dungeons an objective asking for any
 /// dungeon of a difficulty may take, the one to take first first (e.g. the most run).
-/// `picks`: the dungeons picked to focus on, by objective (see [`choices`]).
+/// `picks`: the dungeons picked to focus on, by objective (see [`choices`]). `bonuses`: the fame bonuses tracked, each
+/// its name and the dungeons of its set still to do.
 pub fn route(
     missions: &Missions,
     goal_keys: &[String],
     difficulty: &HashMap<String, f64>,
     pool: &[String],
     picks: &HashMap<String, Vec<String>>,
+    bonuses: &[(String, Vec<String>)],
     now_s: i64,
 ) -> Vec<Step> {
     let views = missions.views(now_s);
@@ -294,7 +309,7 @@ pub fn route(
             steps.entry(l).or_default().push(v);
         }
     }
-    steps
+    let mut steps: Vec<Step> = steps
         .into_values()
         .map(|mut vs| {
             vs.sort_by_key(|v| (v.season.id, v.mission.id));
@@ -302,7 +317,40 @@ pub fn route(
             s.after = vs.iter().filter_map(|v| before.get(&key(v)).map(|p| (key(v), p.clone()))).collect();
             s
         })
-        .collect()
+        .collect();
+    // the fame bonuses: a dungeon the route runs anyway counts for them there (the goal shows in the last step with
+    // one); the rest are run from the start
+    if steps.is_empty() && !bonuses.is_empty() {
+        steps.push(Step::default());
+    }
+    for (name, left) in bonuses {
+        let bkey = crate::fame_bonus::route_key(name);
+        let mut rest = Vec::new();
+        let mut last = 0;
+        for d in left {
+            let p = crate::fame_bonus::plain(d);
+            let hit = steps.iter_mut().enumerate().find_map(|(i, s)| {
+                s.dungeons.iter_mut().find(|x| x.alt_of.is_none() && crate::fame_bonus::plain(&x.name) == p).map(|x| (i, x))
+            });
+            match hit {
+                Some((i, x)) => {
+                    if !x.keys.contains(&bkey) {
+                        x.missions.push(name.clone());
+                        x.keys.push(bkey.clone());
+                    }
+                    last = last.max(i);
+                }
+                None => rest.push(d.clone()),
+            }
+        }
+        steps[last].missions.push((bkey.clone(), name.clone(), true));
+        if left.is_empty() {
+            steps[last].finished.push(name.clone());
+        } else if !rest.is_empty() {
+            steps[0].bonuses.push(BonusTask { key: bkey, name: name.clone(), dungeons: rest });
+        }
+    }
+    steps
 }
 
 /// A dungeon an objective takes, the runs left, its time limit.
@@ -557,7 +605,7 @@ mod tests {
         assert_eq!(needed(&m, &goals, 0), set(&["9:1", "9:2", "9:3", "9:4"]));
         let diff: HashMap<String, f64> = [("Snake Pit".to_string(), 2.0), ("Spider Den".to_string(), 3.5)].into_iter().collect();
         let pool = vec!["Spider Den".to_string()];
-        let r = route(&m, &goals, &diff, &pool, &HashMap::new(), 0);
+        let r = route(&m, &goals, &diff, &pool, &HashMap::new(), &[], 0);
         assert_eq!(r.len(), 3);
         assert_eq!(r[0].missions[0].1, "Start");
         // step two: 2 and 3 at the same time; the Snake Pit counts for both (and for the difficulty, below)
@@ -580,16 +628,31 @@ mod tests {
         let m = missions();
         let goals = vec!["9:2".to_string()];
         // nothing picked: the Spider Den (one run) the route takes
-        let r = route(&m, &goals, &HashMap::new(), &[], &HashMap::new(), 0);
+        let r = route(&m, &goals, &HashMap::new(), &[], &HashMap::new(), &[], 0);
         let d = &r[1].dungeons[0];
         assert_eq!(d.name, "Spider Den");
         let c = d.choice.as_ref().unwrap();
         assert_eq!((c.id.as_str(), c.shown.clone()), ("9:2#0", vec!["Spider Den".to_string()]));
         // the Snake Pit picked: it is shown instead
         let picks = choices(&toggled_choice("", "9:2#0", "Snake Pit"));
-        let r = route(&m, &goals, &HashMap::new(), &[], &picks, 0);
+        let r = route(&m, &goals, &HashMap::new(), &[], &picks, &[], 0);
         assert_eq!(r[1].dungeons[0].name, "Snake Pit");
         assert_eq!(toggled_choice("9:2#0=Snake Pit", "9:2#0", "Snake Pit"), "");
+    }
+
+    #[test]
+    fn takes_in_fame_bonuses() {
+        let m = missions();
+        let goals = vec!["9:2".to_string()];
+        // the Snake Pit runs anyway (step one): it counts there; the Pirate Cave is run from the start
+        let bonus = vec![("First Steps".to_string(), vec!["Snake Pit".to_string(), "Pirate Cave".to_string()])];
+        let r = route(&m, &goals, &HashMap::new(), &[], &HashMap::new(), &bonus, 0);
+        assert!(r[0].dungeons.iter().any(|d| d.name == "Snake Pit" && d.keys.contains(&"bonus:First Steps".to_string())));
+        assert_eq!(r[0].bonuses[0].dungeons, vec!["Pirate Cave".to_string()]);
+        assert!(r[0].missions.iter().any(|(k, _, g)| k == "bonus:First Steps" && *g));
+        // nothing else tracked: a step of its own
+        let r = route(&m, &[], &HashMap::new(), &[], &HashMap::new(), &bonus, 0);
+        assert_eq!((r.len(), r[0].runs()), (1, 2));
     }
 
     #[test]

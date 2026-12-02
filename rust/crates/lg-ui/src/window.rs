@@ -393,6 +393,11 @@ impl Window {
             ("Inventory", p) => self.inventory.page = ["", "st", "keys", "log"].iter().position(|x| *x == p).unwrap_or(0),
             ("Characters", "classes") => self.characters.page = 1,
             ("Characters", "pets") => self.characters.page = 2,
+            // from the Fame Bonuses page: pick a character by focusing it (its eyes lit), then back
+            ("Characters", "pick-focus") => {
+                self.characters.page = 0;
+                self.characters.pick = Some(crate::characters::PickHint::new());
+            }
             ("Characters", p) if p.starts_with("class:") => {
                 self.characters.page = 1;
                 self.characters.open_class = p[6..].parse().ok();
@@ -406,7 +411,12 @@ impl Window {
                 self.profile.page = 1;
                 self.profile.quests.show_mission(&p[7..]);
             }
-            ("Profile", p) => self.profile.page = ["", "quests", "stats"].iter().position(|x| *x == p).unwrap_or(0),
+            // "Profile:fame:<bonus>": the Fame Bonuses page, that bonus's dungeons open
+            ("Profile", p) if p.starts_with("fame:") => {
+                self.profile.page = 2;
+                self.profile.fame.show_bonus(&p[5..]);
+            }
+            ("Profile", p) => self.profile.page = ["", "quests", "fame", "stats"].iter().position(|x| *x == p).unwrap_or(0),
             ("Battles", p) if p.starts_with("visit:") => {
                 // a dungeon visit under Battles > Dungeons
                 self.battles.page = 0;

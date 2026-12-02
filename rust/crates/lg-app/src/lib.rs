@@ -16,6 +16,7 @@ pub mod drop_log;
 pub mod dungeon_visits;
 pub mod environment;
 pub mod exalt_store;
+pub mod fame_bonus;
 pub mod files;
 pub mod friends;
 pub mod gson;
