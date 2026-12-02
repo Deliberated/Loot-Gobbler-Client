@@ -383,8 +383,8 @@ impl Icons {
     ///   darkest to brightest as its own.
     ///
     /// The plain look where the character has no mask or the armor no sprite.
-    /// `solid_top`: a masked face (a ninja's hood): from the clothing's top down to the eyes' row all in the armor's
-    /// main colour, the skin around the eyes too; the eyes where they are, in the armor's brightest colourful colour.
+    /// `solid_top`: a masked face (a ninja's hood): from the clothing's top down to the eyes' row in the armor's main
+    /// colour and its shadows (no brighter colours), the skin around the eyes too; the eyes where they are, in the armor's brightest colourful colour.
     pub fn dressed(
         &mut self,
         ctx: &egui::Context,
@@ -492,7 +492,20 @@ impl Icons {
                     if m[0] == 0 && m[1] == 0 && dark(p) && Some(y) == eye_row {
                         [eye_colour[0], eye_colour[1], eye_colour[2], p[3]]
                     } else {
-                        [fill[0], fill[1], fill[2], p[3]]
+                        // the armor's texture as on the body, but only its shadows: a pixel brighter than the main
+                        // colour is the main colour
+                        let ip = laid(&item, cloth_b, armor_b, x, y);
+                        let lum = |c: [u8; 4]| u32::from(c[0]) * 3 + u32::from(c[1]) * 6 + u32::from(c[2]);
+                        let t = if !coloured(ip) && ip[3] >= 128 {
+                            shade(fill, 255, 170) // its outline there: a shadow of the main colour
+                        } else if coloured(ip) && lum(ip) <= lum(fill) {
+                            ip
+                        } else if coloured(ip) && lum(ip) > lum(fill) + 150 {
+                            shade(fill, 255, 205) // a bright spot there: a soft shadow instead
+                        } else {
+                            fill
+                        };
+                        [t[0], t[1], t[2], p[3]]
                     }
                 } else if m[0] > 0 {
                     let ip = laid(&item, cloth_b, armor_b, x, y);

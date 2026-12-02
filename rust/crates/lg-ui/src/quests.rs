@@ -19,9 +19,10 @@ use std::sync::OnceLock;
 
 const CLAIMABLE: Color32 = Color32::from_rgb(0xF2, 0xC2, 0x30);
 /// Each tracked mission's colour (in the order tracked): its frame, and the arrows from what it needs first.
+/// (No gold: a full gold frame is a mission done.)
 const LANES: [Color32; 6] = [
-    Color32::from_rgb(0xE5, 0xB2, 0x3A),
     Color32::from_rgb(0x3F, 0xC4, 0xD6),
+    Color32::from_rgb(0x5A, 0x8C, 0xF0),
     Color32::from_rgb(0xE0, 0x67, 0x9C),
     Color32::from_rgb(0x7F, 0xD0, 0x5A),
     Color32::from_rgb(0xF0, 0x8A, 0x3A),
@@ -856,14 +857,15 @@ fn mission_row(
     } else if resp.hovered() {
         painter.rect_filled(r, 8.0, p.ink.gamma_multiply(0.04));
     }
+    // done (to claim): a full gold line; tracked: dashed, in its chain's colour
     if v.status == Status::Claimable {
         painter.rect_stroke(r, 8.0, Stroke::new(2.0, CLAIMABLE), StrokeKind::Inside);
     } else if needed {
-        painter.rect_stroke(
-            r,
+        dashed_frame(
+            &painter,
+            r.shrink(1.0),
             8.0,
-            Stroke::new(if goal { 2.0 } else { 1.0 }, tc.gamma_multiply(if goal { 1.0 } else { 0.6 })),
-            StrokeKind::Inside,
+            Stroke::new(if goal { 2.0 } else { 1.5 }, tc.gamma_multiply(if goal { 1.0 } else { 0.75 })),
         );
     }
     if needed {
@@ -1104,4 +1106,24 @@ fn lane_arrow(painter: &egui::Painter, x0: f32, lx: f32, from_y: f32, to_y: f32,
         color,
         Stroke::NONE,
     ));
+}
+
+/// A rounded frame in dashes.
+fn dashed_frame(painter: &egui::Painter, r: Rect, radius: f32, stroke: Stroke) {
+    let mut pts: Vec<Pos2> = Vec::new();
+    // the corners' quarter circles, clockwise from the top left, joined by the straight sides
+    let corners = [
+        (pos2(r.left() + radius, r.top() + radius), std::f32::consts::PI),
+        (pos2(r.right() - radius, r.top() + radius), 1.5 * std::f32::consts::PI),
+        (pos2(r.right() - radius, r.bottom() - radius), 0.0),
+        (pos2(r.left() + radius, r.bottom() - radius), 0.5 * std::f32::consts::PI),
+    ];
+    for (c, from) in corners {
+        for i in 0..=6 {
+            let a = from + i as f32 / 6.0 * std::f32::consts::FRAC_PI_2;
+            pts.push(pos2(c.x + radius * a.cos(), c.y + radius * a.sin()));
+        }
+    }
+    pts.push(pts[0]);
+    painter.extend(egui::Shape::dashed_line(&pts, stroke, 7.0, 5.0));
 }

@@ -83,9 +83,11 @@ pub struct Choice {
     /// Each option: the dungeon, the runs left, the runs asked.
     pub options: Vec<(String, i32, i32)>,
     pub picked: Vec<String>,
-    /// Those shown on the route (the one in front first): the picked ones (else the one the route takes), and any
-    /// other as far along as they are.
+    /// Those shown on the route (the picked ones first, the one with fewest runs left in front): the picked ones (else the one the route takes), and
+    /// any other begun as far along as the least of them.
     pub shown: Vec<String>,
+    /// Of those, the picked ones (else the one the route takes); the rest show greyed.
+    pub base: Vec<String>,
 }
 
 /// A dungeon to run in a step.
@@ -438,33 +440,30 @@ fn step(
         } else {
             options.iter().filter(|(o, _)| picked.contains(&o.0)).collect()
         };
+        // the others as far along as the least of these (and begun) show too
         let progress = |(o, asked): &(Pick, i32)| asked - o.1;
-        let ahead = base.iter().map(|o| progress(o)).max().unwrap_or(0);
-        let mut shown: Vec<&(Pick, i32)> =
-            options.iter().filter(|o| base.iter().any(|b| b.0.0 == o.0.0) || (progress(o) > 0 && progress(o) >= ahead)).collect();
-        shown.sort_by_key(|(o, _)| o.1);
-        let Some(front) = shown.first().map(|x| x.0.0.clone()) else { continue };
+        let least = base.iter().map(|o| progress(o)).min().unwrap_or(0);
+        let in_base = |o: &(Pick, i32)| base.iter().any(|b| b.0.0 == o.0.0);
+        let mut shown: Vec<&(Pick, i32)> = options.iter().filter(|o| in_base(o) || (progress(o) > 0 && progress(o) >= least)).collect();
+        // the picked first (the one with fewest runs left in front: its runs count), then the others
+        shown.sort_by_key(|o| (!in_base(o), o.0.1));
+        let Some(((front, n, under), _)) = shown.first().map(|x| (*x).clone()) else { continue };
         let choice = Choice {
             id,
             options: options.iter().map(|((o, left, _), asked)| (o.clone(), *left, *asked)).collect(),
             picked,
             shown: shown.iter().map(|(o, _)| o.0.clone()).collect(),
+            base: base.iter().map(|(o, _)| o.0.clone()).collect(),
         };
-        // each shown dungeon a box of its own; beside the one in front, the others are "or"
-        for ((d, n, under), _) in shown.iter().map(|x| (*x).clone()) {
-            let new = !need.contains_key(&d);
-            add(&mut need, &d, n, &mname, under);
-            if let Some(e) = need.get_mut(&d) {
-                for (o, _) in &options {
-                    if !choice.shown.contains(&o.0) && !e.instead_of.contains(&o.0) {
-                        e.instead_of.push(o.0.clone());
-                    }
-                }
-                e.choice = Some(choice.clone());
-                if new && d != front {
-                    e.alt_of = Some(front.clone());
+        // one box: the dungeon furthest along in front, the others shown in it
+        add(&mut need, &front, n, &mname, under);
+        if let Some(e) = need.get_mut(&front) {
+            for (o, _) in &options {
+                if !choice.shown.contains(&o.0) && !e.instead_of.contains(&o.0) {
+                    e.instead_of.push(o.0.clone());
                 }
             }
+            e.choice = Some(choice);
         }
     }
     // what the difficulties still lack: a dungeon of that difficulty (one the step runs anyway, else the first of

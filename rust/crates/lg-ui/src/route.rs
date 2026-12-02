@@ -17,6 +17,8 @@ const NODE_H: f32 = 50.0;
 const SMALL_H: f32 = 28.0;
 const NODE_GAP: f32 = 8.0;
 const ICON: f32 = 30.0;
+/// A row of a one-of-several box: a dungeon shown in it.
+const CHOICE_ROW: f32 = 34.0;
 const CAPTION: f32 = 17.0;
 const CLAIM: Color32 = Color32::from_rgb(0xF2, 0xC2, 0x30);
 
@@ -32,6 +34,10 @@ enum Node<'a> {
 impl Node<'_> {
     fn height(&self) -> f32 {
         match self {
+            // one of several: a row for each dungeon shown
+            Node::Dungeon(d) if d.choice.as_ref().is_some_and(|c| c.shown.len() > 1) => {
+                d.choice.as_ref().map_or(NODE_H, |c| (c.shown.len() as f32 * CHOICE_ROW + 10.0).max(NODE_H))
+            }
             Node::Dungeon(_) | Node::Any(..) | Node::Goal(..) => NODE_H,
             Node::Text(..) => SMALL_H,
         }
@@ -316,20 +322,16 @@ fn dungeon_node(
     choices_value: &str,
 ) {
     boxed(painter, p, r, col == 0);
+    if d.choice.as_ref().is_some_and(|c| c.shown.len() > 1) {
+        choice_node(ui, painter, p, data, icons, r, d, col, choices_value);
+        return;
+    }
     let x = r.left() + 10.0;
     let ir = Rect::from_center_size(pos2(x + ICON / 2.0, r.center().y), vec2(ICON, ICON));
     // a stack of the dungeons it could be: for "any dungeon of a difficulty" every one of that difficulty (the hardest
     // first), for "one of these" its options (picked ones in gold, a click picks); on hover they fold open above it
     let entries: Vec<Entry> = if let Some(c) = &d.choice {
-        c.options
-            .iter()
-            .map(|(n, left, asked)| Entry {
-                name: n.clone(),
-                note: format!("{}/{}", asked - left, asked),
-                picked: c.picked.contains(n),
-                on: c.shown.contains(n),
-            })
-            .collect()
+        choice_entries(c)
     } else if let Some((lo, hi)) = d.fills.first() {
         let rating = |n: &str| data.difficulty.get(n).copied().unwrap_or(0.0);
         let mut all: Vec<&String> = pool.iter().filter(|n| rating(n) >= lo - 1e-9 && rating(n) <= hi + 1e-9).collect();
@@ -411,6 +413,81 @@ fn dungeon_node(
     // (the stack has its own panel: the tip is for the rest of the box)
     let tip_r = if stacked { Rect::from_min_max(pos2(ir.right() + 6.0, r.top()), r.max) } else { r };
     widgets::tip(ui, tip_r, ("route-dungeon", col, d.name.as_str()), &tip);
+}
+
+/// The entries of a one-of-several's panel: every option with your progress, the picked ones gold, those shown on the
+/// route bright.
+fn choice_entries(c: &quest_route::Choice) -> Vec<Entry> {
+    c.options
+        .iter()
+        .map(|(n, left, asked)| Entry {
+            name: n.clone(),
+            note: format!("{}/{}", asked - left, asked),
+            picked: c.picked.contains(n),
+            on: c.shown.contains(n),
+        })
+        .collect()
+}
+
+/// One of several dungeons will do, more than one shown: one box, a row for each (the picked ones, else the route's,
+/// then greyed any other as far along), its portal, name and your progress; the column of portals opens every option
+/// to pick from.
+#[allow(clippy::too_many_arguments)]
+fn choice_node(
+    ui: &Ui,
+    painter: &egui::Painter,
+    p: &Palette,
+    data: &lg_gamedata::GameData,
+    icons: &mut Icons,
+    r: Rect,
+    d: &RouteDungeon,
+    col: usize,
+    choices_value: &str,
+) {
+    let Some(c) = &d.choice else { return };
+    let x = r.left() + 10.0;
+    let top = r.top() + 5.0;
+    let column = Rect::from_min_size(pos2(x - 4.0, top), vec2(ICON + 8.0, c.shown.len() as f32 * CHOICE_ROW));
+    let tx = x + ICON + 8.0;
+    for (k, name) in c.shown.iter().enumerate() {
+        let y = top + k as f32 * CHOICE_ROW;
+        let mid = y + CHOICE_ROW / 2.0;
+        let greyed = !c.base.contains(name);
+        if let Some(t) = data.dungeons.portal_by_name.get(name).and_then(|id| icons.object(ui.ctx(), data, *id, ICON as u32)) {
+            let ir = Rect::from_center_size(pos2(x + ICON / 2.0, mid), vec2(ICON - 2.0, ICON - 2.0) * crate::icons::portal_scale(name));
+            painter.image(t.id(), ir, crate::detail::uv(), if greyed { Color32::from_gray(120) } else { Color32::WHITE });
+        }
+        let (left, asked) = c.options.iter().find(|(n, ..)| n == name).map_or((0, 0), |(_, l, a)| (*l, *a));
+        let f = text(15.0);
+        let prog = format!("{}/{}", asked - left, asked);
+        let pw = jtext::width(painter, &prog, &crate::theme::head(15.0));
+        jtext::draw(
+            painter,
+            pos2(tx, mid),
+            Align2::LEFT_CENTER,
+            &widgets::fit(painter, name, &f, COL_W - ICON - 30.0 - pw),
+            &f,
+            if greyed { fixed::MUTED } else { p.ink },
+        );
+        jtext::draw(
+            painter,
+            pos2(r.right() - 10.0, mid),
+            Align2::RIGHT_CENTER,
+            &prog,
+            &crate::theme::head(15.0),
+            if greyed { fixed::MUTED } else { p.gold },
+        );
+    }
+    let panel_open = stack_panel(ui, p, data, icons, column, d, &choice_entries(c), col, choices_value);
+    let rest = Rect::from_min_max(pos2(column.right() + 2.0, r.top()), r.max);
+    if !panel_open {
+        open_mission(ui, rest, ("route-open", col, d.name.as_str()), d.keys.first().map(String::as_str));
+    }
+    let mut tip = format!("Any one of these will do: {}", d.missions.join(", "));
+    tip += "
+Hover the portals to pick the ones to focus on
+Click: the mission it is for";
+    widgets::tip(ui, rest, ("route-dungeon", col, d.name.as_str()), &tip);
 }
 
 /// A stack's dungeons folded open above it while the mouse is on it (as the fame graph's stacks open): their portals
