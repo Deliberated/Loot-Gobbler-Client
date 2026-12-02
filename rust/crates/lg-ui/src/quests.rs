@@ -374,6 +374,18 @@ impl QuestsView {
             })
             .collect();
         let clicked: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
+        // "Mark current": the missions listed that you can do now (nothing needed first any more)
+        let mark_value = c.props.get(lg_app::quest_route::MARK_KEY).unwrap_or("").to_string();
+        let marked = lg_app::quest_route::remembered(&mark_value).is_some();
+        let current: Vec<String> = views
+            .iter()
+            .filter(|(s, _)| !self.hidden.contains(&format!("season:{}", s.id)))
+            .flat_map(|(_, l)| l.iter())
+            .filter(|v| v.status == Status::InProgress)
+            .filter(|v| self.all_missions || (for_you(v.mission).is_none() && open_for_focus(v)))
+            .map(|v| format!("{}:{}", v.season.id, v.mission.id))
+            .collect();
+        let mark_clicked = std::cell::Cell::new(false);
         let all = std::cell::Cell::new(self.all_missions);
         let refresh = std::cell::Cell::new(false);
         // a mission to show: its season's missions listed, all of them (it may not be for this character)
@@ -503,6 +515,33 @@ impl QuestsView {
                     y += ART_H + 4.0 + jtext::height(&painter, &sm) + 12.0;
                     painter.rect_filled(Rect::from_min_size(pos2(top.x, y), vec2(w, 2.0)), 0.0, p.gold.gamma_multiply(0.85));
                     y += 2.0 + 16.0;
+                    // "Mark current" above the missions, on their right: tracks all you can do now; off again, the
+                    // selection from before comes back
+                    if !views.is_empty() {
+                        let label = "Mark current";
+                        let bw = jtext::width(&painter, &label.to_uppercase(), &small()) + 40.0;
+                        let br = Rect::from_min_size(pos2(mid + ROW_W / 2.0 - bw, y), vec2(bw, 30.0));
+                        let tip = if marked {
+                            "Back to the missions you tracked before"
+                        } else {
+                            "Track every mission you can do now (nothing needed first); click again for your own selection"
+                        };
+                        let hit = if marked {
+                            let resp = ui.interact(br, ui.scope_id().with("mark-current"), Sense::click());
+                            let bg = if resp.hovered() { p.gold_hover } else { p.gold };
+                            painter.rect(br, 0.0, bg, Stroke::new(1.5, Color32::BLACK), egui::StrokeKind::Inside);
+                            jtext::draw(&painter, br.center(), Align2::CENTER_CENTER, &label.to_uppercase(), &small(), p.on_accent);
+                            resp.on_hover_text(tip).clicked()
+                        } else {
+                            let hit = crate::inventory::button(ui, &p, br, label, false, "mark-current");
+                            ui.interact(br, ui.scope_id().with("mark-current-tip"), Sense::hover()).on_hover_text(tip);
+                            hit
+                        };
+                        if hit {
+                            mark_clicked.set(true);
+                        }
+                        y += 30.0 + 14.0;
+                    }
                     if views.is_empty() {
                         let t = "The battle pass missions load when you log in to the game (enter the Nexus or your vault).";
                         jtext::draw(&painter, pos2(mid, y), Align2::CENTER_TOP, t, &sm, fixed::MUTED);
@@ -660,6 +699,19 @@ impl QuestsView {
         }
         if self.focus.as_ref().is_some_and(|(_, at, _)| time - at > 3.0) {
             self.focus = None;
+        }
+        if mark_clicked.get() {
+            match lg_app::quest_route::remembered(&mark_value) {
+                Some(before) => {
+                    c.set(lg_app::quest_route::KEY, before);
+                    c.set(lg_app::quest_route::MARK_KEY, "");
+                }
+                None => {
+                    let (v, mark) = lg_app::quest_route::mark_current(&track_value, &current);
+                    c.set(lg_app::quest_route::KEY, &v);
+                    c.set(lg_app::quest_route::MARK_KEY, &mark);
+                }
+            }
         }
         if let Some(k) = clicked.into_inner() {
             c.set(lg_app::quest_route::KEY, &lg_app::quest_route::toggled(&track_value, &k));

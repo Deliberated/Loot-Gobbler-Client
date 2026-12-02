@@ -42,6 +42,28 @@ pub fn toggled(value: &str, key: &str) -> String {
     g.iter().map(|(k, c)| format!("{k}@{c}")).collect::<Vec<_>>().join(",")
 }
 
+/// The setting remembering the tracked missions from before "Mark current" was switched on (its value after a "=",
+/// so an empty selection is remembered too); empty while it is off.
+pub const MARK_KEY: &str = "trackedBeforeMark";
+
+/// The selection remembered by "Mark current" in its setting's value: None while it is off.
+pub fn remembered(mark: &str) -> Option<&str> {
+    mark.strip_prefix('=')
+}
+
+/// "Mark current" switched on: the tracked missions with every mission you can do now added (each new one in a free
+/// colour), and the setting remembering the selection from before.
+pub fn mark_current(value: &str, current: &[String]) -> (String, String) {
+    let have = goals(value);
+    let mut v = value.to_string();
+    for k in current {
+        if !have.contains(k) {
+            v = toggled(&v, k);
+        }
+    }
+    (v, format!("={value}"))
+}
+
 /// The setting holding the dungeons picked to focus on where an objective lets one of several do:
 /// "season:mission#objective=Dungeon|Dungeon;...".
 pub const CHOICES_KEY: &str = "trackedChoices";
@@ -192,6 +214,20 @@ mod tests {
     use super::*;
     use crate::missions::{Cond, Mission, Season};
     use lg_world::json::Json;
+
+    #[test]
+    fn marks_the_current_missions_and_remembers_the_selection() {
+        let current = vec!["1:2".to_string(), "1:5".to_string()];
+        let (v, mark) = mark_current("1:5@0,1:9@2", &current);
+        // the tracked ones keep their colours; the new one takes the first free colour
+        assert_eq!(v, "1:5@0,1:9@2,1:2@1");
+        assert_eq!(remembered(&mark), Some("1:5@0,1:9@2"));
+        // nothing tracked before: an empty selection is remembered, not "off"
+        let (v, mark) = mark_current("", &current);
+        assert_eq!(v, "1:2@0,1:5@1");
+        assert_eq!(remembered(&mark), Some(""));
+        assert_eq!(remembered(""), None);
+    }
 
     fn cond(kind: i32, target: &str, amount: i32) -> Option<Cond> {
         Some(Cond { kind, target: Some(Json::String(target.into())), amount, time: None })
