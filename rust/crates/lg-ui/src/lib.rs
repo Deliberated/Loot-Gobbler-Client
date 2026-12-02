@@ -32,6 +32,7 @@ pub mod profile;
 pub mod profile_guild;
 pub mod quest_map;
 pub mod quests;
+pub mod route;
 pub mod scenery;
 pub mod server;
 pub mod settings;

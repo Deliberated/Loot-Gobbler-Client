@@ -54,6 +54,9 @@ pub enum Event {
     },
     /// The map you are in was told by its enemies (Java `guessMap`): it is in `map` now.
     Guessed,
+    /// A map told by its enemies was the Nexus after all (holiday decorations it shares with a dungeon): the
+    /// visit begun for the dungeon is no visit.
+    GuessCorrected,
     /// Started in the middle of a map: your character was found, this object (Java `foundYourself`).
     FoundYou(i32),
     /// A new map (Java `setNewRealm`): the vault or not, and its name as the app shows it (`LootEvents.mapName`).
@@ -807,6 +810,18 @@ impl World {
     /// Java `guessMap`: one more enemy came into view while the map is unknown; enough of one dungeon's and it is
     /// that one.
     fn guess_map(&mut self, object_type: i32) {
+        // something only a Nexus has: the Nexus, even when its holiday decorations (some a dungeon's too) were
+        // taken for that dungeon a moment ago
+        if self.data.dungeons.nexus_objects.contains(&object_type) {
+            if self.map.as_ref().is_some_and(|m| m.name == "Nexus") {
+                return;
+            }
+            let corrected = self.map_guessed;
+            self.map_guessed = true;
+            self.map = Some(Map { name: "Nexus".into(), display_name: "Nexus".into(), width: 0, height: 0, seed: -1 });
+            self.events.push(if corrected { Event::GuessCorrected } else { Event::Guessed });
+            return;
+        }
         if self.map_guessed {
             return;
         }

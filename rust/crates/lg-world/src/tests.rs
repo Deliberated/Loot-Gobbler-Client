@@ -195,6 +195,27 @@ fn the_map_is_guessed_from_its_enemies() {
 }
 
 #[test]
+fn the_holiday_nexus_is_no_dungeon() {
+    let mut d = GameData::default();
+    d.dungeons.enemies =
+        [(1, "Santa Workshop"), (2, "Santa Workshop"), (3, "Santa Workshop")].into_iter().map(|(t, n)| (t, n.to_string())).collect();
+    d.dungeons.nexus_objects = [7].into_iter().collect();
+    let seen = |id, t: u16| NewObject { object_type: t, status: status(id, pos(0.0, 0.0), vec![]) };
+    // three of the workshop's enemies first: taken for it; then the Nexus' own decoration corrects it
+    let mut w = World::new(d.clone());
+    w.packet(&update(vec![seen(1, 1), seen(2, 2), seen(3, 3)], vec![])).unwrap();
+    assert_eq!(w.map.as_ref().unwrap().name, "Santa Workshop");
+    w.events.clear();
+    w.packet(&update(vec![seen(4, 7)], vec![])).unwrap();
+    assert_eq!(w.map.as_ref().unwrap().name, "Nexus");
+    assert!(w.events.iter().any(|e| matches!(e, crate::Event::GuessCorrected)));
+    // the decoration first: the Nexus, and no dungeon after
+    let mut w = World::new(d);
+    w.packet(&update(vec![seen(4, 7), seen(1, 1), seen(2, 2), seen(3, 3)], vec![])).unwrap();
+    assert_eq!(w.map.as_ref().unwrap().name, "Nexus");
+}
+
+#[test]
 fn six_bit_strings_as_java() {
     assert_eq!(six_bit_bytes("AQID").unwrap(), [1, 2, 3]);
     assert_eq!(six_bit_bytes("AQI=").unwrap(), [1, 2]);

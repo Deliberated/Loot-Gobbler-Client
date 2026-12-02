@@ -222,6 +222,25 @@ impl Mission {
     }
 }
 
+/// Java's `String.hashCode`, as `season-art` names its files.
+fn java_hash(s: &str) -> i32 {
+    s.encode_utf16().fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(i32::from(c)))
+}
+
+/// The folder the battle passes' pictures are kept in (in the app's folder).
+pub const ART_DIR: &str = "season-art";
+
+impl Season {
+    /// Its picture: where the game keeps it, and the file it is kept as in `season-art` ("55-4857da2e.jpg", as the
+    /// Java app names them).
+    pub fn art(&self) -> Option<(String, String)> {
+        let url = self.game_data.as_ref()?.get("backgroundSprite")?.as_string().ok().filter(|u| u.starts_with("https://"))?;
+        let ext = if url.to_lowercase().ends_with(".png") { "png" } else { "jpg" };
+        let name = format!("{}-{:x}.{ext}", self.id, java_hash(&url) as u32);
+        Some((url, name))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Season {
     pub id: i32,

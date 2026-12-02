@@ -44,6 +44,8 @@ pub struct Gui {
     net: crate::net::Net,
     /// The latest saved run as last seen (a new one may clear a quest map stage).
     seen_run: Option<i64>,
+    /// The missions' fetch whose battle pass pictures were looked for (-1: none yet).
+    art_for: i64,
     /// The update checks (none with --offline), and when the restart into a new version began.
     updater: Option<lg_net::updater::Updater>,
     restarting: Option<std::time::Instant>,
@@ -79,6 +81,7 @@ impl Gui {
             frames: 0,
             net: Default::default(),
             seen_run: None,
+            art_for: -1,
             updater: updates.then(|| lg_net::updater::Updater::new(env!("CARGO_PKG_VERSION"))),
             restarting: None,
             notes: None,
@@ -540,6 +543,13 @@ impl Gui {
             self.app.server.profile_guild.stale = true; // your run or drops reached the server
         }
         // a run of yours ended: the quest map may move on; your run on the server: what it made of it
+        // the battle passes' pictures not there yet: downloaded
+        if self.app.missions.fetched != self.art_for {
+            self.art_for = self.app.missions.fetched;
+            if let Some(defs) = &self.app.missions.defs {
+                lg_net::season_art(&self.own, defs);
+            }
+        }
         let latest = self.app.dps_history.runs.first().map(|r| r.start);
         if latest != self.seen_run {
             self.seen_run = latest;

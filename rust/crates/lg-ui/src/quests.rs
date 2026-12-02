@@ -5,8 +5,8 @@
 //! swoosh gathering several objectives) to the rewards: items, choices side by side with gold dividers in as many
 //! lines as the objectives are tall, the battle pass points (BXP) below.
 //!
-//! Not yet: Java's dotted arrows from the missions a locked one needs, and downloading a new battle pass's picture
-//! (they are read from `season-art`, where the Java app keeps them).
+//! A click on a mission tracks it (and what it needs first): the Overview shows the way there. Not yet: Java's dotted
+//! arrows from the missions a locked one needs.
 
 use crate::jtext;
 use crate::profile::{Ctx, num};
@@ -76,26 +76,23 @@ fn ago(ms: i64, now: i64) -> String {
     if s < 60 { "just now".into() } else { format!("{} ago", span(s)) }
 }
 
-/// Java's `String.hashCode`, as `season-art` names its files.
-fn java_hash(s: &str) -> i32 {
-    s.encode_utf16().fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(i32::from(c)))
-}
-
-/// A battle pass's picture from `season-art` (as the Java app keeps them), loaded once.
+/// A battle pass's picture from `season-art` (the app downloads a new one by itself), loaded once; while it is not
+/// there yet, looked for again every few seconds.
 fn art(ctx: &egui::Context, s: &lg_app::missions::Season) -> Option<egui::TextureHandle> {
-    let url = s.game_data.as_ref()?.get("backgroundSprite")?.as_string().ok().filter(|u| u.starts_with("https://"))?;
-    let ext = if url.to_lowercase().ends_with(".png") { "png" } else { "jpg" };
-    let name = format!("{}-{:x}.{ext}", s.id, java_hash(&url) as u32);
+    let (_, name) = s.art()?;
     let id = egui::Id::unique(("lg-season-art", name.as_str()));
-    if let Some(t) = ctx.data(|d| d.get_temp::<Option<egui::TextureHandle>>(id)) {
-        return t;
+    let now = ctx.input(|i| i.time);
+    match ctx.data(|d| d.get_temp::<(Option<egui::TextureHandle>, f64)>(id)) {
+        Some((Some(t), _)) => return Some(t),
+        Some((None, at)) if now - at < 3.0 => return None,
+        _ => {}
     }
-    let tex = FOLDER.get().and_then(|dir| std::fs::read(dir.join("season-art").join(&name)).ok()).and_then(|bytes| {
+    let tex = FOLDER.get().and_then(|dir| std::fs::read(dir.join(lg_app::missions::ART_DIR).join(&name)).ok()).and_then(|bytes| {
         let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
         let size = [img.width() as usize, img.height() as usize];
         Some(ctx.load_texture(name.clone(), egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()), egui::TextureOptions::LINEAR))
     });
-    ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
+    ctx.data_mut(|d| d.insert_temp(id, (tex.clone(), now)));
     tex
 }
 
@@ -312,6 +309,15 @@ impl QuestsView {
             .map(|s| s.iter().map(|t| lg_gamedata::items::slot_name(*t).to_string()).collect())
             .unwrap_or_default();
         let for_you = |m: &Mission| character.and_then(|ch| m.for_you(ch.seasonal, ch.crucible, &slot_names));
+        // the missions you track, and those they need first
+        let track_value = c.props.get(lg_app::quest_route::KEY).unwrap_or("").to_string();
+        let goals = lg_app::quest_route::goals(&track_value);
+        let needed = lg_app::quest_route::needed(&app.missions, &goals, now_s);
+        let track_of = |v: &View| {
+            let k = format!("{}:{}", v.season.id, v.mission.id);
+            (goals.contains(&k), needed.contains(&k))
+        };
+        let clicked: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
         let all = std::cell::Cell::new(self.all_missions);
         let refresh = std::cell::Cell::new(false);
         let hidden = &mut self.hidden;
@@ -447,8 +453,15 @@ impl QuestsView {
                     rest.sort_by(order);
                     let x0 = (mid - ROW_W / 2.0).max(top.x);
                     let mut rows = 0;
+                    let row = |ui: &Ui, icons: &mut crate::icons::Icons, v: &View, y: f32| -> f32 {
+                        let (h, click) = mission_row(ui, &p, icons, app, v, for_you(v.mission), track_of(v), pos2(x0, y));
+                        if click {
+                            *clicked.borrow_mut() = Some(format!("{}:{}", v.season.id, v.mission.id));
+                        }
+                        h
+                    };
                     for v in &claimable {
-                        y += mission_row(ui, &p, icons, app, v, for_you(v.mission), pos2(x0, y)) + ROW_GAP;
+                        y += row(ui, icons, v, y) + ROW_GAP;
                         rows += 1;
                     }
                     if !hidden.contains(TINKERER_KEY) {
@@ -458,7 +471,7 @@ impl QuestsView {
                         }
                     }
                     for v in &rest {
-                        y += mission_row(ui, &p, icons, app, v, for_you(v.mission), pos2(x0, y)) + ROW_GAP;
+                        y += row(ui, icons, v, y) + ROW_GAP;
                         rows += 1;
                     }
                     if rows == 0 && !views.is_empty() {
@@ -470,6 +483,9 @@ impl QuestsView {
             },
         );
         self.all_missions = all.get();
+        if let Some(k) = clicked.into_inner() {
+            c.set(lg_app::quest_route::KEY, &lg_app::quest_route::toggled(&track_value, &k));
+        }
         if refresh.get() {
             c.asks.push(crate::window::Ask::RefreshMissions);
         }
@@ -615,8 +631,9 @@ fn mission_row(
     app: &lg_app::App,
     v: &View,
     not_for_you: Option<String>,
+    (goal, needed): (bool, bool),
     at: Pos2,
-) -> f32 {
+) -> (f32, bool) {
     let painter = ui.painter().clone();
     let m = v.mission;
     let faded = matches!(v.status, Status::Claimed | Status::Cooldown | Status::Locked) || not_for_you.is_some();
@@ -625,8 +642,33 @@ fn mission_row(
     let name_lines = 2 + usize::from(not_for_you.is_some());
     let h = goals_height(&list).max(rewards_height(&rw)).max(name_lines as f32 * LINE_H + 4.0).max(36.0) + 12.0;
     let r = Rect::from_min_size(at, vec2(ROW_W, h));
+    // a click tracks it and every mission it needs first (the Overview shows the way); again: no longer
+    let resp = ui
+        .interact(r, ui.scope_id().with(("track", v.season.id, m.id)), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(if goal {
+            "Tracked: the Overview shows the dungeons on the way to it. Click to stop tracking it"
+        } else {
+            "Click to track it: it and every mission it needs first, with the dungeons on the way on the Overview"
+        });
+    if goal || needed {
+        painter.rect_filled(r, 8.0, p.gold.gamma_multiply(if goal { 0.10 } else { 0.05 }));
+    } else if resp.hovered() {
+        painter.rect_filled(r, 8.0, p.ink.gamma_multiply(0.04));
+    }
     if v.status == Status::Claimable {
         painter.rect_stroke(r, 8.0, Stroke::new(2.0, CLAIMABLE), StrokeKind::Inside);
+    } else if goal || needed {
+        painter.rect_stroke(
+            r,
+            8.0,
+            Stroke::new(if goal { 2.0 } else { 1.0 }, p.gold.gamma_multiply(if goal { 1.0 } else { 0.6 })),
+            StrokeKind::Inside,
+        );
+    }
+    if goal || needed {
+        let t = if goal { "★ TRACKED" } else { "NEEDED FIRST" };
+        jtext::draw(&painter, pos2(r.right() - 10.0, r.top() + 5.0), Align2::RIGHT_TOP, t, &crate::theme::head(12.0), p.gold);
     }
     let cy = r.center().y;
     let mut x = r.left() + 8.0;
@@ -746,7 +788,7 @@ fn mission_row(
         let tr = jtext::draw(&painter, pos2(rx, ry + 2.0), Align2::LEFT_TOP, &t, &sm, if faded { fixed::MUTED } else { p.gold });
         widgets::tip(ui, tr, ("bxp", m.id, v.season.id), "Battle pass points");
     }
-    h
+    (h, resp.clicked())
 }
 
 /// A Tinkerer quest (Java `tinkererRow`): what to hand in, and what you get; gives its height.

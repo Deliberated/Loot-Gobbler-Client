@@ -243,6 +243,9 @@ impl Profile {
             ],
         );
         ui.add_space(20.0);
+        // the way to the missions you track
+        crate::route::section(ui, &p, app, &mut *c.icons, props, now, &mut *c.asks);
+        ui.add_space(20.0);
         heading(ui, &p, "Last 24 hours");
         ui.add_space(8.0);
         today_tiles(ui, &p, app, &runs, &drops, now, since);

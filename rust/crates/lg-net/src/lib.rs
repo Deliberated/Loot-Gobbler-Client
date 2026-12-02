@@ -40,6 +40,37 @@ impl Online {
     }
 }
 
+/// The battle passes' pictures missing from `<dir>/season-art`, downloaded on a thread of their own (from the
+/// game's public picture store; a picture that fails is tried again the next time the missions come).
+pub fn season_art(dir: &std::path::Path, seasons: &[lg_app::missions::Season]) {
+    let folder = dir.join(lg_app::missions::ART_DIR);
+    let missing: Vec<(String, std::path::PathBuf)> =
+        seasons.iter().filter_map(|s| s.art()).map(|(url, name)| (url, folder.join(name))).filter(|(_, f)| !f.exists()).collect();
+    if missing.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(60)).build();
+        let _ = std::fs::create_dir_all(&folder);
+        for (url, file) in missing {
+            let got = agent.get(&url).call().ok().and_then(|r| {
+                let mut b = Vec::new();
+                std::io::Read::read_to_end(&mut std::io::Read::take(r.into_reader(), 20 << 20), &mut b).ok().map(|_| b)
+            });
+            match got {
+                Some(b) if !b.is_empty() => {
+                    // as a whole: a temporary file moved into place
+                    let tmp = file.with_extension("part");
+                    if std::fs::write(&tmp, &b).and_then(|_| std::fs::rename(&tmp, &file)).is_ok() {
+                        lg_app::applog::line("app", &format!("battle pass picture downloaded: {}", file.display()));
+                    }
+                }
+                _ => lg_app::applog::err(&format!("battle pass picture not downloaded: {url}")),
+            }
+        }
+    });
+}
+
 /// The parameters Java sends, as the query and as the body.
 pub fn params(token: &str, extra: &str) -> String {
     format!("do_login=true&accessToken={}&game_net=Unity&play_platform=Unity&game_net_user_id{extra}", url_encode(token))

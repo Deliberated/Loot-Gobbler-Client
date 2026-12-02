@@ -16,6 +16,8 @@ pub struct Dungeons {
     pub modifier_by_name: HashMap<String, i32>,
     /// Enemy type -> the one dungeon it belongs to by the game's files.
     pub enemies: HashMap<i32, String>,
+    /// The objects only a Nexus has (its holiday and event looks included): seeing one, you are in the Nexus.
+    pub nexus_objects: HashSet<i32>,
 }
 
 /// Java `Integer.decode`.
@@ -64,6 +66,7 @@ impl Dungeons {
             problems.push(e);
         }
         d.all_portals(xml_dir);
+        d.nexus_objects(xml_dir);
         if let Err(e) = d.game_file_enemies(xml_dir) {
             problems.push(e);
         }
@@ -142,6 +145,26 @@ impl Dungeons {
         }
         self.portal_by_name.insert("Realm of the Mad God".into(), 1796);
         Ok(())
+    }
+
+    /// The objects of the Nexus' own files (`nexus*.xml`, `xmasNexusObjects.xml`...).
+    fn nexus_objects(&mut self, dir: &Path) {
+        for f in Self::xml_files(dir) {
+            let name = f.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
+            if !name.contains("nexus") {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&f) else { continue };
+            let text = String::from_utf8_lossy(&bytes);
+            let mut rest = text.as_ref();
+            while let Some(i) = rest.find("<Object ") {
+                rest = &rest[i + 8..];
+                let tag = &rest[..rest.find('>').unwrap_or(rest.len())];
+                if let Some(t) = tag.split("type=\"").nth(1).and_then(|t| t.split('"').next()).and_then(decode_int) {
+                    self.nexus_objects.insert(t);
+                }
+            }
+        }
     }
 
     /// The `.xml` files of a folder, in the folder's own order (as Java's `File.listFiles`).

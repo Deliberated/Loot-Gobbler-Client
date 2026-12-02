@@ -38,6 +38,7 @@ pub mod pet_store;
 pub mod players;
 pub mod profile;
 pub mod properties;
+pub mod quest_route;
 pub mod realm_character;
 pub mod resources;
 pub mod same_run;
@@ -608,6 +609,11 @@ impl App {
                 }
                 Event::FoundYou(id) => {
                     crate::applog::line("game", &format!("Started in the middle of a map: found your character ({id})"));
+                }
+                Event::GuessCorrected => {
+                    crate::applog::line("game", "Not a dungeon after all: the Nexus (its holiday decorations)");
+                    self.dungeon_visits.current = None;
+                    self.moonlight.entered("Nexus");
                 }
                 Event::Guessed => {
                     let (data, m) = (self.world.data(), self.world.map.as_ref());

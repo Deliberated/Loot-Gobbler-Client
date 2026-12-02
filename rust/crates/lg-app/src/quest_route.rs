@@ -1,0 +1,389 @@
+//! The way to the missions you track: each goal and every mission it needs first (recursively, its parents' parents
+//! too), in steps as they open one after another. The missions of a step are open at the same time, so one run of a
+//! dungeon counts for all of them: a step's dungeons are run as often as the mission needing the most runs asks.
+//! Where an objective leaves a choice ("any one of"), the dungeon the step runs anyway is taken, else the one with the
+//! fewest runs left; objectives asking for dungeons of a difficulty count the step's dungeons of that difficulty.
+
+use crate::missions::{Missions, Status, View};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+/// The setting holding the tracked missions ("season:mission", comma-separated).
+pub const KEY: &str = "trackedMissions";
+
+/// The tracked missions in a setting's value.
+pub fn goals(value: &str) -> Vec<String> {
+    value.split(',').map(str::trim).filter(|k| !k.is_empty()).map(str::to_string).collect()
+}
+
+/// The value with a mission tracked, or no longer.
+pub fn toggled(value: &str, key: &str) -> String {
+    let mut g = goals(value);
+    if let Some(i) = g.iter().position(|k| k == key) {
+        g.remove(i);
+    } else {
+        g.push(key.to_string());
+    }
+    g.join(",")
+}
+
+/// A dungeon to run in a step.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RouteDungeon {
+    pub name: String,
+    pub runs: i32,
+    /// The missions its runs count for.
+    pub missions: Vec<String>,
+    /// The other dungeons an objective would take instead.
+    pub instead_of: Vec<String>,
+    /// Within this many seconds (an objective with a time limit).
+    pub under: Option<i32>,
+    /// The difficulties it is run for ("any dungeon of difficulty 6-10"), lowest and highest.
+    pub fills: Vec<(f64, f64)>,
+}
+
+/// Dungeons of a difficulty a step needs: how many, and how many of its dungeons count already.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RangeTask {
+    pub low: f64,
+    pub high: f64,
+    pub needed: i32,
+    pub covered: i32,
+    pub mission: String,
+}
+
+/// One step: missions open at the same time, and what they ask.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Step {
+    /// "season:mission", name, whether it is one of the goals.
+    pub missions: Vec<(String, String, bool)>,
+    pub dungeons: Vec<RouteDungeon>,
+    pub ranges: Vec<RangeTask>,
+    /// The rest it asks (kills, realms, experience), as sentences with what is left.
+    pub others: Vec<String>,
+    /// Done and waiting to be claimed.
+    pub to_claim: Vec<String>,
+    /// Its objectives met already, waiting for the missions before it to open.
+    pub ready: Vec<String>,
+    /// Goals done already (claimed).
+    pub finished: Vec<String>,
+}
+
+impl Step {
+    pub fn runs(&self) -> i32 {
+        self.dungeons.iter().map(|d| d.runs).sum::<i32>() + self.ranges.iter().map(|r| (r.needed - r.covered).max(0)).sum::<i32>()
+    }
+}
+
+fn key(v: &View) -> String {
+    format!("{}:{}", v.season.id, v.mission.id)
+}
+
+fn done(v: &View) -> bool {
+    matches!(v.status, Status::Claimed | Status::Cooldown | Status::Claimable)
+}
+
+fn name(v: &View) -> String {
+    v.mission.name.as_deref().unwrap_or("?").replace("(Repeatable)", "").trim().to_string()
+}
+
+/// The missions tracked: the goals and every mission not done yet they need first.
+pub fn needed(missions: &Missions, goal_keys: &[String], now_s: i64) -> BTreeSet<String> {
+    let views = missions.views(now_s);
+    let by: HashMap<String, &View> = views.iter().flat_map(|(_, l)| l.iter()).map(|v| (key(v), v)).collect();
+    let mut out = BTreeSet::new();
+    let mut todo: Vec<String> = goal_keys.to_vec();
+    while let Some(k) = todo.pop() {
+        let Some(v) = by.get(&k) else { continue };
+        if done(v) && !goal_keys.contains(&k) {
+            continue;
+        }
+        if !out.insert(k.clone()) {
+            continue;
+        }
+        for p in v.mission.parents() {
+            todo.push(format!("{}:{p}", v.season.id));
+        }
+    }
+    out
+}
+
+/// "6-10" or "8.5-10" (a single number: that and harder).
+fn range(t: &str) -> (f64, f64) {
+    match t.split_once('-') {
+        Some((a, b)) => (a.trim().parse().unwrap_or(0.0), b.trim().parse().unwrap_or(10.0)),
+        None => (t.trim().parse().unwrap_or(0.0), 10.0),
+    }
+}
+
+/// The steps to the goals; `difficulty`: each dungeon's rating; `pool`: the dungeons an objective asking for any
+/// dungeon of a difficulty may take, the one to take first first (e.g. the most run).
+pub fn route(missions: &Missions, goal_keys: &[String], difficulty: &HashMap<String, f64>, pool: &[String], now_s: i64) -> Vec<Step> {
+    let views = missions.views(now_s);
+    let by: HashMap<String, &View> = views.iter().flat_map(|(_, l)| l.iter()).map(|v| (key(v), v)).collect();
+    let tracked = needed(missions, goal_keys, now_s);
+    // the step a mission opens in: after the last of the missions it waits for
+    let mut level: HashMap<String, usize> = HashMap::new();
+    fn level_of(
+        k: &str,
+        by: &HashMap<String, &View>,
+        tracked: &BTreeSet<String>,
+        memo: &mut HashMap<String, usize>,
+        depth: usize,
+    ) -> usize {
+        if let Some(l) = memo.get(k) {
+            return *l;
+        }
+        let Some(v) = by.get(k) else { return 0 };
+        let mut l = 0;
+        if depth < 64 {
+            for p in v.mission.parents() {
+                let pk = format!("{}:{p}", v.season.id);
+                if tracked.contains(&pk) && by.get(&pk).is_some_and(|pv| !done(pv)) {
+                    l = l.max(level_of(&pk, by, tracked, memo, depth + 1) + 1);
+                }
+            }
+        }
+        memo.insert(k.to_string(), l);
+        l
+    }
+    let mut steps: BTreeMap<usize, Vec<&View>> = BTreeMap::new();
+    for k in &tracked {
+        let l = level_of(k, &by, &tracked, &mut level, 0);
+        if let Some(v) = by.get(k) {
+            steps.entry(l).or_default().push(v);
+        }
+    }
+    steps
+        .into_values()
+        .map(|mut vs| {
+            vs.sort_by_key(|v| (v.season.id, v.mission.id));
+            step(&vs, goal_keys, difficulty, pool)
+        })
+        .collect()
+}
+
+/// A dungeon an objective takes, the runs left, its time limit.
+type Pick = (String, i32, Option<i32>);
+
+/// The step's dungeons of a difficulty (mission, lowest, highest, how many): what the planned dungeons cover, and
+/// how many runs of any such dungeon are left on top. The narrowest range first: its runs count for every wider
+/// range around it too.
+fn range_tasks(
+    need: &BTreeMap<String, RouteDungeon>,
+    ranges: &[(String, f64, f64, i32)],
+    difficulty: &HashMap<String, f64>,
+) -> (Vec<RangeTask>, i32) {
+    let mut order: Vec<&(String, f64, f64, i32)> = ranges.iter().collect();
+    order.sort_by(|a, b| (a.2 - a.1).total_cmp(&(b.2 - b.1)));
+    let within = |r: f64, lo: f64, hi: f64| r >= lo - 1e-9 && r <= hi + 1e-9;
+    let mut generic: Vec<(f64, f64, i32)> = Vec::new();
+    let mut out = Vec::new();
+    for (mname, lo, hi, n) in order {
+        let planned: i32 = need.values().filter(|d| difficulty.get(&d.name).is_some_and(|r| within(*r, *lo, *hi))).map(|d| d.runs).sum();
+        let from_narrower: i32 = generic.iter().filter(|(a, b, _)| *a >= lo - 1e-9 && *b <= hi + 1e-9).map(|g| g.2).sum();
+        let covered = (planned + from_narrower).min(*n);
+        generic.push((*lo, *hi, n - covered));
+        out.push(RangeTask { low: *lo, high: *hi, needed: *n, covered, mission: mname.clone() });
+    }
+    let left = generic.iter().map(|g| g.2).sum();
+    (out, left)
+}
+
+fn step(vs: &[&View], goal_keys: &[String], difficulty: &HashMap<String, f64>, pool: &[String]) -> Step {
+    let mut s = Step::default();
+    let mut need: BTreeMap<String, RouteDungeon> = BTreeMap::new();
+    let mut choices: Vec<(String, Vec<Pick>)> = Vec::new();
+    let mut ranges: Vec<(String, f64, f64, i32)> = Vec::new();
+    let add = |need: &mut BTreeMap<String, RouteDungeon>, d: &str, runs: i32, mission: &str, under: Option<i32>| {
+        let e = need.entry(d.to_string()).or_insert(RouteDungeon {
+            name: d.to_string(),
+            runs: 0,
+            missions: Vec::new(),
+            instead_of: Vec::new(),
+            under: None,
+            fills: Vec::new(),
+        });
+        e.runs = e.runs.max(runs);
+        if !e.missions.iter().any(|m| m == mission) {
+            e.missions.push(mission.to_string());
+        }
+        if under.is_some() {
+            e.under = under;
+        }
+    };
+    for v in vs {
+        let mname = name(v);
+        s.missions.push((key(v), mname.clone(), goal_keys.contains(&key(v))));
+        if done(v) {
+            if v.status == Status::Claimable {
+                s.to_claim.push(mname);
+            } else {
+                s.finished.push(mname);
+            }
+            continue;
+        }
+        let m = v.mission;
+        if m.complete(&v.progress).unwrap_or(false) {
+            s.ready.push(mname);
+            continue;
+        }
+        let asked = (need.len(), choices.len(), ranges.len(), s.others.len());
+        for g in m.groups() {
+            let left = |i: usize| m.conds[i].as_ref().map_or(0, |c| c.amount - v.progress.get(i).copied().unwrap_or(0));
+            if g.iter().any(|&i| left(i) <= 0) {
+                continue; // this objective is met
+            }
+            let mut dungeons = Vec::new();
+            let mut texts = Vec::new();
+            for &i in &g {
+                let Some(c) = &m.conds[i] else { continue };
+                match c.kind {
+                    3 | 14 => dungeons.push((c.target_text(), left(i), c.time.filter(|_| c.kind == 14))),
+                    4 | 12 if g.len() == 1 => {
+                        let (lo, hi) = range(&c.target_text());
+                        ranges.push((mname.clone(), lo, hi, left(i)));
+                    }
+                    _ => {
+                        let t = c.text();
+                        texts.push(if left(i) < c.amount { format!("{t} ({} to go)", left(i)) } else { t });
+                    }
+                }
+            }
+            if !dungeons.is_empty() && texts.is_empty() {
+                if dungeons.len() == 1 {
+                    let (d, n, under) = &dungeons[0];
+                    add(&mut need, d, *n, &mname, *under);
+                } else {
+                    choices.push((mname.clone(), dungeons));
+                }
+            } else if !texts.is_empty() || !dungeons.is_empty() {
+                let mut all = texts;
+                all.extend(dungeons.iter().map(|(d, n, _)| format!("Complete {n} {d}")));
+                s.others.push(all.join(" or "));
+            }
+        }
+        // nothing more asked (and none new from it): its objectives are met
+        if asked == (need.len(), choices.len(), ranges.len(), s.others.len()) && !need.values().any(|d| d.missions.contains(&mname)) {
+            s.ready.push(mname);
+        }
+    }
+    // the choices: what leaves the step the fewest runs in all (its difficulty ranges counted), on a tie the
+    // dungeon run anyway (fewer places to go), then the fewest runs
+    for (mname, options) in choices {
+        let cost = |o: &Pick| {
+            let mut trial = need.clone();
+            add(&mut trial, &o.0, o.1, &mname, o.2);
+            let (_, generic) = range_tasks(&trial, &ranges, difficulty);
+            trial.values().map(|d| d.runs).sum::<i32>() + generic
+        };
+        let best = options.iter().min_by_key(|o| (cost(o), !need.contains_key(&o.0), o.1)).cloned();
+        if let Some((d, n, under)) = best {
+            add(&mut need, &d, n, &mname, under);
+            let others: Vec<String> = options.iter().filter(|o| o.0 != d).map(|o| o.0.clone()).collect();
+            if let Some(e) = need.get_mut(&d) {
+                for o in others {
+                    if !e.instead_of.contains(&o) {
+                        e.instead_of.push(o);
+                    }
+                }
+            }
+        }
+    }
+    // what the difficulties still lack: a dungeon of that difficulty (one the step runs anyway, else the first of
+    // the pool), the narrowest range first
+    for _ in 0..32 {
+        let (tasks, _) = range_tasks(&need, &ranges, difficulty);
+        let Some(t) = tasks.iter().find(|t| t.covered < t.needed) else { break };
+        let fits = |d: &str| difficulty.get(d).is_some_and(|r| *r >= t.low - 1e-9 && *r <= t.high + 1e-9);
+        let pick = need.keys().find(|d| fits(d)).cloned().or_else(|| pool.iter().find(|d| fits(d)).cloned());
+        let Some(d) = pick else { break };
+        let others: Vec<String> = pool.iter().filter(|o| **o != d && fits(o)).take(3).cloned().collect();
+        add(&mut need, &d, 0, &t.mission, None);
+        let e = need.get_mut(&d).expect("just added");
+        e.runs += t.needed - t.covered;
+        e.fills.push((t.low, t.high));
+        for o in others {
+            if !e.instead_of.contains(&o) {
+                e.instead_of.push(o);
+            }
+        }
+    }
+    s.ranges = range_tasks(&need, &ranges, difficulty).0.into_iter().filter(|t| t.covered < t.needed).collect();
+    let mut ds: Vec<RouteDungeon> = need.into_values().collect();
+    ds.sort_by(|a, b| b.missions.len().cmp(&a.missions.len()).then(b.runs.cmp(&a.runs)).then(a.name.cmp(&b.name)));
+    s.dungeons = ds;
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::missions::{Cond, Mission, Season};
+    use lg_world::json::Json;
+
+    fn cond(kind: i32, target: &str, amount: i32) -> Option<Cond> {
+        Some(Cond { kind, target: Some(Json::String(target.into())), amount, time: None })
+    }
+
+    fn mission(id: i32, name: &str, parents: &str, conds: Vec<Option<Cond>>, spread: Option<&str>) -> Option<Mission> {
+        Some(Mission {
+            id,
+            name: Some(name.into()),
+            parents_str: Some(parents.into()),
+            conds,
+            cond_spread: spread.map(str::to_string),
+            ..Default::default()
+        })
+    }
+
+    fn missions() -> Missions {
+        let season = Season {
+            id: 9,
+            name: Some("S".into()),
+            current: 1,
+            available: 1,
+            end_date: 0,
+            missions: vec![
+                mission(1, "Start", "", vec![cond(3, "Snake Pit", 2)], None),
+                // either one: the Snake Pit is run anyway next to it
+                mission(2, "Crawl", "1", vec![cond(3, "Spider Den", 1), cond(3, "Snake Pit", 3)], Some("11")),
+                mission(3, "Deep", "1", vec![cond(3, "Snake Pit", 2), cond(12, "1-3", 4)], None),
+                mission(4, "End", "2,3", vec![cond(3, "Ocean Trench", 1), cond(1, "GOD", 75)], None),
+                mission(5, "Other", "", vec![cond(3, "The Void", 9)], None),
+            ],
+            game_data: None,
+        };
+        let mut m = Missions { defs: Some(vec![season]), ..Default::default() };
+        m.fetched = 1;
+        m
+    }
+
+    #[test]
+    fn tracks_what_a_goal_needs_in_steps() {
+        let m = missions();
+        let goals = vec!["9:4".to_string()];
+        assert_eq!(needed(&m, &goals, 0), ["9:1", "9:2", "9:3", "9:4"].iter().map(|s| s.to_string()).collect());
+        let diff: HashMap<String, f64> = [("Snake Pit".to_string(), 2.0), ("Spider Den".to_string(), 3.5)].into_iter().collect();
+        let pool = vec!["Spider Den".to_string()];
+        let r = route(&m, &goals, &diff, &pool, 0);
+        assert_eq!(r.len(), 3);
+        assert_eq!(r[0].missions[0].1, "Start");
+        // step two: 2 and 3 at the same time; the Snake Pit counts for both (and for the difficulty, below)
+        let pit = &r[1].dungeons[0];
+        assert_eq!((pit.name.as_str(), pit.runs, pit.missions.len()), ("Snake Pit", 4, 2));
+        assert_eq!(pit.instead_of, vec!["Spider Den".to_string()]);
+        // four of difficulty 1-3: the three Snake Pits count, one more of them (run anyway) fills it
+        assert!(r[1].ranges.is_empty());
+        assert_eq!((r[1].dungeons[0].runs, r[1].dungeons[0].fills.clone()), (4, vec![(1.0, 3.0)]));
+        assert_eq!(r[1].runs(), 4);
+        // the goal last, with the rest it asks
+        assert!(r[2].missions[0].2);
+        assert_eq!(r[2].others, vec!["Defeat 75 God".to_string()]);
+    }
+
+    #[test]
+    fn toggles() {
+        assert_eq!(toggled("", "9:4"), "9:4");
+        assert_eq!(toggled("9:4,9:5", "9:4"), "9:5");
+    }
+}

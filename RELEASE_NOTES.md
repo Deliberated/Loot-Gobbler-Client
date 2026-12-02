@@ -1,1 +1,14 @@
 v0.0.11: 
+
+**Quest route:** 
+- Click a mission under Quests to track it: it and every mission it needs first are marked, and clicking it again stops tracking it
+- The Overview shows the way there in a box of its own: the dungeons flow from left to right in the order the missions open, those in one column open at the same time
+- A dungeon that counts for several missions at once is run only as often as the one needing the most asks, and where a mission gives a choice, the dungeon run anyway (or fitting another mission's difficulty) is picked
+- Missions asking for dungeons of a difficulty get a real dungeon of it: the one you run most, with others it could be
+
+**Battle passes:** 
+- A new battle pass's picture is downloaded by itself as soon as its missions load
+
+**Fix:** 
+- Starting the sniffer in the holiday Nexus no longer takes it for Santa's Workshop
+
