@@ -182,10 +182,17 @@ pub fn check(g: &Graph, l: &Layout) -> Report {
             }
         }
     }
-    // 5: no hop of a line over its own flow
+    // 5: no hop of a line over its own flow (a line of the flow crossing it there; one running along it, on the
+    // same trunk, is not hopped over)
     for h in &l.hops {
         let flow = g.edges.get(h.edge).map(|e| e.flow);
-        let over_own = (0..n).any(|k| k != h.edge && Some(g.edges[k].flow) == flow && segs(&l.edges[k]).any(|s| on(h.at, s)));
+        let mine: Vec<Seg> = l.edges.get(h.edge).map(|e| segs(e).collect()).unwrap_or_default();
+        let over_own = (0..n).any(|k| {
+            k != h.edge
+                && Some(g.edges[k].flow) == flow
+                && segs(&l.edges[k])
+                    .any(|t| mine.iter().any(|s| crossing(*s, t).is_some_and(|p| (p.x - h.at.x).abs() < EPS && (p.y - h.at.y).abs() < EPS)))
+        });
         if over_own {
             r.no_hops_within_flow.push(format!("a hop of edge {} over its own flow", h.edge));
         }
@@ -303,6 +310,20 @@ mod tests {
         let l = good();
         let r = check(&g, &l);
         assert!(!r.no_hops_within_flow.is_empty());
+    }
+
+    #[test]
+    fn a_hop_on_a_shared_trunk_is_not_over_its_own_flow() {
+        // A's flow 0 runs to B and on a shared trunk to E; C-D (flow 1) crosses the trunk: both trunk edges hop
+        let mut g = two();
+        let e = g.node("E", 20.0, 20.0, Some(1));
+        g.edges.push(crate::Edge { from: 0, to: e, kind: Kind::Solid, flow: 0, tag: 0 });
+        let mut l = good();
+        l.nodes.push(Rect { x: 200.0, y: 0.0, w: 20.0, h: 20.0 });
+        l.edges.push(vec![p(20.0, 50.0), p(150.0, 50.0), p(150.0, 10.0), p(200.0, 10.0)]);
+        l.hops.push(Hop { edge: 2, at: p(100.0, 50.0) });
+        let r = check(&g, &l);
+        assert!(r.no_hops_within_flow.is_empty() && r.hops.is_empty(), "{r:#?}");
     }
 
     #[test]

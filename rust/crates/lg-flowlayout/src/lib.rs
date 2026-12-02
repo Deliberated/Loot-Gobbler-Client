@@ -153,12 +153,40 @@ impl Default for Options {
 
 /// Lays the graph out: cycles broken, layers assigned, long edges through dummies ([`layered`]); the vertices of
 /// each layer in the order crossing the fewest ([`order`]), each level with its neighbours as far as the gaps allow
-/// ([`coords`]); the lines routed through the gaps, a lane per flow ([`route`]).
+/// ([`coords`]); the lines routed through the gaps, a lane per flow ([`route`]); hops where flows cross.
 pub fn layout(g: &Graph, o: &Options) -> Layout {
     let lg = layered::build(g);
     let order = order::minimise(g, &lg);
     let cy = coords::assign(g, &lg, &order, o.node_gap);
     let pt = coords::ports(g, &lg, &order);
     let r = route::route(g, &lg, &order, &cy, &pt, o);
-    Layout { nodes: (0..g.nodes.len()).map(|i| r.rects[i]).collect(), edges: r.edges, junctions: r.junctions, hops: Vec::new() }
+    let hops = hops(g, &r.edges);
+    Layout { nodes: (0..g.nodes.len()).map(|i| r.rects[i]).collect(), edges: r.edges, junctions: r.junctions, hops }
+}
+
+/// The line hops: where lines of two different flows cross, the one running level there arches over the other (each
+/// edge on that level stretch, as a trunk's edges are drawn on top of each other).
+fn hops(g: &Graph, edges: &[Vec<Point>]) -> Vec<Hop> {
+    use rules::{crossing, level, segs};
+    let mut out: Vec<Hop> = Vec::new();
+    for i in 0..edges.len() {
+        for j in 0..edges.len() {
+            if i == j || g.edges[i].flow == g.edges[j].flow {
+                continue;
+            }
+            for s in segs(&edges[i]) {
+                if !level(s) {
+                    continue;
+                }
+                for t in segs(&edges[j]) {
+                    if let Some(at) = crossing(s, t)
+                        && !out.iter().any(|h| h.edge == i && (h.at.x - at.x).abs() < 0.5 && (h.at.y - at.y).abs() < 0.5)
+                    {
+                        out.push(Hop { edge: i, at });
+                    }
+                }
+            }
+        }
+    }
+    out
 }

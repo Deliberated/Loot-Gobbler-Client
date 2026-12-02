@@ -33,3 +33,8 @@ fn rule_4_a_flow_shares_one_trunk() {
 fn rule_5_no_hops_within_a_flow() {
     each(|r| &r.no_hops_within_flow);
 }
+
+#[test]
+fn rule_6_hops_only_where_flows_cross_level_and_clear_of_corners() {
+    each(|r| &r.hops);
+}
