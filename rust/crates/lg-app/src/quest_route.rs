@@ -126,15 +126,18 @@ pub struct Step {
     /// "season:mission", name, whether it is one of the goals.
     pub missions: Vec<(String, String, bool)>,
     pub dungeons: Vec<RouteDungeon>,
+    /// Every objective asking for dungeons of a difficulty (those the planned runs cover too).
     pub ranges: Vec<RangeTask>,
-    /// The rest it asks (kills, realms, experience), as sentences with what is left.
-    pub others: Vec<String>,
+    /// The rest it asks (kills, realms, experience), as sentences with what is left, and the mission's name.
+    pub others: Vec<(String, String)>,
     /// Done and waiting to be claimed.
     pub to_claim: Vec<String>,
     /// Its objectives met already, waiting for the missions before it to open.
     pub ready: Vec<String>,
     /// Goals done already (claimed).
     pub finished: Vec<String>,
+    /// Each mission's ("season:mission") the mission before it it waits for.
+    pub after: BTreeMap<String, String>,
 }
 
 impl Step {
@@ -295,7 +298,9 @@ pub fn route(
         .into_values()
         .map(|mut vs| {
             vs.sort_by_key(|v| (v.season.id, v.mission.id));
-            step(&vs, goal_keys, difficulty, pool, picks)
+            let mut s = step(&vs, goal_keys, difficulty, pool, picks);
+            s.after = vs.iter().filter_map(|v| before.get(&key(v)).map(|p| (key(v), p.clone()))).collect();
+            s
         })
         .collect()
 }
@@ -414,7 +419,7 @@ fn step(
             } else if !texts.is_empty() || !dungeons.is_empty() {
                 let mut all = texts;
                 all.extend(dungeons.iter().map(|(d, n, _)| format!("Complete {n} {d}")));
-                s.others.push(all.join(" or "));
+                s.others.push((all.join(" or "), mname.clone()));
             }
         }
         // nothing more asked (and none new from it): its objectives are met
@@ -485,7 +490,7 @@ fn step(
             }
         }
     }
-    s.ranges = range_tasks(&need, &ranges, difficulty).0.into_iter().filter(|t| t.covered < t.needed).collect();
+    s.ranges = range_tasks(&need, &ranges, difficulty).0;
     let mut ds: Vec<RouteDungeon> = need.into_values().collect();
     let key_of: HashMap<&str, &str> = s.missions.iter().map(|(k, n, _)| (n.as_str(), k.as_str())).collect();
     for d in &mut ds {
@@ -560,12 +565,14 @@ mod tests {
         assert_eq!((pit.name.as_str(), pit.runs, pit.missions.len()), ("Snake Pit", 4, 2));
         assert_eq!(pit.instead_of, vec!["Spider Den".to_string()]);
         // four of difficulty 1-3: the three Snake Pits count, one more of them (run anyway) fills it
-        assert!(r[1].ranges.is_empty());
+        assert!(r[1].ranges.iter().all(|t| t.covered == t.needed));
         assert_eq!((r[1].dungeons[0].runs, r[1].dungeons[0].fills.clone()), (4, vec![(1.0, 3.0)]));
         assert_eq!(r[1].runs(), 4);
         // the goal last, with the rest it asks
         assert!(r[2].missions[0].2);
-        assert_eq!(r[2].others, vec!["Defeat 75 God".to_string()]);
+        assert_eq!(r[2].others, vec![("Defeat 75 God".to_string(), "End".to_string())]);
+        // each mission and the one it waits for
+        assert_eq!(r[2].after.get("9:4").map(String::as_str), Some("9:2"));
     }
 
     #[test]
