@@ -119,7 +119,9 @@ pub fn graph(
         let level = level_of(k);
         let mname = name(v);
         g.names.insert(k.clone(), mname.clone());
-        if goal_keys.contains(k) {
+        // a goal claimed already (or waiting to open again) is none any more: nothing leads to it, nothing to get
+        let claimed = done(v) && v.status != Status::Claimable;
+        if goal_keys.contains(k) && !claimed {
             g.goals.push((k.clone(), mname.clone()));
         }
         let mut bundles: Vec<Bundle> = Vec::new();
@@ -434,6 +436,18 @@ mod tests {
         .into_iter()
         .map(|(n, d)| (n.to_string(), d))
         .collect()
+    }
+
+    #[test]
+    fn a_claimed_goal_is_no_goal() {
+        // Echoes claimed while still tracked: no reward box for it (nothing would lead into it), Frostbound stays
+        let mut m = frostbound();
+        m.progs.insert("59:6".into(), crate::missions::Prog { progress: vec![3, 0, 0], state: 2, ..Default::default() });
+        let goals = vec!["59:6".to_string(), "59:9".to_string()];
+        let g = graph(&m, &goals, &difficulty(), &[], &HashMap::new(), &[], 0);
+        let keys: Vec<&str> = g.goals.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys, vec!["59:9"]);
+        assert!(g.finished.contains(&"59:6".to_string()));
     }
 
     #[test]
