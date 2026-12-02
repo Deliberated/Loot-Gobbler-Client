@@ -677,12 +677,15 @@ fn flow(
     // the last stretch into a box several lines arrive at: as wide as they are together; every arrowhead sized to its
     // line, the lines stopping a little inside it
     let mut heads: Vec<(Pos2, Color32, f32, bool)> = Vec::new();
+    let mut caps: Vec<(Pos2, f32, Color32)> = Vec::new();
     for (&v, &(n_in, colour, turn)) in &arriving {
         let tip = pos2(rects[v].left() - 3.0, mid_y(v));
         let w = width(n_in);
         if n_in > 1 {
-            // from where they merge: the turn nearest the box
-            lines.push(RouteLine { pts: vec![pos2(turn.min(tip.x - 12.0), tip.y), tip], colour, width: w, style: 0, from: None });
+            // from where they have merged (past the turn's rounded corner, so it stays round), starting round
+            let start = pos2((turn + 10.0).min(tip.x - 12.0), tip.y);
+            lines.push(RouteLine { pts: vec![start, tip], colour, width: w, style: 0, from: None });
+            caps.push((start, w, colour));
         }
         heads.push((tip, colour, w, false));
     }
@@ -764,6 +767,9 @@ fn flow(
         heads.push((tip, colour, w, left_head));
     }
     draw_lines(&painter, &lines);
+    for (at, w, colour) in caps {
+        painter.circle_filled(at, w / 2.0, colour);
+    }
     for (tip, colour, w, left) in heads {
         arrow_w(&painter, tip, colour, w, left);
     }
