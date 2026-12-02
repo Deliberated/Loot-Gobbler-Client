@@ -1933,6 +1933,7 @@ fn merge_mock(ui: &egui::Ui, pal: &lg_ui::theme::Palette, icons: &mut lg_ui::ico
     // pink: A to 1, alone: straight in
     m_line(&mut ls, vec![out(a, -8.0), pos2(r1.left() - 3.0, r1.center().y + -8.0)], M_PINK, w);
     m_arrow(painter, pos2(r1.left() - 3.0, r1.center().y - 8.0), M_PINK);
+    // (the lowest goes up only once past where the dashed line climbs: no crossing there)
     // green: three lines into 2, side by side (6 px apart) up to the merge, then smoothly into one; a line coming down
     // from higher turns later than one below it (no crossing at the corners)
     let into2 = |i: f32| pos2(merge_x(r2) - 60.0, r2.center().y + (i - 1.0) * 6.0);
@@ -1940,7 +1941,7 @@ fn merge_mock(ui: &egui::Ui, pal: &lg_ui::theme::Palette, icons: &mut lg_ui::ico
     g1.extend(m_s(into2(0.0), pos2(merge_x(r2), r2.center().y)));
     let mut g2 = lane(out(b, -8.0), ch1 + 6.0, b.right() + 30.0, merge_x(r2) - 106.0, into2(1.0));
     g2.extend(m_s(into2(1.0), pos2(merge_x(r2), r2.center().y)));
-    let mut g3 = lane(out(c, 0.0), ch2 - 6.0, c.right() + 40.0, merge_x(r2) - 114.0, into2(2.0));
+    let mut g3 = lane(out(c, 0.0), ch2 - 6.0, m.left() - 30.0, merge_x(r2) - 114.0, into2(2.0));
     g3.extend(m_s(into2(2.0), pos2(merge_x(r2), r2.center().y)));
     m_line(&mut ls, g1, M_GREEN, w);
     m_line(&mut ls, g2, M_GREEN, w);
