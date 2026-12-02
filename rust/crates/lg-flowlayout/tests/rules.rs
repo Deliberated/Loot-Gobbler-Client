@@ -18,3 +18,18 @@ fn rule_1_only_level_and_upright_segments() {
 fn rule_2_no_segment_through_a_box() {
     each(|r| &r.through_box);
 }
+
+#[test]
+fn rule_3_different_flows_never_share_a_stretch() {
+    each(|r| &r.flows_apart);
+}
+
+#[test]
+fn rule_4_a_flow_shares_one_trunk() {
+    each(|r| &r.trunks);
+}
+
+#[test]
+fn rule_5_no_hops_within_a_flow() {
+    each(|r| &r.no_hops_within_flow);
+}

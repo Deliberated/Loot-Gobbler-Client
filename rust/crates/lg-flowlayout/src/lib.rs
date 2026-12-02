@@ -16,6 +16,7 @@ pub mod fixtures;
 mod layered;
 pub mod metrics;
 mod order;
+mod route;
 pub mod rules;
 pub mod svg;
 
@@ -150,87 +151,14 @@ impl Default for Options {
     }
 }
 
-/// Lays the graph out.
-///
-/// So far: cycles broken, layers assigned, long edges through dummies ([`layered`]); the boxes of each layer in the
-/// order crossing the fewest ([`order`]), each level with its neighbours as far as the gaps allow ([`coords`]); each edge stepping from vertex to vertex of its chain, turning in the middle of
-/// each gap; an edge inside a layer out to the layer's right side and back in.
+/// Lays the graph out: cycles broken, layers assigned, long edges through dummies ([`layered`]); the vertices of
+/// each layer in the order crossing the fewest ([`order`]), each level with its neighbours as far as the gaps allow
+/// ([`coords`]); the lines routed through the gaps, a lane per flow ([`route`]).
 pub fn layout(g: &Graph, o: &Options) -> Layout {
     let lg = layered::build(g);
     let order = order::minimise(g, &lg);
-    let nl = lg.layers.len();
-    let mut width = vec![0.0f64; nl];
-    for v in &lg.vertices {
-        width[v.layer as usize] = width[v.layer as usize].max(v.w);
-    }
-    let mut x = vec![0.0f64; nl];
-    for l in 1..nl {
-        x[l] = x[l - 1] + width[l - 1] + o.layer_gap;
-    }
-    // each vertex's box: at the height coordinate assignment gives it (a dummy spans its layer's width)
     let cy = coords::assign(g, &lg, &order, o.node_gap);
-    let mut rects = vec![Rect::default(); lg.vertices.len()];
-    for (l, vs) in order.iter().enumerate() {
-        for &v in vs {
-            let vx = &lg.vertices[v];
-            let w = if vx.node.is_some() { vx.w } else { width[l] };
-            rects[v] = Rect { x: x[l], y: cy[v] - vx.h / 2.0, w, h: vx.h };
-        }
-    }
-    let nodes: Vec<Rect> = (0..g.nodes.len()).map(|i| rects[i]).collect();
     let pt = coords::ports(g, &lg, &order);
-    let mut edges: Vec<Vec<Point>> = vec![Vec::new(); g.edges.len()];
-    for (k, chain) in lg.chains.iter().enumerate() {
-        if chain.is_empty() {
-            continue;
-        }
-        // along the chain: out of each vertex's right side, a turn in the gap, into the next one's left side
-        let mut pts: Vec<Point> = Vec::new();
-        for w in chain.windows(2) {
-            let (a, b) = (rects[w[0]], rects[w[1]]);
-            let key = (w[0], w[1], g.edges[k].flow);
-            let (s, t) = (Point::new(a.right(), a.center().y + pt.out[&key]), Point::new(b.x, b.center().y + pt.into[&key]));
-            let turn = x[lg.vertices[w[0]].layer as usize] + width[lg.vertices[w[0]].layer as usize] + o.layer_gap / 2.0;
-            for p in [s, Point::new(turn, s.y), Point::new(turn, t.y), t] {
-                push(&mut pts, p);
-            }
-        }
-        // a turned edge is drawn from its own source
-        if lg.reversed[k] {
-            pts.reverse();
-        }
-        edges[k] = pts;
-    }
-    for &k in &lg.flat {
-        let e = &g.edges[k];
-        let (a, b) = (nodes[e.from], nodes[e.to]);
-        let l = lg.vertices[e.from].layer as usize;
-        let side = x[l] + width[l] + 16.0;
-        let mut pts = Vec::new();
-        for p in [
-            Point::new(a.right(), a.center().y),
-            Point::new(side, a.center().y),
-            Point::new(side, b.center().y),
-            Point::new(b.right(), b.center().y),
-        ] {
-            push(&mut pts, p);
-        }
-        edges[k] = pts;
-    }
-    Layout { nodes, edges, junctions: Vec::new(), hops: Vec::new() }
-}
-
-/// Adds a point to a polyline, leaving out repeats and points in the middle of a straight stretch.
-fn push(pts: &mut Vec<Point>, p: Point) {
-    if pts.last().is_some_and(|q| (q.x - p.x).abs() < 1e-9 && (q.y - p.y).abs() < 1e-9) {
-        return;
-    }
-    if pts.len() >= 2 {
-        let (a, b) = (pts[pts.len() - 2], pts[pts.len() - 1]);
-        let straight = ((a.x - b.x).abs() < 1e-9 && (b.x - p.x).abs() < 1e-9) || ((a.y - b.y).abs() < 1e-9 && (b.y - p.y).abs() < 1e-9);
-        if straight {
-            pts.pop();
-        }
-    }
-    pts.push(p);
+    let r = route::route(g, &lg, &order, &cy, &pt, o);
+    Layout { nodes: (0..g.nodes.len()).map(|i| r.rects[i]).collect(), edges: r.edges, junctions: r.junctions, hops: Vec::new() }
 }

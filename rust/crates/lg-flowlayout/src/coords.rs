@@ -37,6 +37,8 @@ pub(crate) fn steps(g: &Graph, l: &Layered) -> Vec<(usize, usize, u32)> {
 pub(crate) struct Ports {
     pub out: std::collections::HashMap<(usize, usize, u32), f64>,
     pub into: std::collections::HashMap<(usize, usize, u32), f64>,
+    /// An edge inside a layer: where it leaves its source and reaches its target, both on their right sides.
+    pub flat: std::collections::HashMap<usize, (f64, f64)>,
 }
 
 /// The ports: on a vertex's right side one per flow leaving (in the order of the highest vertex it goes to), on its
@@ -60,7 +62,8 @@ pub(crate) fn ports(g: &Graph, l: &Layered, order: &[Vec<usize>]) -> Ports {
     };
     let mut p = Ports::default();
     for v in 0..l.vertices.len() {
-        // leaving: one port per flow
+        // the right side: one port per flow leaving, one per edge inside the layer (those to a box above at the
+        // top, those to one below at the bottom, the flows between)
         let mut flows: Vec<(usize, u32)> = Vec::new();
         for &(a, b, f) in &st {
             if a == v {
@@ -71,11 +74,42 @@ pub(crate) fn ports(g: &Graph, l: &Layered, order: &[Vec<usize>]) -> Ports {
             }
         }
         flows.sort_unstable();
+        let flats: Vec<(usize, bool)> = l
+            .flat
+            .iter()
+            .filter_map(|&k| {
+                let e = &g.edges[k];
+                if e.from == v {
+                    Some((k, true))
+                } else if e.to == v {
+                    Some((k, false))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let other = |k: usize, from: bool| if from { g.edges[k].to } else { g.edges[k].from };
+        let mut above: Vec<(usize, usize, bool)> =
+            flats.iter().filter(|(k, f)| pos[other(*k, *f)] < pos[v]).map(|(k, f)| (pos[other(*k, *f)], *k, *f)).collect();
+        let mut below: Vec<(usize, usize, bool)> =
+            flats.iter().filter(|(k, f)| pos[other(*k, *f)] > pos[v]).map(|(k, f)| (pos[other(*k, *f)], *k, *f)).collect();
+        above.sort_unstable();
+        below.sort_unstable();
+        let total = above.len() + flows.len() + below.len();
+        for (i, &(_, k, from)) in above.iter().enumerate() {
+            let e = p.flat.entry(k).or_insert((0.0, 0.0));
+            if from { e.0 = spread(v, total, i) } else { e.1 = spread(v, total, i) }
+        }
         for &(a, b, f) in &st {
             if a == v {
                 let i = flows.iter().position(|x| x.1 == f).unwrap_or(0);
-                p.out.insert((a, b, f), spread(v, flows.len(), i));
+                p.out.insert((a, b, f), spread(v, total, above.len() + i));
             }
+        }
+        for (i, &(_, k, from)) in below.iter().enumerate() {
+            let e = p.flat.entry(k).or_insert((0.0, 0.0));
+            let at = spread(v, total, above.len() + flows.len() + i);
+            if from { e.0 = at } else { e.1 = at }
         }
         // arriving: one port per step
         let mut ins: Vec<(usize, u32, usize)> = st.iter().filter(|s| s.1 == v).map(|s| (pos[s.0], s.2, s.0)).collect();
