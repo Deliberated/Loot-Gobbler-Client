@@ -1,5 +1,6 @@
 //! The way to the missions you track: each goal and every mission it needs first (recursively, its parents' parents
-//! too), in steps as they open one after another. The missions of a step are open at the same time, so one run of a
+//! too), in steps as they open one after another. Where two paths lead into a mission (either one opens it), the
+//! one with fewer runs left all the way back is taken. The missions of a step are open at the same time, so one run of a
 //! dungeon counts for all of them: a step's dungeons are run as often as the mission needing the most runs asks.
 //! Where an objective leaves a choice ("any one of"), the dungeon the step runs anyway is taken, else the one with the
 //! fewest runs left; objectives asking for dungeons of a difficulty count the step's dungeons of that difficulty.
@@ -103,25 +104,78 @@ fn name(v: &View) -> String {
     v.mission.name.as_deref().unwrap_or("?").replace("(Repeatable)", "").trim().to_string()
 }
 
-/// The missions tracked: the goals and every mission not done yet they need first.
-pub fn needed(missions: &Missions, goal_keys: &[String], now_s: i64) -> BTreeSet<String> {
-    let views = missions.views(now_s);
-    let by: HashMap<String, &View> = views.iter().flat_map(|(_, l)| l.iter()).map(|v| (key(v), v)).collect();
-    let mut out = BTreeSet::new();
-    let mut todo: Vec<String> = goal_keys.to_vec();
-    while let Some(k) = todo.pop() {
-        let Some(v) = by.get(&k) else { continue };
-        if done(v) && !goal_keys.contains(&k) {
-            continue;
-        }
-        if !out.insert(k.clone()) {
-            continue;
-        }
+/// The runs a mission's own objectives still ask (each objective open: its option with the fewest left).
+fn own_left(v: &View) -> i32 {
+    if done(v) {
+        return 0;
+    }
+    let m = v.mission;
+    m.groups()
+        .iter()
+        .map(|g| {
+            let left = |i: &usize| m.conds[*i].as_ref().map_or(0, |c| (c.amount - v.progress.get(*i).copied().unwrap_or(0)).max(0));
+            g.iter().map(left).min().unwrap_or(0)
+        })
+        .sum()
+}
+
+/// What a mission waits for: None once it is open (or done), else the mission before it on the cheaper path (either
+/// of two paths opens it); and the runs left to it all the way back, its own included.
+fn wait<'a>(
+    k: &str,
+    by: &HashMap<String, &'a View<'a>>,
+    memo: &mut HashMap<String, (i32, Option<String>)>,
+    depth: usize,
+) -> (i32, Option<String>) {
+    if let Some(x) = memo.get(k) {
+        return x.clone();
+    }
+    let Some(v) = by.get(k) else { return (0, None) };
+    let own = own_left(v);
+    let open = done(v) || v.status != Status::Locked;
+    let mut best: Option<(i32, String)> = None;
+    if !open && depth < 64 {
         for p in v.mission.parents() {
-            todo.push(format!("{}:{p}", v.season.id));
+            let pk = format!("{}:{p}", v.season.id);
+            if !by.contains_key(&pk) {
+                continue;
+            }
+            let (c, _) = wait(&pk, by, memo, depth + 1);
+            if best.as_ref().is_none_or(|(b, _)| c < *b) {
+                best = Some((c, pk));
+            }
         }
     }
+    let out = match best {
+        Some((c, pk)) => (own + c, Some(pk)),
+        None => (own, None),
+    };
+    memo.insert(k.to_string(), out.clone());
     out
+}
+
+/// The way back from each mission tracked: the mission it waits for on the path taken.
+fn waits(missions: &Missions, goal_keys: &[String], now_s: i64) -> (BTreeSet<String>, HashMap<String, String>) {
+    let views = missions.views(now_s);
+    let by: HashMap<String, &View> = views.iter().flat_map(|(_, l)| l.iter()).map(|v| (key(v), v)).collect();
+    let mut memo = HashMap::new();
+    let mut out = BTreeSet::new();
+    let mut before = HashMap::new();
+    for g in goal_keys {
+        let mut k = g.clone();
+        while by.contains_key(&k) && out.insert(k.clone()) {
+            let Some(p) = wait(&k, &by, &mut memo, 0).1 else { break };
+            before.insert(k.clone(), p.clone());
+            k = p;
+        }
+    }
+    (out, before)
+}
+
+/// The missions tracked: the goals and every mission not done yet they need first (on the path taken where two
+/// lead in).
+pub fn needed(missions: &Missions, goal_keys: &[String], now_s: i64) -> BTreeSet<String> {
+    waits(missions, goal_keys, now_s).0
 }
 
 /// "6-10" or "8.5-10" (a single number: that and harder).
@@ -137,35 +191,22 @@ fn range(t: &str) -> (f64, f64) {
 pub fn route(missions: &Missions, goal_keys: &[String], difficulty: &HashMap<String, f64>, pool: &[String], now_s: i64) -> Vec<Step> {
     let views = missions.views(now_s);
     let by: HashMap<String, &View> = views.iter().flat_map(|(_, l)| l.iter()).map(|v| (key(v), v)).collect();
-    let tracked = needed(missions, goal_keys, now_s);
-    // the step a mission opens in: after the last of the missions it waits for
-    let mut level: HashMap<String, usize> = HashMap::new();
-    fn level_of(
-        k: &str,
-        by: &HashMap<String, &View>,
-        tracked: &BTreeSet<String>,
-        memo: &mut HashMap<String, usize>,
-        depth: usize,
-    ) -> usize {
-        if let Some(l) = memo.get(k) {
-            return *l;
-        }
-        let Some(v) = by.get(k) else { return 0 };
-        let mut l = 0;
-        if depth < 64 {
-            for p in v.mission.parents() {
-                let pk = format!("{}:{p}", v.season.id);
-                if tracked.contains(&pk) && by.get(&pk).is_some_and(|pv| !done(pv)) {
-                    l = l.max(level_of(&pk, by, tracked, memo, depth + 1) + 1);
-                }
+    let (tracked, before) = waits(missions, goal_keys, now_s);
+    // the step a mission opens in: one after the mission it waits for
+    let level_of = |k: &str| {
+        let (mut l, mut at) = (0, k.to_string());
+        while let Some(p) = before.get(&at) {
+            l += 1;
+            at = p.clone();
+            if l > 64 {
+                break;
             }
         }
-        memo.insert(k.to_string(), l);
         l
-    }
+    };
     let mut steps: BTreeMap<usize, Vec<&View>> = BTreeMap::new();
     for k in &tracked {
-        let l = level_of(k, &by, &tracked, &mut level, 0);
+        let l = level_of(k);
         if let Some(v) = by.get(k) {
             steps.entry(l).or_default().push(v);
         }
@@ -378,8 +419,12 @@ mod tests {
     #[test]
     fn tracks_what_a_goal_needs_in_steps() {
         let m = missions();
-        let goals = vec!["9:4".to_string()];
-        assert_eq!(needed(&m, &goals, 0), ["9:1", "9:2", "9:3", "9:4"].iter().map(|s| s.to_string()).collect());
+        // "End" opens after either "Crawl" or "Deep": the cheaper path (Crawl: one Spider Den) is taken
+        let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<BTreeSet<String>>();
+        assert_eq!(needed(&m, &["9:4".to_string()], 0), set(&["9:1", "9:2", "9:4"]));
+        // tracking both paths' missions: they are open at the same time after "Start"
+        let goals = vec!["9:2".to_string(), "9:3".to_string(), "9:4".to_string()];
+        assert_eq!(needed(&m, &goals, 0), set(&["9:1", "9:2", "9:3", "9:4"]));
         let diff: HashMap<String, f64> = [("Snake Pit".to_string(), 2.0), ("Spider Den".to_string(), 3.5)].into_iter().collect();
         let pool = vec!["Spider Den".to_string()];
         let r = route(&m, &goals, &diff, &pool, 0);

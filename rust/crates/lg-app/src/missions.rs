@@ -649,8 +649,10 @@ impl Missions {
         }
         let started = p.is_some_and(|p| p.state >= 1 || p.progress.iter().any(|v| *v > 0));
         let engaged = started || p.is_some_and(|p| p.ever_done);
-        let parents_done =
-            m.parents().iter().all(|parent| self.progs.get(&format!("{}:{parent}", s.id)).is_some_and(|p| p.ever_done || p.state >= 2));
+        // two paths into a mission: either one opens it
+        let parents = m.parents();
+        let parents_done = parents.is_empty()
+            || parents.iter().any(|parent| self.progs.get(&format!("{}:{parent}", s.id)).is_some_and(|p| p.ever_done || p.state >= 2));
         let open = parents_done || self.unlocked.contains(&key) || engaged;
         if (self.locked.contains(&key) && !engaged) || !open {
             return mk(progress, Status::Locked, 0);
