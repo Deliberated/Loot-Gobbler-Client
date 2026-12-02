@@ -88,7 +88,17 @@ pub fn section(
             ui.add_space(12.0);
             egui::ScrollArea::horizontal().id_salt("quest-route").show(ui, |ui| {
                 let rewards = goal_rewards(app, &graph, now / 1000);
-                untrack = flow(ui, p, app, icons, &graph, &pool, props.get(quest_route::CHOICES_KEY).unwrap_or(""), &rewards);
+                let mut colours: std::collections::HashMap<String, Color32> = quest_route::tracked(&value)
+                    .into_iter()
+                    .map(|(k, c)| (k, crate::quests::LANES[c % crate::quests::LANES.len()]))
+                    .collect();
+                let used: Vec<usize> = quest_route::tracked(&value).into_iter().map(|(_, c)| c).collect();
+                let mut free = (0..).filter(|c| !used.contains(c));
+                for (name, _) in &bonuses {
+                    let c = free.next().unwrap_or(0);
+                    colours.insert(lg_app::fame_bonus::route_key(name), crate::quests::LANES[c % crate::quests::LANES.len()]);
+                }
+                untrack = flow(ui, p, app, icons, &graph, &pool, props.get(quest_route::CHOICES_KEY).unwrap_or(""), &rewards, &colours);
             });
         })],
     );
@@ -134,7 +144,7 @@ fn bundle_size(painter: &egui::Painter, b: &Bundle) -> egui::Vec2 {
         Bundle::All(v) => grid(v.len()),
         Bundle::Bonus(v) => grid(v.len()),
         Bundle::OneOf { options, .. } => vec2(options.len() as f32 * (CELL + 10.0) + 6.0, TRAY_H + LABEL_H),
-        Bundle::Range { .. } => vec2(190.0, TRAY_H),
+        Bundle::Range { .. } => vec2(214.0, TRAY_H),
         Bundle::Other(t) => vec2((jtext::width(painter, t, &text(14.0)) + 24.0).clamp(120.0, 260.0), 34.0),
     }
 }
@@ -185,6 +195,29 @@ fn dashed_link(painter: &egui::Painter, a: Pos2, b: Pos2, color: Color32) {
         .collect();
     painter.extend(Shape::dashed_line(&pts, Stroke::new(1.5, color), 5.0, 4.0));
     arrow(painter, b, color);
+}
+
+/// A line of dots (a bundle a difficulty could take runs from), bowed out right within a column or across, an arrow
+/// at its end.
+fn dotted_link(painter: &egui::Painter, a: Pos2, b: Pos2, color: Color32, same_column: bool) {
+    let (c1, c2) = if same_column {
+        let bow = 34.0 + ((b.y - a.y).abs() * 0.08).min(14.0);
+        (pos2(a.x + bow, a.y), pos2(b.x + bow, b.y))
+    } else {
+        let dx = ((b.x - a.x) * 0.5).max(30.0);
+        (pos2(a.x + dx, a.y), pos2(b.x - dx, b.y))
+    };
+    let pts: Vec<Pos2> = (0..=48)
+        .map(|i| {
+            let t = i as f32 / 48.0;
+            let u = 1.0 - t;
+            (a.to_vec2() * (u * u * u) + c1.to_vec2() * (3.0 * u * u * t) + c2.to_vec2() * (3.0 * u * t * t) + b.to_vec2() * (t * t * t))
+                .to_pos2()
+        })
+        .collect();
+    painter.extend(Shape::dotted_line(&pts, color, 6.0, 1.3));
+    let back = if same_column { 7.0 } else { -7.0 };
+    painter.add(Shape::convex_polygon(vec![b, pos2(b.x + back, b.y - 4.0), pos2(b.x + back, b.y + 4.0)], color, Stroke::NONE));
 }
 
 /// A bundle: all of these (plain), one of these (cyan, slashes between; a click on a portal picks it), any of a
@@ -245,7 +278,8 @@ fn bundle_box(
             for (k, (d, left, asked)) in options.iter().enumerate() {
                 let x = tr.left() + 8.0 + k as f32 * (CELL + 10.0) + CELL / 2.0;
                 let c = pos2(x, tr.top() + 8.0 + PORTAL / 2.0);
-                let taken = d == front;
+                // none taken yet (nothing picked or begun): all of them alike
+                let taken = front.as_ref().is_none_or(|f| f == d);
                 let cell = Rect::from_center_size(c, vec2(CELL, PORTAL + 6.0));
                 let resp = ui
                     .interact(cell, ui.scope_id().with(("route-pick", i, k)), Sense::click())
@@ -278,7 +312,7 @@ fn bundle_box(
                 }
             }
         }
-        Bundle::Range { low, high, needed, fed, front } => {
+        Bundle::Range { low, high, needed, asked, fed, front } => {
             painter.rect_filled(r, 10.0, p.header);
             dashed_rect(painter, r.shrink(1.0), Stroke::new(1.5, p.gold.gamma_multiply(if now { 1.0 } else { 0.7 })));
             let fits = |d: &str| rating(d).is_some_and(|v| v >= low - 1e-9 && v <= high + 1e-9);
@@ -304,12 +338,13 @@ fn bundle_box(
                 painter,
                 pos2(tx, r.top() + 36.0),
                 Align2::LEFT_TOP,
-                &format!("any {}–{}", trim(*low), trim(*high)),
+                &format!("any {}–{} · {}/{asked}", trim(*low), trim(*high), asked - needed),
                 &small,
                 p.ink_soft,
             );
+            // runs still to do elsewhere on the route that will count here too (not done yet)
             if *fed > 0 {
-                jtext::draw(painter, pos2(tx, r.top() + 52.0), Align2::LEFT_TOP, &format!("+{fed} flow in"), &small, fixed::GREEN);
+                jtext::draw(painter, pos2(tx, r.top() + 52.0), Align2::LEFT_TOP, &format!("+{fed} from linked runs"), &small, fixed::GREEN);
             }
             let entries: Vec<Entry> = all
                 .iter()
@@ -324,7 +359,7 @@ fn bundle_box(
                 n.name,
                 trim(*low),
                 trim(*high),
-                if *fed > 0 { format!("\n{fed} of them from the runs beside it (dashed)") } else { String::new() }
+                if *fed > 0 { format!("\n{fed} of them from runs linked to it (still to do)") } else { String::new() }
             );
             widgets::tip(ui, Rect::from_min_max(pos2(ir.right() + 8.0, r.top()), r.max), ("route-range", i), &tip);
         }
@@ -358,9 +393,47 @@ fn flow(
     pool: &[String],
     choices_value: &str,
     rewards: &std::collections::HashMap<String, GoalReward>,
+    colours: &std::collections::HashMap<String, Color32>,
 ) -> Option<String> {
     let data = app.world.data();
     let measure = ui.painter().clone();
+    // the goals each bundle leads to (what it opens, the goals it brings, the bonuses and difficulties it counts for)
+    let mut reach: Vec<Option<Vec<String>>> = vec![None; g.nodes.len()];
+    fn goals_of(g: &Graph, i: usize, reach: &mut Vec<Option<Vec<String>>>, depth: usize) -> Vec<String> {
+        if let Some(r) = &reach[i] {
+            return r.clone();
+        }
+        let mut out: Vec<String> = Vec::new();
+        let add = |k: &String, out: &mut Vec<String>| {
+            if !out.contains(k) {
+                out.push(k.clone());
+            }
+        };
+        for (_, k) in g.to_goal.iter().filter(|e| e.0 == i) {
+            add(k, &mut out);
+        }
+        for (_, k) in g.counts_for.iter().filter(|e| e.0 == i) {
+            add(k, &mut out);
+        }
+        if depth < 64 {
+            let next: Vec<usize> =
+                g.opens.iter().filter(|e| e.0 == i).map(|e| e.1).chain(g.flows.iter().filter(|e| e.0 == i).map(|e| e.1)).collect();
+            for t in next {
+                for k in goals_of(g, t, reach, depth + 1) {
+                    add(&k, &mut out);
+                }
+            }
+        }
+        // in the goals' order
+        out.sort_by_key(|k| g.goals.iter().position(|(x, _)| x == k).unwrap_or(usize::MAX));
+        reach[i] = Some(out.clone());
+        out
+    }
+    let reaches: Vec<Vec<String>> = (0..g.nodes.len()).map(|i| goals_of(g, i, &mut reach, 0)).collect();
+    let gold_line = p.gold.gamma_multiply(0.6);
+    let colour_of_goal = |k: &str| colours.get(k).copied().unwrap_or(gold_line);
+    // a bundle's colour: the first goal it leads to (one of several: the first)
+    let node_colour = |i: usize| reaches[i].first().map_or(gold_line, |k| colour_of_goal(k));
     // the columns: one per step, two where a run is split off ahead of a difficulty; the goals last
     let levels = g.nodes.iter().map(|n| n.level).max().map_or(0, |l| l + 1);
     let mut base = vec![0usize; levels + 1];
@@ -393,9 +466,23 @@ fn flow(
     // the solid lines (passing columns through gaps of their own)
     let mut edges: Vec<(usize, usize)> = g.opens.iter().map(|(a, b)| (node_item[*a], node_item[*b])).collect();
     edges.extend(g.to_goal.iter().filter_map(|(a, k)| goal_item.get(k.as_str()).map(|t| (node_item[*a], *t))));
+    // a block a fame bonus needs too: a line of its own into the bonus
+    edges.extend(g.counts_for.iter().filter_map(|(a, k)| goal_item.get(k.as_str()).map(|t| (node_item[*a], *t))));
     let mut passes: std::collections::HashMap<(usize, usize), usize> = std::collections::HashMap::new();
     let mut segs: Vec<(usize, usize)> = Vec::new();
+    let mut seg_col: std::collections::HashMap<(usize, usize), Color32> = std::collections::HashMap::new();
     for (a, b) in edges {
+        let colour = match &items[b] {
+            Item::Goal(k) => colour_of_goal(k),
+            Item::Bundle(tb) => {
+                let from: &[String] = match &items[a] {
+                    Item::Bundle(ta) => &reaches[*ta],
+                    _ => &[],
+                };
+                reaches[*tb].iter().find(|k| from.contains(k)).or(reaches[*tb].first()).map_or(gold_line, |k| colour_of_goal(k))
+            }
+            Item::Pass => gold_line,
+        };
         let mut prev = a;
         #[allow(clippy::needless_range_loop)]
         for cc in col_of[a] + 1..col_of[b] {
@@ -409,11 +496,13 @@ fn flow(
             if !segs.contains(&(prev, d)) {
                 segs.push((prev, d));
             }
+            seg_col.entry((prev, d)).or_insert(colour);
             prev = d;
         }
         if !segs.contains(&(prev, b)) {
             segs.push((prev, b));
         }
+        seg_col.entry((prev, b)).or_insert(colour);
     }
     // the places: each box level with those it follows, pushed apart where they would overlap
     let n = items.len();
@@ -479,7 +568,8 @@ fn flow(
     let is_pass = |i: usize| matches!(items[i], Item::Pass);
     let start = |i: usize| pos2(rects[i].right(), mid_y(i));
     let end = |i: usize| if is_pass(i) { pos2(rects[i].left(), mid_y(i)) } else { pos2(rects[i].left() - 3.0, mid_y(i)) };
-    let line = p.gold.gamma_multiply(0.6);
+    let line = gold_line;
+    let seg = |a: usize, b: usize| seg_col.get(&(a, b)).copied().unwrap_or(line);
     let mut done: Vec<usize> = Vec::new();
     for &(_, b) in &segs {
         if done.contains(&b) {
@@ -499,29 +589,30 @@ fn flow(
         done.extend(&group);
         if from.len() == 1 {
             for &t in &group {
-                curve(&painter, start(from[0]), end(t), line);
+                curve(&painter, start(from[0]), end(t), seg(from[0], t));
             }
         } else {
             let kx = rects[from[0]].left() + col_w[col_of[from[0]]] + gap / 2.0;
             let ky = from.iter().map(|&a| mid_y(a)).sum::<f32>() / from.len() as f32;
             let knot = pos2(kx, ky);
             for &a in &from {
-                curve(&painter, start(a), knot, line);
+                curve(&painter, start(a), knot, seg(a, group[0]));
             }
             for &t in &group {
-                curve(&painter, knot, end(t), line);
+                curve(&painter, knot, end(t), seg(from[0], t));
             }
-            painter.circle_filled(knot, 4.0, p.gold);
+            painter.circle_filled(knot, 4.0, seg(from[0], group[0]));
         }
         for &t in &group {
             if !is_pass(t) {
-                arrow(&painter, end(t), line);
+                arrow(&painter, end(t), seg(from[0], t));
             }
         }
     }
     for i in (0..n).filter(|&i| is_pass(i)) {
         let r = rects[i];
-        painter.line_segment([pos2(r.left(), mid_y(i)), pos2(r.right(), mid_y(i))], Stroke::new(2.0, line));
+        let colour = segs.iter().find(|s| s.0 == i).map_or(line, |s| seg(s.0, s.1));
+        painter.line_segment([pos2(r.left(), mid_y(i)), pos2(r.right(), mid_y(i))], Stroke::new(2.0, colour));
     }
     // dashed: runs flowing into a difficulty (in its column: bowed out right), runs counting for a fame bonus
     for (a, b, _) in &g.flows {
@@ -530,15 +621,23 @@ fn flow(
             let down = rb.center().y > ra.center().y;
             let from = pos2(ra.right(), ra.top() + ra.height() * if down { 0.75 } else { 0.25 });
             let to = pos2(rb.right() + 2.0, rb.top() + rb.height() * if down { 0.25 } else { 0.75 });
-            dotted(&painter, from, to, line);
+            dotted(&painter, from, to, node_colour(*b));
         } else if !g.opens.contains(&(*a, *b)) {
-            dashed_link(&painter, pos2(ra.right(), ra.bottom() - 12.0), pos2(rb.left() - 3.0, rb.top() + 14.0), line);
+            dashed_link(&painter, pos2(ra.right(), ra.bottom() - 12.0), pos2(rb.left() - 3.0, rb.top() + 14.0), node_colour(*b));
         }
     }
-    for (a, k) in &g.counts_for {
-        let Some(t) = goal_item.get(k.as_str()) else { continue };
-        let (ra, rt) = (rects[node_item[*a]], rects[*t]);
-        dashed_link(&painter, pos2(ra.center().x, ra.bottom()), pos2(rt.left() - 3.0, rt.top() + rt.height() * 0.3), line);
+    // dotted: where a difficulty could take its runs from too (any dungeon that fits)
+    for (a, b) in &g.could {
+        let (ra, rb) = (rects[node_item[*a]], rects[node_item[*b]]);
+        let dots = node_colour(*b).gamma_multiply(0.7);
+        if col_of[node_item[*a]] == col_of[node_item[*b]] {
+            let down = rb.center().y > ra.center().y;
+            let from = pos2(ra.right(), ra.top() + ra.height() * if down { 0.85 } else { 0.15 });
+            let to = pos2(rb.right() + 2.0, rb.top() + rb.height() * if down { 0.15 } else { 0.85 });
+            dotted_link(&painter, from, to, dots, true);
+        } else {
+            dotted_link(&painter, pos2(ra.right(), ra.top() + 12.0), pos2(rb.left() - 3.0, rb.bottom() - 12.0), dots, false);
+        }
     }
     // the boxes
     jtext::draw(&painter, pos2(left, area.top()), Align2::LEFT_TOP, "NOW", &crate::theme::head(14.0), fixed::GREEN);

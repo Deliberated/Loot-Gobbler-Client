@@ -15,12 +15,13 @@ pub enum Bundle {
     /// All of these (one mission's): each dungeon and its runs left.
     All(Vec<(String, i32)>),
     /// One of these: the objective ("season:mission#objective", the picks' setting key), each option with its runs
-    /// left and asked, the ones picked, the one taken (the picked one furthest along, else the one with the fewest
-    /// runs left).
-    OneOf { id: String, options: Vec<(String, i32, i32)>, picked: Vec<String>, front: String },
-    /// Any so many dungeons of a difficulty: lowest, highest, how many, how many of them the runs beside it give (or
-    /// one split off ahead of it), the dungeon to show in front (one giving runs, else the one you run most).
-    Range { low: f64, high: f64, needed: i32, fed: i32, front: Option<String> },
+    /// left and asked, the ones picked, the one taken: the picked one furthest along, else the one begun furthest;
+    /// none while nothing is picked or begun (then none is assumed).
+    OneOf { id: String, options: Vec<(String, i32, i32)>, picked: Vec<String>, front: Option<String> },
+    /// Any so many dungeons of a difficulty: lowest, highest, how many are left (`needed`) of how many the mission asks
+    /// (its progress: asked - needed), how many of those left the runs beside it give (or one split off ahead of it),
+    /// the dungeon to show in front (one giving runs, else the one you run most).
+    Range { low: f64, high: f64, needed: i32, asked: i32, fed: i32, front: Option<String> },
     /// Anything else asked (kills, realms, experience), or a mission done and waiting to be claimed.
     Other(String),
     /// A fame bonus's dungeons still to do that the route does not run anyway.
@@ -47,8 +48,11 @@ pub struct Graph {
     pub to_goal: Vec<(usize, String)>,
     /// Dashed: runs of a bundle counting for a difficulty bundle, how many.
     pub flows: Vec<(usize, usize, i32)>,
-    /// Dashed: runs of a bundle counting for a fame bonus (its key).
+    /// Solid: a block a fame bonus needs too (its key).
     pub counts_for: Vec<(usize, String)>,
+    /// Dotted: a bundle with a dungeon a difficulty could take its runs from (any that fits, run while the difficulty
+    /// is open), where no runs are planned to come from it.
+    pub could: Vec<(usize, usize)>,
     /// The goals, in order: key, name.
     pub goals: Vec<(String, String)>,
     /// Each mission and the one it waits for; the names; the missions claimed already.
@@ -64,7 +68,11 @@ impl Graph {
             .iter()
             .map(|n| match &n.bundle {
                 Bundle::All(v) => v.iter().map(|(_, r)| *r).sum(),
-                Bundle::OneOf { options, front, .. } => options.iter().find(|o| &o.0 == front).map_or(0, |o| o.1),
+                // the one taken, else (none yet) the fewest any of them leaves
+                Bundle::OneOf { options, front, .. } => match front {
+                    Some(f) => options.iter().find(|o| &o.0 == f).map_or(0, |o| o.1),
+                    None => options.iter().map(|o| o.1).min().unwrap_or(0),
+                },
                 Bundle::Range { needed, fed, .. } => (needed - fed).max(0),
                 Bundle::Bonus(v) => v.len() as i32,
                 Bundle::Other(_) => 0,
@@ -139,7 +147,7 @@ pub fn graph(
                         3 | 14 => all.push((c.target_text(), left(i))),
                         4 | 12 => {
                             let (low, high) = range(&c.target_text());
-                            rest.push(Bundle::Range { low, high, needed: left(i), fed: 0, front: None });
+                            rest.push(Bundle::Range { low, high, needed: left(i), asked: c.amount, fed: 0, front: None });
                         }
                         _ => {
                             let t = c.text();
@@ -153,12 +161,12 @@ pub fn graph(
                         .get(&id)
                         .map(|p| p.iter().filter(|n| options.iter().any(|o| &o.0 == *n)).cloned().collect())
                         .unwrap_or_default();
+                    // the one taken: picked, else begun (the furthest along); none while neither
                     let front = options
                         .iter()
-                        .filter(|o| picked.is_empty() || picked.contains(&o.0))
+                        .filter(|o| if picked.is_empty() { o.1 < o.2 } else { picked.contains(&o.0) })
                         .min_by_key(|o| (o.1, pool_rank(&o.0)))
-                        .map(|o| o.0.clone())
-                        .unwrap_or_default();
+                        .map(|o| o.0.clone());
                     rest.push(Bundle::OneOf { id, options, picked, front });
                 } else if !conds.is_empty() {
                     rest.push(Bundle::Other(conds.iter().map(|(_, c)| c.text()).collect::<Vec<_>>().join(" or ")));
@@ -177,6 +185,40 @@ pub fn graph(
             })
             .collect();
         of_mission.insert(k.clone(), ids);
+    }
+    // a mission's dungeons where one of them counts elsewhere too (a difficulty beside it, a fame bonus): each a block of
+    // its own, so the lines leave from the one that counts
+    let bonus_dungeons: Vec<String> = bonuses.iter().flat_map(|(_, l)| l.iter().map(|d| plain(d))).collect();
+    let range_at: Vec<(usize, f64, f64)> = g
+        .nodes
+        .iter()
+        .filter_map(|n| match n.bundle {
+            Bundle::Range { low, high, .. } => Some((n.level, low, high)),
+            _ => None,
+        })
+        .collect();
+    let shared =
+        |d: &str, level: usize| bonus_dungeons.contains(&plain(d)) || range_at.iter().any(|(l, lo, hi)| *l == level && fits(d, *lo, *hi));
+    let old = std::mem::take(&mut g.nodes);
+    let mut remap: Vec<Vec<usize>> = Vec::new();
+    for n in old {
+        match &n.bundle {
+            Bundle::All(v) if v.len() > 1 && v.iter().any(|(d, _)| shared(d, n.level)) => {
+                let mut ids = Vec::new();
+                for x in v {
+                    g.nodes.push(Node { bundle: Bundle::All(vec![x.clone()]), ..n.clone() });
+                    ids.push(g.nodes.len() - 1);
+                }
+                remap.push(ids);
+            }
+            _ => {
+                g.nodes.push(n);
+                remap.push(vec![g.nodes.len() - 1]);
+            }
+        }
+    }
+    for ids in of_mission.values_mut() {
+        *ids = ids.iter().flat_map(|i| remap[*i].clone()).collect();
     }
     // the difficulties: the runs of the bundles beside them (the same step) that fit, the narrowest first
     let mut ranges: Vec<usize> = (0..g.nodes.len()).filter(|&i| matches!(g.nodes[i].bundle, Bundle::Range { .. })).collect();
@@ -198,7 +240,7 @@ pub fn graph(
             }
             let give = match &g.nodes[s].bundle {
                 Bundle::All(v) => v.iter().filter(|(d, _)| fits(d, low, high)).map(|(d, n)| (d.clone(), *n)).collect::<Vec<_>>(),
-                Bundle::OneOf { options, front, .. } => {
+                Bundle::OneOf { options, front: Some(front), .. } => {
                     options.iter().filter(|o| &o.0 == front && fits(front, low, high)).map(|o| (o.0.clone(), o.1)).collect()
                 }
                 // a narrower difficulty's runs fit the wider one
@@ -259,9 +301,18 @@ pub fn graph(
         let mut rest = Vec::new();
         for d in left {
             let p = plain(d);
+            // one of several none is taken of yet: linked, the dungeon still counted with the bonus's own
+            for i in 0..g.nodes.len() {
+                if let Bundle::OneOf { options, front: None, .. } = &g.nodes[i].bundle
+                    && options.iter().any(|o| plain(&o.0) == p)
+                    && !g.counts_for.contains(&(i, bkey.clone()))
+                {
+                    g.counts_for.push((i, bkey.clone()));
+                }
+            }
             let runs_it = g.nodes.iter().position(|n| match &n.bundle {
                 Bundle::All(v) => v.iter().any(|(x, _)| plain(x) == p),
-                Bundle::OneOf { front, .. } => plain(front) == p,
+                Bundle::OneOf { front: Some(f), .. } => plain(f) == p,
                 _ => false,
             });
             if let Some(i) = runs_it {
@@ -298,6 +349,26 @@ pub fn graph(
         } else if !rest.is_empty() {
             g.nodes.push(Node { bundle: Bundle::Bonus(rest), mission: bkey.clone(), name: bname.clone(), level: 0, sub: 0 });
             g.to_goal.push((g.nodes.len() - 1, bkey));
+        }
+    }
+    // a difficulty can take its runs from any dungeon that fits: the bundles holding one that can be run while it is
+    // open (its step or later; a fame bonus's any time)
+    for r in 0..g.nodes.len() {
+        let Bundle::Range { low, high, .. } = g.nodes[r].bundle else { continue };
+        for s in 0..g.nodes.len() {
+            if s == r || g.flows.iter().any(|f| f.0 == s && f.1 == r) || g.opens.contains(&(s, r)) {
+                continue;
+            }
+            let n = &g.nodes[s];
+            let has = match &n.bundle {
+                Bundle::All(v) => n.level >= g.nodes[r].level && v.iter().any(|(d, _)| fits(d, low, high)),
+                Bundle::OneOf { options, .. } => n.level >= g.nodes[r].level && options.iter().any(|o| fits(&o.0, low, high)),
+                Bundle::Bonus(v) => v.iter().any(|d| fits(d, low, high)),
+                _ => false,
+            };
+            if has {
+                g.could.push((s, r));
+            }
         }
     }
     g
@@ -376,11 +447,29 @@ mod tests {
         // Nightmares opens both; Blizzard opens Frostbound; the last ones bring the goals
         assert!(g.opens.contains(&(night, echoes)) && g.opens.contains(&(night, blizzard)) && g.opens.contains(&(blizzard, frost)));
         assert!(g.to_goal.contains(&(echoes, "59:6".into())) && g.to_goal.contains(&(frost, "59:9".into())));
-        // the Cnidarian Reef taken for Echoes gives 3 of Blizzard's 4
-        assert!(matches!(&g.nodes[echoes].bundle, Bundle::OneOf { front, .. } if front == "Cnidarian Reef"));
+        // nothing picked or begun for Echoes: none taken, no runs flow into Blizzard (they could: dotted)
+        assert!(matches!(&g.nodes[echoes].bundle, Bundle::OneOf { front: None, .. }));
+        assert!(g.flows.is_empty() && g.could.contains(&(echoes, blizzard)));
+        assert_eq!(g.runs(), 2 + 3 + 4 + 5);
+        // picked: the Cnidarian Reef's runs give 3 of Blizzard's 4
+        let picks: HashMap<String, Vec<String>> = [("59:6#0".to_string(), vec!["Cnidarian Reef".to_string()])].into_iter().collect();
+        let g = graph(&frostbound(), &goals, &difficulty(), &pool, &picks, &[], 0);
         assert!(g.flows.contains(&(echoes, blizzard, 3)));
         assert!(matches!(&g.nodes[blizzard].bundle, Bundle::Range { fed: 3, .. }));
         assert_eq!(g.runs(), 2 + 3 + 1 + 5);
+    }
+
+    #[test]
+    fn a_dungeon_counting_elsewhere_too_gets_a_block_of_its_own() {
+        let goals = vec!["59:6".to_string()];
+        let bonus = vec![("Tunnel Rat".to_string(), vec!["Abyss of Demons".to_string()])];
+        let g = graph(&frostbound(), &goals, &difficulty(), &[], &HashMap::new(), &bonus, 0);
+        let block = |d: &str| (0..g.nodes.len()).find(|&i| g.nodes[i].bundle == Bundle::All(vec![(d.into(), 1)])).unwrap();
+        let (abyss, theatre) = (block("Abyss of Demons"), block("Puppet Master's Theatre"));
+        let echoes = (0..g.nodes.len()).find(|&i| g.nodes[i].mission == "59:6").unwrap();
+        // both open Echoes; only the Abyss counts for Tunnel Rat
+        assert!(g.opens.contains(&(abyss, echoes)) && g.opens.contains(&(theatre, echoes)));
+        assert_eq!(g.counts_for, vec![(abyss, "bonus:Tunnel Rat".to_string())]);
     }
 
     #[test]
@@ -391,7 +480,7 @@ mod tests {
         let bonus = vec![("Travel of the Decade".to_string(), vec!["Spectral Penitentiary".to_string(), "The Hive".to_string()])];
         let g = graph(&frostbound(), &goals, &difficulty(), &pool, &picks, &bonus, 0);
         let echoes = (0..g.nodes.len()).find(|&i| g.nodes[i].mission == "59:6").unwrap();
-        assert!(matches!(&g.nodes[echoes].bundle, Bundle::OneOf { front, .. } if front == "The Crawling Depths"));
+        assert!(matches!(&g.nodes[echoes].bundle, Bundle::OneOf { front: Some(f), .. } if f == "The Crawling Depths"));
         // one Spectral Penitentiary run split off ahead of the 7-10 ones, counting for the bonus
         let split = (0..g.nodes.len()).find(|&i| g.nodes[i].bundle == Bundle::All(vec![("Spectral Penitentiary".into(), 1)])).unwrap();
         let frost = (0..g.nodes.len()).find(|&i| g.nodes[i].mission == "59:9" && i != split).unwrap();
