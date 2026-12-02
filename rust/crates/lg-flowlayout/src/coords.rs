@@ -7,6 +7,7 @@
 
 use crate::Graph;
 use crate::layered::Layered;
+use std::collections::HashMap;
 
 /// How strongly a step pulls its two ends level: between two dummies (a long edge) most, a dummy and a box less, two
 /// boxes least.
@@ -268,6 +269,49 @@ pub(crate) fn assign(g: &Graph, l: &Layered, order: &[Vec<usize>], gap: f64) -> 
     for ly in 0..order.len() {
         place(&mut y, ly, true, true);
     }
+    // straight where nothing holds a line: its dummies and its end, when they carry only it (a box at the end with no
+    // other line in or out), level with where it leaves, wherever their neighbours leave the room
+    let at: HashMap<(usize, usize, u32), usize> = st.iter().enumerate().map(|(k, s)| (*s, k)).collect();
+    let mut slot = vec![(0usize, 0usize); n];
+    for (ly, layer) in order.iter().enumerate() {
+        for (i, &v) in layer.iter().enumerate() {
+            slot[v] = (ly, i);
+        }
+    }
+    for (k, chain) in l.chains.iter().enumerate() {
+        if chain.len() < 2 {
+            continue;
+        }
+        let f = g.edges[k].flow;
+        let own: Vec<usize> = chain.windows(2).map(|w| at[&(w[0], w[1], f)]).collect();
+        let mut want: Vec<(usize, f64)> = Vec::new();
+        let mut from = y[chain[0]];
+        let mut fits = true;
+        for (i, w) in chain.windows(2).enumerate() {
+            let (a, b) = (w[0], w[1]);
+            let alone = arriving[b] == [own[i]] && (leaving[b].is_empty() || own.get(i + 1).is_some_and(|s| leaving[b] == [*s]));
+            if !alone {
+                fits = false;
+                break;
+            }
+            let t = from + pt.out[&(a, b, f)] - pt.into[&(a, b, f)];
+            let (ly, i) = slot[b];
+            let layer = &order[ly];
+            let above = i.checked_sub(1).map(|j| layer[j]);
+            let below = layer.get(i + 1).copied();
+            if above.is_some_and(|u| t - y[u] < room(u, b) - 1e-9) || below.is_some_and(|u| y[u] - t < room(b, u) - 1e-9) {
+                fits = false;
+                break;
+            }
+            want.push((b, t));
+            from = t;
+        }
+        if fits {
+            for (v, t) in want {
+                y[v] = t;
+            }
+        }
+    }
     // no empty bands: where no vertex of any layer stands for more than two gaps, everything below moves up (lines
     // only run straight across such a band, so they just get shorter)
     let mut spans: Vec<(f64, f64)> = (0..n).map(|v| (y[v] - l.vertices[v].h / 2.0, y[v] + l.vertices[v].h / 2.0)).collect();
@@ -333,6 +377,24 @@ mod tests {
         let (_, _, y) = placed(&g);
         let mid = (y[1] + y[2] + y[3]) / 3.0;
         assert!((y[0] - mid).abs() < 1.0, "{} vs {mid}", y[0]);
+    }
+
+    #[test]
+    fn a_line_to_a_lone_box_runs_straight() {
+        // A sits low in a packed column (B, C above it); its only line goes far to T, which nothing else reaches:
+        // T and the dummies on the way come level with A, not A's line bending to meet them
+        let mut g = Graph::default();
+        let b = g.node("B", 20.0, 40.0, Some(0));
+        let c = g.node("C", 20.0, 40.0, Some(0));
+        let a = g.node("A", 20.0, 40.0, Some(0));
+        let u = g.node("U", 20.0, 40.0, Some(1));
+        let t = g.node("T", 20.0, 40.0, Some(3));
+        g.edge(b, u, crate::Kind::Solid, 0);
+        g.edge(c, u, crate::Kind::Solid, 1);
+        g.edge(a, t, crate::Kind::Solid, 2);
+        let l = crate::layout(&g, &Default::default());
+        let line = &l.edges[2];
+        assert_eq!(line.len(), 2, "one straight stretch: {line:?}");
     }
 
     #[test]

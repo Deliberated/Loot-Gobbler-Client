@@ -38,7 +38,7 @@ fn no_line_runs_far_off() {
 #[test]
 fn the_marked_routes_cross_no_more_than_they_did() {
     // after "Mark current": lines of one colour from far apart join only at their target where that crosses less
-    for (name, most) in [("marked", 28), ("marked_later", 32)] {
+    for (name, most) in [("marked", 20), ("marked_later", 32)] {
         let g = fixtures::all().into_iter().find(|f| f.0 == name).unwrap().1;
         let m = metrics::measure(&g, &layout(&g, &Default::default()));
         assert!(m.crossings <= most, "{name}: {m}");
