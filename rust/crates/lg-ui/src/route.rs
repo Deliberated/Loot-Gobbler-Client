@@ -1789,6 +1789,25 @@ fn flow_new(
     for (a, b) in &g.could {
         fg.edge(*a, *b, fl::Kind::Dotted, first(*b));
     }
+    // LG_FLOWLAYOUT_DUMP=<file>: the graph written out as a fixture (to reproduce a layout in lg-flowlayout's tests)
+    if let Ok(path) = std::env::var("LG_FLOWLAYOUT_DUMP") {
+        let mut t = String::new();
+        for n in &fg.nodes {
+            t += &format!(
+                "    g.node({:?}, {:.0}.0, {:.0}.0, {:?});
+",
+                n.name, n.w, n.h, n.layer
+            );
+        }
+        for e in &fg.edges {
+            t += &format!(
+                "    g.edge({}, {}, Kind::{:?}, {});
+",
+                e.from, e.to, e.kind, e.tag
+            );
+        }
+        let _ = std::fs::write(path, t);
+    }
     // the layout, kept while the graph and the sizes stay the same
     let key = {
         use std::hash::{Hash, Hasher};
@@ -1835,14 +1854,29 @@ fn flow_new(
     let to_screen = |q: fl::Point| pos2(origin.x + (q.x - x0) as f32 * scale, origin.y + (q.y - y0) as f32 * scale);
     let rect_of = |r: fl::Rect| Rect::from_min_max(to_screen(fl::Point::new(r.x, r.y)), to_screen(fl::Point::new(r.right(), r.bottom())));
     let colour = |tag: u32| g.goals.get(tag as usize).and_then(|(k, _)| colours.get(k)).copied().unwrap_or(p.gold.gamma_multiply(0.6));
-    // the lines, under the boxes
-    for (k, line) in layout.edges.iter().enumerate() {
+    // a reward hovered: only what leads to it stays lit, the rest greys out
+    let hovered = (0..g.goals.len()).find(|&gi| ui.rect_contains_pointer(rect_of(layout.nodes[first_goal + gi])));
+    let lit_node = |v: usize| match hovered {
+        None => true,
+        Some(gi) if v >= first_goal => v == first_goal + gi,
+        Some(gi) => reaches[v].contains(&g.goals[gi].0),
+    };
+    let lit_edge = |k: usize| lit_node(fg.edges[k].from) && lit_node(fg.edges[k].to);
+    let grey = |c: Color32| {
+        let l = ((c.r() as u32 + c.g() as u32 + c.b() as u32) / 3) as u8;
+        Color32::from_rgb(l, l, l).gamma_multiply(0.3)
+    };
+    // the lines, under the boxes: the greyed ones first, the lit ones over them
+    let mut drawn: Vec<usize> = (0..layout.edges.len()).collect();
+    drawn.sort_by_key(|&k| lit_edge(k));
+    for k in drawn {
+        let line = &layout.edges[k];
         let e = &fg.edges[k];
         if line.len() < 2 {
             continue;
         }
         let hops: Vec<Pos2> = layout.hops.iter().filter(|hp| hp.edge == k).map(|hp| to_screen(hp.at)).collect();
-        let col = colour(e.tag);
+        let col = if lit_edge(k) { colour(e.tag) } else { grey(colour(e.tag)) };
         // thicker where it carries more edges of its flow (a trunk), the change at the junctions
         let width = |carries: usize| (2.0 + (carries as f32 - 1.0) * 0.9).min(5.0);
         let edge_runs = runs.get(k).cloned().unwrap_or_default();
@@ -1875,13 +1909,19 @@ fn flow_new(
     }
     for j in &layout.junctions {
         let tag = fg.edges.iter().find(|e| e.flow == j.flow).map_or(0, |e| e.tag);
-        painter.circle_filled(to_screen(j.at), 3.5, colour(tag));
+        let lit = (0..fg.edges.len()).any(|k| fg.edges[k].flow == j.flow && lit_edge(k));
+        painter.circle_filled(to_screen(j.at), 3.5, if lit { colour(tag) } else { grey(colour(tag)) });
     }
+    // over a greyed box: the background, see-through
+    let veil = |r: Rect| painter.rect_filled(r.expand(1.0), 6.0, p.paper.gamma_multiply(0.72));
     // the boxes
     jtext::draw(&painter, pos2(origin.x, area.top()), Align2::LEFT_TOP, "NOW", &crate::theme::head(14.0), fixed::GREEN);
     let mut untrack = None;
     for (i, n) in g.nodes.iter().enumerate() {
         bundle_box(ui, &painter, p, data, icons, pool, choices_value, rect_of(layout.nodes[i]), i, n, base[n.level] + n.sub as u32 == 0);
+        if !lit_node(i) {
+            veil(rect_of(layout.nodes[i]));
+        }
     }
     for (gi, (k, name)) in g.goals.iter().enumerate() {
         let r = rect_of(layout.nodes[first_goal + gi]);
@@ -1897,6 +1937,9 @@ fn flow_new(
         painter.line_segment([pos2(a.x, b.y), pos2(b.x, a.y)], Stroke::new(1.5, col));
         if resp.clicked() {
             untrack = Some(k.clone());
+        }
+        if !lit_node(first_goal + gi) {
+            veil(r);
         }
     }
     untrack
