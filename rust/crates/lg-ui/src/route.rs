@@ -1802,15 +1802,20 @@ fn flow_new(
         h.finish()
     };
     let id = ui.scope_id().with("route-new-layout");
-    let cached: Option<(u64, std::sync::Arc<fl::Layout>)> = ui.data(|d| d.get_temp(id));
-    let layout = match cached {
+    type Kept = (u64, std::sync::Arc<(fl::Layout, Vec<Vec<fl::shared::Run>>)>);
+    let cached: Option<Kept> = ui.data(|d| d.get_temp(id));
+    let kept = match cached {
         Some((k, l)) if k == key => l,
         _ => {
-            let l = std::sync::Arc::new(fl::layout(&fg, &fl::Options::default()));
+            let l = fl::layout(&fg, &fl::Options::default());
+            // each line's runs: how many edges of its flow each stretch carries
+            let runs = fl::shared::runs(&fg, &l);
+            let l = std::sync::Arc::new((l, runs));
             ui.data_mut(|d| d.insert_temp(id, (key, l.clone())));
             l
         }
     };
+    let (layout, runs) = (&kept.0, &kept.1);
     // its bounds, and where it is drawn (pan and zoom would go here: layout coordinates to the screen)
     let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
     for r in &layout.nodes {
@@ -1836,24 +1841,32 @@ fn flow_new(
         if line.len() < 2 {
             continue;
         }
-        let pts: Vec<Pos2> = line.iter().map(|q| to_screen(*q)).collect();
         let hops: Vec<Pos2> = layout.hops.iter().filter(|hp| hp.edge == k).map(|hp| to_screen(hp.at)).collect();
-        // the line stops a little inside its arrowhead
+        let col = colour(e.tag);
+        // thicker where it carries more edges of its flow (a trunk), the change at the junctions
+        let width = |carries: usize| (2.0 + (carries as f32 - 1.0) * 0.9).min(5.0);
+        let edge_runs = runs.get(k).cloned().unwrap_or_default();
+        let last_w = edge_runs.last().map_or(2.0, |r| width(r.carries));
+        let pts: Vec<Pos2> = line.iter().map(|q| to_screen(*q)).collect();
         let (a, b) = (pts[pts.len() - 2], pts[pts.len() - 1]);
         let dir = (b - a).normalized();
-        let (head_len, head_half) = head_size(2.0);
-        let mut body = pts.clone();
-        if let Some(last) = body.last_mut() {
-            *last = b - dir * (head_len - 3.0);
-        }
-        let path = drawn_path(&body, &hops, 8.0, 6.0);
-        let col = colour(e.tag);
-        match e.kind {
-            fl::Kind::Solid => {
-                painter.add(Shape::line(path, Stroke::new(2.0, col)));
+        let (head_len, head_half) = head_size(last_w);
+        for (ri, run) in edge_runs.iter().enumerate() {
+            let mut body: Vec<Pos2> = run.points.iter().map(|q| to_screen(*q)).collect();
+            // the line stops a little inside its arrowhead
+            if ri + 1 == edge_runs.len()
+                && let Some(last) = body.last_mut()
+            {
+                *last = b - dir * (head_len - 3.0);
             }
-            fl::Kind::Dashed => painter.extend(Shape::dashed_line(&path, Stroke::new(1.5, col), 5.0, 4.0)),
-            fl::Kind::Dotted => painter.extend(Shape::dotted_line(&path, col.gamma_multiply(0.75), 6.0, 1.3)),
+            let path = drawn_path(&body, &hops, 8.0, 6.0);
+            match e.kind {
+                fl::Kind::Solid => {
+                    painter.add(Shape::line(path, Stroke::new(width(run.carries), col)));
+                }
+                fl::Kind::Dashed => painter.extend(Shape::dashed_line(&path, Stroke::new(1.5, col), 5.0, 4.0)),
+                fl::Kind::Dotted => painter.extend(Shape::dotted_line(&path, col.gamma_multiply(0.75), 6.0, 1.3)),
+            }
         }
         let nrm = vec2(-dir.y, dir.x);
         let back = b - dir * head_len;

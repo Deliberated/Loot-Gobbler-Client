@@ -18,6 +18,7 @@ pub mod metrics;
 mod order;
 mod route;
 pub mod rules;
+pub mod shared;
 pub mod svg;
 
 /// A point in layout coordinates (x to the right, y down).
