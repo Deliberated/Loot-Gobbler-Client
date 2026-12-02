@@ -1884,7 +1884,7 @@ fn merge_mock(ui: &egui::Ui, pal: &lg_ui::theme::Palette, icons: &mut lg_ui::ico
         painter,
         o,
         Align2::LEFT_TOP,
-        "Metro lanes, merging smoothly before the reward (thicker only where several lines become one)",
+        "90° corners, as few bends as can be; a line joins the one already carrying more (thicker as lines become one)",
         &lg_ui::theme::head(16.0),
         pal.gold,
     );
@@ -1918,40 +1918,33 @@ fn merge_mock(ui: &egui::Ui, pal: &lg_ui::theme::Palette, icons: &mut lg_ui::ico
     let out = |r: egui::Rect, dy: f32| pos2(r.right(), r.center().y + dy);
     // the gaps between the rows
     let ch1 = y + MOCK_TRAY_H + 28.0;
-    let ch2 = y + 130.0 + MOCK_TRAY_H + 28.0;
     let mut ls: Vec<MLine> = Vec::new();
     // dashed: C's runs could count for the difficulty
     m_dashed(&mut ls, m_s(pos2(c.right(), c.top() + 14.0), pos2(m.left() - 3.0, m.bottom() - 14.0)), M_BLUE.gamma_multiply(0.8));
     m_arrow(painter, pos2(m.left() - 3.0, m.bottom() - 14.0), M_BLUE.gamma_multiply(0.8));
     // a lane: out of a box, a corner down/up into a gap at `turn_in`, along it, a corner at `turn_out` to the height `to_y`
-    let lane = |src: egui::Pos2, ch: f32, turn_in: f32, turn_out: f32, to: egui::Pos2| -> Vec<egui::Pos2> {
-        let mut v = m_metro(src, pos2(turn_out - 20.0, ch), turn_in);
-        v.extend(m_metro(pos2(turn_out - 20.0, ch), to, turn_out));
-        v
-    };
     // into a reward: several lines side by side flow into one just before it (thicker), one line goes in as it is
     let merge_x = |r: egui::Rect| r.left() - 46.0;
     let w = 2.5;
     // pink: A to 1, alone: straight in
     m_line(&mut ls, vec![out(a, -8.0), pos2(r1.left() - 3.0, r1.center().y + -8.0)], M_PINK, w);
     m_arrow(painter, pos2(r1.left() - 3.0, r1.center().y - 8.0), M_PINK);
-    // green: three lines into 2. Lines sharing a gap merge as early as they can (A and B where they reach the upper
-    // gap) and go on as one, thicker line; the lines left leave their gaps at the same x and curve smoothly into one
-    // merge point before the reward. The lowest goes up only once past where the dashed line climbs.
-    let join = pos2(merge_x(r2), r2.center().y);
-    let early = pos2(a.right() + 90.0, ch1);
-    let leave_x = join.x - 110.0;
+    // green: three lines into 2, corners of 90° only, as few parallel as can be. A and B meet where they reach the upper
+    // gap (a brace) and go on as one line; C, alone, joins that line (the one already carrying more is the main one:
+    // others join it) by going up before the difficulty; the one line goes down into the reward
+    let early = pos2(a.right() + 70.0, ch1);
+    let up_x = m.left() - 40.0;
+    let joins = pos2(up_x + 18.0, ch1);
     let g1 = m_metro(out(a, 8.0), early, a.right() + 40.0);
     let g2 = m_metro(out(b, -8.0), early, b.right() + 40.0);
-    let mut trunk = vec![early, pos2(leave_x, ch1)];
-    trunk.extend(m_s(pos2(leave_x, ch1), join));
-    let mut g3 = m_metro(out(c, 0.0), pos2(leave_x, ch2 - 6.0), m.left() - 30.0);
-    g3.extend(m_s(pos2(leave_x, ch2 - 6.0), join));
+    let g3 = m_metro(out(c, 0.0), joins, up_x);
+    let two = vec![early, joins];
+    let three = m_metro(joins, pos2(r2.left() - 3.0, r2.center().y), merge_x(r2));
     m_line(&mut ls, g1, M_GREEN, w);
     m_line(&mut ls, g2, M_GREEN, w);
-    m_line(&mut ls, trunk, M_GREEN, 3.5);
     m_line(&mut ls, g3, M_GREEN, w);
-    m_line(&mut ls, vec![join, pos2(r2.left() - 3.0, r2.center().y)], M_GREEN, 4.5);
+    m_line(&mut ls, two, M_GREEN, 3.5);
+    m_line(&mut ls, three, M_GREEN, 4.5);
     m_arrow(painter, pos2(r2.left() - 3.0, r2.center().y), M_GREEN);
     // blue: B into the difficulty (its row), the difficulty down the lower gap into 3 (alone: as it is); its corners
     // away from the green ones
@@ -1959,7 +1952,7 @@ fn merge_mock(ui: &egui::Ui, pal: &lg_ui::theme::Palette, icons: &mut lg_ui::ico
     m_line(&mut ls, vec![out(b, 8.0), bm], M_BLUE, w);
     m_arrow(painter, bm, M_BLUE);
     let b3 = pos2(r3.left() - 3.0, r3.center().y);
-    m_line(&mut ls, lane(out(m, 0.0), ch2 + 6.0, m.right() + 24.0, r3.left() - 40.0, b3), M_BLUE, w);
+    m_line(&mut ls, m_metro(out(m, 0.0), b3, m.right() + 24.0), M_BLUE, w);
     m_arrow(painter, b3, M_BLUE);
     m_draw_lines(painter, &ls);
 }
