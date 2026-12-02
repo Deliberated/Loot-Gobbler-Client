@@ -11,6 +11,7 @@
 //! keep, [`metrics`] measures what it optimises (crossings, then bends, then length), [`svg`] draws it for
 //! inspection, [`fixtures`] holds the graphs it is tested on.
 
+mod coords;
 pub mod fixtures;
 mod layered;
 pub mod metrics;
@@ -152,7 +153,7 @@ impl Default for Options {
 /// Lays the graph out.
 ///
 /// So far: cycles broken, layers assigned, long edges through dummies ([`layered`]); the boxes of each layer in the
-/// order crossing the fewest ([`order`]) and stacked, each edge stepping from vertex to vertex of its chain, turning in the middle of
+/// order crossing the fewest ([`order`]), each level with its neighbours as far as the gaps allow ([`coords`]); each edge stepping from vertex to vertex of its chain, turning in the middle of
 /// each gap; an edge inside a layer out to the layer's right side and back in.
 pub fn layout(g: &Graph, o: &Options) -> Layout {
     let lg = layered::build(g);
@@ -166,18 +167,18 @@ pub fn layout(g: &Graph, o: &Options) -> Layout {
     for l in 1..nl {
         x[l] = x[l - 1] + width[l - 1] + o.layer_gap;
     }
-    // each vertex's box: stacked in its layer in the order crossing the fewest (a dummy spans its layer's width)
+    // each vertex's box: at the height coordinate assignment gives it (a dummy spans its layer's width)
+    let cy = coords::assign(g, &lg, &order, o.node_gap);
     let mut rects = vec![Rect::default(); lg.vertices.len()];
     for (l, vs) in order.iter().enumerate() {
-        let mut y = 0.0;
         for &v in vs {
             let vx = &lg.vertices[v];
             let w = if vx.node.is_some() { vx.w } else { width[l] };
-            rects[v] = Rect { x: x[l], y, w, h: vx.h };
-            y += vx.h + o.node_gap;
+            rects[v] = Rect { x: x[l], y: cy[v] - vx.h / 2.0, w, h: vx.h };
         }
     }
     let nodes: Vec<Rect> = (0..g.nodes.len()).map(|i| rects[i]).collect();
+    let pt = coords::ports(g, &lg, &order);
     let mut edges: Vec<Vec<Point>> = vec![Vec::new(); g.edges.len()];
     for (k, chain) in lg.chains.iter().enumerate() {
         if chain.is_empty() {
@@ -187,7 +188,8 @@ pub fn layout(g: &Graph, o: &Options) -> Layout {
         let mut pts: Vec<Point> = Vec::new();
         for w in chain.windows(2) {
             let (a, b) = (rects[w[0]], rects[w[1]]);
-            let (s, t) = (Point::new(a.right(), a.center().y), Point::new(b.x, b.center().y));
+            let key = (w[0], w[1], g.edges[k].flow);
+            let (s, t) = (Point::new(a.right(), a.center().y + pt.out[&key]), Point::new(b.x, b.center().y + pt.into[&key]));
             let turn = x[lg.vertices[w[0]].layer as usize] + width[lg.vertices[w[0]].layer as usize] + o.layer_gap / 2.0;
             for p in [s, Point::new(turn, s.y), Point::new(turn, t.y), t] {
                 push(&mut pts, p);

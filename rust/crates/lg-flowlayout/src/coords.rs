@@ -1,0 +1,269 @@
+//! Coordinate assignment: where each vertex stands in its layer (its centre's height). Lines attach at ports: on a
+//! vertex's right side one per flow leaving it (a trunk), on its left side one per step arriving, each side's ports
+//! spread over its height in the order of the vertices at their other ends. Each vertex wants its ports level with
+//! the ports they connect to in the layers before and after: the weighted median of those (one line exactly straight).
+//! A layer is placed by priority (the steps of long edges most of all, so they run straight): the most important
+//! vertices where they wish, the others giving way, the order and the gaps kept. Sweeps down and up repeat it.
+
+use crate::Graph;
+use crate::layered::Layered;
+
+/// How strongly a step pulls its two ends level: between two dummies (a long edge) most, a dummy and a box less, two
+/// boxes least.
+fn pull(l: &Layered, a: usize, b: usize) -> f64 {
+    match (l.vertices[a].node.is_none(), l.vertices[b].node.is_none()) {
+        (true, true) => 8.0,
+        (true, false) | (false, true) => 2.0,
+        _ => 1.0,
+    }
+}
+
+/// The steps between layers, each once, as (upper, lower vertex, flow).
+pub(crate) fn steps(g: &Graph, l: &Layered) -> Vec<(usize, usize, u32)> {
+    let mut out: Vec<(usize, usize, u32)> = Vec::new();
+    for (k, chain) in l.chains.iter().enumerate() {
+        for w in chain.windows(2) {
+            let s = (w[0], w[1], g.edges[k].flow);
+            if !out.contains(&s) {
+                out.push(s);
+            }
+        }
+    }
+    out
+}
+
+/// Where each step leaves its upper vertex and reaches its lower one, as offsets from their centres.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Ports {
+    pub out: std::collections::HashMap<(usize, usize, u32), f64>,
+    pub into: std::collections::HashMap<(usize, usize, u32), f64>,
+}
+
+/// The ports: on a vertex's right side one per flow leaving (in the order of the highest vertex it goes to), on its
+/// left side one per step arriving (in the order of the vertex it comes from); spread evenly over the vertex's height
+/// (a dummy has one, its centre).
+pub(crate) fn ports(g: &Graph, l: &Layered, order: &[Vec<usize>]) -> Ports {
+    let mut pos = vec![0usize; l.vertices.len()];
+    for layer in order {
+        for (i, &v) in layer.iter().enumerate() {
+            pos[v] = i;
+        }
+    }
+    let st = steps(g, l);
+    let spread = |v: usize, k: usize, i: usize| {
+        if l.vertices[v].node.is_none() || k <= 1 {
+            0.0
+        } else {
+            let h = l.vertices[v].h;
+            (i + 1) as f64 * h / (k + 1) as f64 - h / 2.0
+        }
+    };
+    let mut p = Ports::default();
+    for v in 0..l.vertices.len() {
+        // leaving: one port per flow
+        let mut flows: Vec<(usize, u32)> = Vec::new();
+        for &(a, b, f) in &st {
+            if a == v {
+                match flows.iter_mut().find(|x| x.1 == f) {
+                    Some(x) => x.0 = x.0.min(pos[b]),
+                    None => flows.push((pos[b], f)),
+                }
+            }
+        }
+        flows.sort_unstable();
+        for &(a, b, f) in &st {
+            if a == v {
+                let i = flows.iter().position(|x| x.1 == f).unwrap_or(0);
+                p.out.insert((a, b, f), spread(v, flows.len(), i));
+            }
+        }
+        // arriving: one port per step
+        let mut ins: Vec<(usize, u32, usize)> = st.iter().filter(|s| s.1 == v).map(|s| (pos[s.0], s.2, s.0)).collect();
+        ins.sort_unstable();
+        for (i, &(_, f, a)) in ins.iter().enumerate() {
+            p.into.insert((a, v, f), spread(v, ins.len(), i));
+        }
+    }
+    p
+}
+
+/// Places one layer by priority: each vertex, the most important first, as near its wish as the vertices already
+/// placed allow (keeping the order and `gap[i]`, the least distance between the centres of vertices i and i+1), so the
+/// most important lines run straight and the others give way. `cur` is where they stand now.
+fn by_priority(cur: &[f64], want: &[f64], prio: &[f64], gap: &[f64]) -> Vec<f64> {
+    let n = want.len();
+    let mut y = cur.to_vec();
+    let mut c = vec![0.0; n];
+    for i in 1..n {
+        c[i] = c[i - 1] + gap[i - 1];
+    }
+    let mut placed = vec![false; n];
+    // equally important vertices wishing one height: the middle one of them gets it, the others give way above and
+    // below (a fan stays balanced)
+    let middle = |i: usize| {
+        let same: Vec<usize> = (0..n).filter(|&j| (want[j] - want[i]).abs() < 1.0 && (prio[j] - prio[i]).abs() < 1e-9).collect();
+        let m = same.iter().sum::<usize>() as f64 / same.len() as f64;
+        (i as f64 - m).abs()
+    };
+    let mut by: Vec<usize> = (0..n).collect();
+    by.sort_by(|a, b| prio[*b].total_cmp(&prio[*a]).then(middle(*a).total_cmp(&middle(*b))).then(a.cmp(b)));
+    for &i in &by {
+        let (mut lo, mut hi) = (f64::MIN, f64::MAX);
+        for j in 0..n {
+            if placed[j] && j < i {
+                lo = lo.max(y[j] + c[i] - c[j]);
+            } else if placed[j] && j > i {
+                hi = hi.min(y[j] - (c[j] - c[i]));
+            }
+        }
+        y[i] = want[i].clamp(lo, hi.max(lo));
+        placed[i] = true;
+    }
+    // the ones placed early may have left the ones after too little room: push those on
+    for i in 1..n {
+        y[i] = y[i].max(y[i - 1] + gap[i - 1]);
+    }
+    y
+}
+
+/// The weighted median of wishes (value, weight): a height one of them gets exactly.
+fn median(mut w: Vec<(f64, f64)>) -> f64 {
+    w.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let half = w.iter().map(|x| x.1).sum::<f64>() / 2.0;
+    let mut acc = 0.0;
+    for (v, wt) in &w {
+        acc += wt;
+        if acc >= half - 1e-9 {
+            return *v;
+        }
+    }
+    w.last().map_or(0.0, |x| x.0)
+}
+
+/// Each vertex's centre height. `gap` is the least room between two vertices of a layer.
+pub(crate) fn assign(g: &Graph, l: &Layered, order: &[Vec<usize>], gap: f64) -> Vec<f64> {
+    let n = l.vertices.len();
+    let st = steps(g, l);
+    let pt = ports(g, l, order);
+    let room = |a: usize, b: usize| (l.vertices[a].h + l.vertices[b].h) / 2.0 + gap;
+    // to start: stacked
+    let mut y = vec![0.0f64; n];
+    for layer in order {
+        let mut at = 0.0;
+        for (i, &v) in layer.iter().enumerate() {
+            if i > 0 {
+                at += room(layer[i - 1], v);
+            }
+            y[v] = at;
+        }
+    }
+    let place = |y: &mut Vec<f64>, ly: usize, up: bool, down: bool| {
+        let layer = &order[ly];
+        let mut want = Vec::with_capacity(layer.len());
+        let mut weight = Vec::with_capacity(layer.len());
+        for &v in layer {
+            let mut wishes: Vec<(f64, f64)> = Vec::new();
+            let mut w = 0.0;
+            for &(a, b, f) in &st {
+                // where this vertex's centre must be for the step's two ports to be level
+                let (o_out, o_in) = (pt.out[&(a, b, f)], pt.into[&(a, b, f)]);
+                let at = if up && b == v {
+                    Some(y[a] + o_out - o_in)
+                } else if down && a == v {
+                    Some(y[b] + o_in - o_out)
+                } else {
+                    None
+                };
+                if let Some(t) = at {
+                    let p = pull(l, a, b);
+                    wishes.push((t, p));
+                    w += p;
+                }
+            }
+            if w > 0.0 {
+                want.push(median(wishes));
+                weight.push(w);
+            } else {
+                // nothing to follow: stay, given way to by all
+                want.push(y[v]);
+                weight.push(0.0);
+            }
+        }
+        let gaps: Vec<f64> = layer.windows(2).map(|p| room(p[0], p[1])).collect();
+        let cur: Vec<f64> = layer.iter().map(|&v| y[v]).collect();
+        let placed = by_priority(&cur, &want, &weight, &gaps);
+        for (i, &v) in layer.iter().enumerate() {
+            y[v] = placed[i];
+        }
+    };
+    for _ in 0..12 {
+        for ly in 1..order.len() {
+            place(&mut y, ly, true, false);
+        }
+        for ly in (0..order.len().saturating_sub(1)).rev() {
+            place(&mut y, ly, false, true);
+        }
+    }
+    for ly in 0..order.len() {
+        place(&mut y, ly, true, true);
+    }
+    // from the top
+    let top = (0..n).map(|v| y[v] - l.vertices[v].h / 2.0).fold(f64::MAX, f64::min);
+    if top.is_finite() {
+        for v in y.iter_mut() {
+            *v -= top;
+        }
+    }
+    y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{fixtures, layered, order};
+
+    fn placed(g: &Graph) -> (Layered, Vec<Vec<usize>>, Vec<f64>) {
+        let l = layered::build(g);
+        let ord = order::minimise(g, &l);
+        let y = assign(g, &l, &ord, 20.0);
+        (l, ord, y)
+    }
+
+    #[test]
+    fn keeps_the_order_and_the_gaps() {
+        for (name, g) in fixtures::all() {
+            let (l, ord, y) = placed(&g);
+            for layer in &ord {
+                for p in layer.windows(2) {
+                    let need = (l.vertices[p[0]].h + l.vertices[p[1]].h) / 2.0 + 20.0;
+                    assert!(y[p[1]] - y[p[0]] >= need - 1e-6, "{name}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_edge_runs_straight() {
+        let g = fixtures::long_edge();
+        let (l, _, y) = placed(&g);
+        let c = &l.chains[3];
+        assert!((y[c[1]] - y[c[2]]).abs() < 1e-6, "its dummies level");
+    }
+
+    #[test]
+    fn a_fan_centres_on_its_branches() {
+        let g = fixtures::fan_out();
+        let (_, _, y) = placed(&g);
+        let mid = (y[1] + y[2] + y[3]) / 3.0;
+        assert!((y[0] - mid).abs() < 1.0, "{} vs {mid}", y[0]);
+    }
+
+    #[test]
+    fn the_more_important_keeps_its_wish() {
+        // two wishing the same height, 30 apart at least: the second (more important) stays, the first gives way
+        assert_eq!(by_priority(&[0.0, 30.0], &[10.0, 10.0], &[1.0, 5.0], &[30.0]), vec![-20.0, 10.0]);
+        // no conflict: each where it wishes
+        assert_eq!(by_priority(&[0.0, 30.0], &[0.0, 100.0], &[1.0, 1.0], &[30.0]), vec![0.0, 100.0]);
+        assert_eq!(median(vec![(0.0, 1.0), (10.0, 3.0)]), 10.0);
+    }
+}
