@@ -25,8 +25,6 @@ const TILE_W: f32 = 124.0;
 const TILE_H: f32 = 102.0;
 const TILE_GAP: f32 = 8.0;
 const PORTAL: f32 = 32.0;
-/// The Wizard, standing for "a character" on Pick a Character.
-const WIZARD: i32 = 782;
 
 #[derive(Default)]
 pub struct FameBonusesView {
@@ -146,11 +144,21 @@ impl FameBonusesView {
                         .on_hover_text("Pick the character to show the fame bonuses for: focus it with its eye under Characters");
                     painter.rect_filled(pick_r, 5.0, Color32::from_rgb(0x1A, 0x14, 0x20));
                     let ink = if resp.hovered() { p.gold } else { p.ink_soft };
-                    // the Wizard as "a character"
-                    if let Some(t) = icons.skin(ui.ctx(), data, WIZARD, 0, 0, 74) {
-                        let tint = if resp.hovered() { Color32::WHITE } else { Color32::from_gray(170) };
-                        painter.image(t.id(), Rect::from_center_size(pick_r.center(), vec2(74.0, 74.0)), crate::detail::uv(), tint);
-                    }
+                    // the focus eye, a "+" below it
+                    crate::characters::eye(
+                        &painter,
+                        Rect::from_center_size(pick_r.center() - vec2(0.0, 6.0), vec2(32.0, 32.0)),
+                        ink,
+                        Color32::from_rgb(0x1A, 0x14, 0x20),
+                    );
+                    jtext::draw(
+                        &painter,
+                        pos2(pick_r.center().x, pick_r.bottom() - 22.0),
+                        Align2::CENTER_CENTER,
+                        "+",
+                        &crate::theme::head(18.0),
+                        ink,
+                    );
                     painter.rect_stroke(pick_r, 5.0, Stroke::new(if resp.hovered() { 2.0 } else { 1.0 }, ink), StrokeKind::Inside);
                     jtext::draw(
                         &painter,
