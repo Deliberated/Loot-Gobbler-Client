@@ -459,7 +459,7 @@ fn flow(
             let d = *passes.entry((b, cc)).or_insert_with(|| {
                 items.push(Item::Pass);
                 col_of.push(cc);
-                size.push(vec2(0.0, 2.0));
+                size.push(vec2(0.0, 12.0));
                 ids[cc].push(items.len() - 1);
                 items.len() - 1
             });
@@ -514,13 +514,29 @@ fn flow(
             let clear = col.iter().all(|&o| {
                 o == i
                     || if matches!(items[o], Item::Pass) {
-                        (cy[o] - want).abs() > 8.0
+                        (cy[o] - want).abs() > 20.0
                     } else {
-                        (cy[o] - want).abs() > size[o].y / 2.0 + 12.0
+                        (cy[o] - want).abs() > size[o].y / 2.0 + 16.0
                     }
             });
             if clear {
                 cy[i] = want;
+            }
+        }
+    }
+    // the rewards spread over the same height as the beginning (the first column)
+    let (f_lo, f_hi) =
+        ids[0].iter().fold((f32::MAX, f32::MIN), |(l, h), &i| (l.min(cy[i] - size[i].y / 2.0), h.max(cy[i] + size[i].y / 2.0)));
+    {
+        let mut gs: Vec<usize> = ids[goal_col].iter().copied().filter(|&i| matches!(items[i], Item::Goal(_))).collect();
+        gs.sort_by(|a, b| cy[*a].total_cmp(&cy[*b]));
+        let sum: f32 = gs.iter().map(|&i| size[i].y).sum();
+        if gs.len() > 1 && f_hi - f_lo > sum + 14.0 * (gs.len() - 1) as f32 {
+            let space = (f_hi - f_lo - sum) / (gs.len() - 1) as f32;
+            let mut y = f_lo;
+            for &i in &gs {
+                cy[i] = y + size[i].y / 2.0;
+                y += size[i].y + space;
             }
         }
     }
@@ -529,15 +545,92 @@ fn flow(
     let tallest = (hi - lo).max(TRAY_H);
     // the columns' widths: their widest box
     let col_w: Vec<f32> = (0..cols).map(|c| ids[c].iter().map(|&i| size[i].x).fold(40.0, f32::max)).collect();
-    let gap = 110.0;
-    let w = col_w.iter().sum::<f32>() + gap * (cols - 1) as f32;
+    // where a line leaves a box and enters one (a one-of-several below its label), before placing
+    let mid_of = |i: usize| {
+        cy[i]
+            + match &items[i] {
+                Item::Bundle(b) if matches!(g.nodes[*b].bundle, Bundle::OneOf { .. }) => LABEL_H / 2.0,
+                _ => 0.0,
+            }
+    };
+    // the upright stretches in each gap, each its own lane: the solid lines' (one per box they turn to, lines to the
+    // same box meeting there; the higher box further left), the dashed and dotted lines' (near the side they leave
+    // or enter)
+    let gaps = cols.saturating_sub(1);
+    let mut solid_v: Vec<Vec<usize>> = vec![Vec::new(); gaps];
+    for (c, list) in solid_v.iter_mut().enumerate() {
+        let mut vs: Vec<usize> = segs.iter().filter(|s| col_of[s.0] == c && (mid_of(s.0) - mid_of(s.1)).abs() > 1.0).map(|s| s.1).collect();
+        vs.sort_by(|a, b| mid_of(*a).total_cmp(&mid_of(*b)));
+        vs.dedup();
+        *list = vs;
+    }
+    let links: Vec<(usize, usize, u8)> = g
+        .flows
+        .iter()
+        .filter(|(a, b, _)| !g.opens.contains(&(*a, *b)))
+        .map(|(a, b, _)| (*a, *b, 1u8))
+        .chain(g.could.iter().map(|(a, b)| (*a, *b, 2u8)))
+        .collect();
+    // (links of one style share their way: those leaving one box one lane, those into one box one lane; a lane is
+    // (bundle, style, which end))
+    let mut near_left: Vec<Vec<(usize, u8, u8)>> = vec![Vec::new(); gaps];
+    let mut near_right: Vec<Vec<(usize, u8, u8)>> = vec![Vec::new(); gaps];
+    let add = |list: &mut Vec<(usize, u8, u8)>, key: (usize, u8, u8)| {
+        if !list.contains(&key) {
+            list.push(key);
+        }
+    };
+    for (a, b, style) in &links {
+        let (ca, cb) = (col_of[node_item[*a]], col_of[node_item[*b]]);
+        if ca >= gaps {
+            continue;
+        }
+        if ca == cb {
+            add(&mut near_left[ca], (*b, *style, 2));
+        } else if ca < cb {
+            add(&mut near_left[ca], (*a, *style, 0));
+            if cb > ca + 1 {
+                add(&mut near_right[cb - 1], (*b, *style, 1));
+            }
+        } else {
+            if ca >= 1 {
+                add(&mut near_right[ca - 1], (*a, *style, 0));
+            }
+            add(&mut near_left[cb], (*b, *style, 1));
+        }
+    }
+    // a gap as wide as its lanes need (at least the usual)
+    let gap_w: Vec<f32> =
+        (0..gaps).map(|c| 110.0f32.max((near_left[c].len() + solid_v[c].len() + near_right[c].len() + 1) as f32 * 16.0)).collect();
+    let w = col_w.iter().sum::<f32>() + gap_w.iter().sum::<f32>();
     let top_h = 22.0;
     let (area, _) = ui.allocate_exact_size(vec2(w.max(ui.available_width()), top_h + tallest + 16.0), Sense::hover());
     let painter = ui.painter().clone();
     let left = area.left() + ((area.width() - w) / 2.0).max(0.0);
     let mut col_x = vec![left; cols];
     for c in 1..cols {
-        col_x[c] = col_x[c - 1] + col_w[c - 1] + gap;
+        col_x[c] = col_x[c - 1] + col_w[c - 1] + gap_w[c - 1];
+    }
+    // each lane's x: the gap's lanes spread evenly, left to right
+    let mut lane: std::collections::HashMap<(usize, usize), f32> = std::collections::HashMap::new();
+    let mut link_x: std::collections::HashMap<(usize, u8, u8), f32> = std::collections::HashMap::new();
+    for c in 0..gaps {
+        let x0 = col_x[c] + col_w[c];
+        let m = near_left[c].len() + solid_v[c].len() + near_right[c].len();
+        let at = |i: usize| x0 + (i + 1) as f32 * gap_w[c] / (m + 1) as f32;
+        let mut i = 0;
+        for k in &near_left[c] {
+            link_x.insert(*k, at(i));
+            i += 1;
+        }
+        for v in &solid_v[c] {
+            lane.insert((c, *v), at(i));
+            i += 1;
+        }
+        for k in &near_right[c] {
+            link_x.insert(*k, at(i));
+            i += 1;
+        }
     }
     let y0 = area.top() + top_h - lo;
     let rects: Vec<Rect> = (0..n)
@@ -548,28 +641,17 @@ fn flow(
             Rect::from_min_size(pos2(col_x[c], y0 + cy[i] - size[i].y / 2.0), vec2(wdt, size[i].y))
         })
         .collect();
-    // where a line leaves a box and enters one (a one-of-several below its label)
-    let mid_y = |i: usize| match &items[i] {
-        Item::Bundle(b) if matches!(g.nodes[*b].bundle, Bundle::OneOf { .. }) => rects[i].center().y + LABEL_H / 2.0,
-        _ => rects[i].center().y,
-    };
+    let mid_y = |i: usize| y0 + mid_of(i);
     let is_pass = |i: usize| matches!(items[i], Item::Pass);
     let line = gold_line;
     let seg = |a: usize, b: usize| seg_col.get(&(a, b)).copied().unwrap_or(line);
     let width = |n: usize| (2.0 + (n as f32 - 1.0) * 0.9).min(5.0);
-    // the lines' turns: in each gap between two columns one x for each box lines turn there to (the higher further
-    // left), so lines to the same box meet where they turn
-    let mut lane: std::collections::HashMap<(usize, usize), f32> = std::collections::HashMap::new();
-    for c in 0..cols.saturating_sub(1) {
-        let (x0, x1) = (col_x[c] + col_w[c], col_x[c + 1]);
-        let mut vs: Vec<usize> = segs.iter().filter(|s| col_of[s.0] == c && (mid_y(s.0) - mid_y(s.1)).abs() > 1.0).map(|s| s.1).collect();
-        vs.sort_by(|a, b| mid_y(*a).total_cmp(&mid_y(*b)));
-        vs.dedup();
-        let n = vs.len();
-        for (k, v) in vs.into_iter().enumerate() {
-            lane.insert((c, v), x0 + (k + 1) as f32 * (x1 - x0) / (n + 1) as f32);
-        }
-    }
+    // the colour a line leaving a box comes from (that of the lines arriving there): it fades from it into its own
+    let came = |u: usize| match &items[u] {
+        Item::Bundle(b) => Some(node_colour(*b)),
+        Item::Pass => segs.iter().find(|s| s.1 == u).map(|s| seg(s.0, s.1)),
+        Item::Goal(_) => None,
+    };
     let mut lines: Vec<RouteLine> = Vec::new();
     // into each box: how many lines arrive (the last stretch and the arrowhead as wide as they are together)
     let mut arriving: std::collections::HashMap<usize, (usize, Color32, f32)> = std::collections::HashMap::new();
@@ -588,7 +670,9 @@ fn flow(
             e.0 += n_uv;
             e.2 = e.2.max(turn);
         }
-        lines.push(RouteLine { pts, colour: seg(u, v), width: width(n_uv), style: 0 });
+        let colour = seg(u, v);
+        let from = came(u).filter(|c| *c != colour);
+        lines.push(RouteLine { pts, colour, width: width(n_uv), style: 0, from });
     }
     // the last stretch into a box several lines arrive at: as wide as they are together; every arrowhead sized to its
     // line, the lines stopping a little inside it
@@ -598,7 +682,7 @@ fn flow(
         let w = width(n_in);
         if n_in > 1 {
             // from where they merge: the turn nearest the box
-            lines.push(RouteLine { pts: vec![pos2(turn.min(tip.x - 12.0), tip.y), tip], colour, width: w, style: 0 });
+            lines.push(RouteLine { pts: vec![pos2(turn.min(tip.x - 12.0), tip.y), tip], colour, width: w, style: 0, from: None });
         }
         heads.push((tip, colour, w, false));
     }
@@ -615,7 +699,7 @@ fn flow(
         // (clear of the solid lines passing there too)
         let boxes: Vec<Rect> = (0..n)
             .filter(|&i| col_of[i] > from_col && col_of[i] < to_col)
-            .map(|i| if is_pass(i) { rects[i].expand2(vec2(0.0, 8.0)) } else { rects[i].expand(8.0) })
+            .map(|i| if is_pass(i) { rects[i].expand2(vec2(0.0, 10.0)) } else { rects[i].expand(10.0) })
             .collect();
         let clear = |y: f32| !boxes.iter().any(|r| y >= r.top() && y <= r.bottom());
         if clear(want) {
@@ -625,62 +709,59 @@ fn flow(
         cands.sort_by(|a, b| (a - want).abs().total_cmp(&(b - want).abs()));
         cands.first().copied().unwrap_or(want)
     };
-    let gap_mid = |c: usize| col_x[c] + col_w[c] + gap * 0.5;
-    // dashed (runs flowing into a difficulty) and dotted (where it could take runs from): straight, 90° corners, through
-    // the gaps; within one column out to its right side and back in
-    let mut side = 0.0f32;
-    let mut link = |a: usize,
-                    b: usize,
-                    style: u8,
-                    colour: Color32,
-                    lines: &mut Vec<RouteLine>,
-                    heads: &mut Vec<(Pos2, Color32, f32, bool)>| {
-        let (ia, ib) = (node_item[a], node_item[b]);
+    // dashed (runs flowing into a difficulty) and dotted (where it could take runs from): straight, 90° corners, each
+    // upright stretch in a lane of its own; within one column out to its right side and back in
+    // the height links into one box (of one style) run along between the columns: one for them all
+    let mut shared_y: std::collections::HashMap<(usize, u8), f32> = std::collections::HashMap::new();
+    for (a, b, style) in &links {
+        let (ca, cb) = (col_of[node_item[*a]], col_of[node_item[*b]]);
+        let rb = rects[node_item[*b]];
+        let yb = rb.top() + rb.height() * if *style == 1 { 0.3 } else { 0.75 };
+        if ca + 1 < cb {
+            let y = free_y(ca, cb, yb);
+            shared_y.entry((*b, *style)).or_insert(y);
+        }
+    }
+    for (a, b, style) in links.iter() {
+        let style = *style;
+        let colour = if style == 1 { node_colour(*b) } else { node_colour(*b).gamma_multiply(0.75) };
+        let (ia, ib) = (node_item[*a], node_item[*b]);
         let (ra, rb) = (rects[ia], rects[ib]);
         let (ca, cb) = (col_of[ia], col_of[ib]);
         let ya = ra.center().y + if style == 1 { 8.0 } else { 14.0 };
         let yb = rb.top() + rb.height() * if style == 1 { 0.3 } else { 0.75 };
         let w = 1.5;
-        if ca == cb {
-            side += 6.0;
-            let x = col_x[ca] + col_w[ca] + 10.0 + side.min(30.0);
+        let x0 = link_x.get(&(if ca == cb { *b } else { *a }, style, if ca == cb { 2 } else { 0 })).copied();
+        let x1 = link_x.get(&(*b, style, 1)).copied();
+        let (wp, tip, left_head) = if ca == cb {
+            let x = x0.unwrap_or(col_x[ca] + col_w[ca] + 16.0);
             let tip = pos2(rb.right() + 3.0, yb);
-            lines.push(RouteLine {
-                pts: rounded(&[pos2(ra.right(), ya), pos2(x, ya), pos2(x, yb), pos2(tip.x + head_size(w).0 - 3.0, yb)], 8.0),
-                colour,
-                width: w,
-                style,
-            });
-            heads.push((tip, colour, w, true));
+            (vec![pos2(ra.right(), ya), pos2(x, ya), pos2(x, yb), pos2(tip.x + head_size(w).0 - 3.0, yb)], tip, true)
         } else if ca < cb {
             let tip = pos2(rb.left() - 3.0, yb);
-            let (xa, xb) = (gap_mid(ca) + 8.0 * style as f32, col_x[cb] - 18.0 - 6.0 * style as f32);
-            let yc = free_y(ca, cb, yb);
-            let wp = if cb == ca + 1 {
-                vec![pos2(ra.right(), ya), pos2(xa, ya), pos2(xa, yb), pos2(tip.x - head_size(w).0 + 3.0, yb)]
+            let xa = x0.unwrap_or(col_x[ca] + col_w[ca] + 20.0);
+            let end = pos2(tip.x - head_size(w).0 + 3.0, yb);
+            if cb == ca + 1 {
+                (vec![pos2(ra.right(), ya), pos2(xa, ya), pos2(xa, yb), end], tip, false)
             } else {
-                vec![pos2(ra.right(), ya), pos2(xa, ya), pos2(xa, yc), pos2(xb, yc), pos2(xb, yb), pos2(tip.x - head_size(w).0 + 3.0, yb)]
-            };
-            lines.push(RouteLine { pts: rounded(&wp, 8.0), colour, width: w, style });
-            heads.push((tip, colour, w, false));
+                let xb = x1.unwrap_or(col_x[cb] - 20.0);
+                let yc = shared_y.get(&(*b, style)).copied().unwrap_or_else(|| free_y(ca, cb, yb));
+                (vec![pos2(ra.right(), ya), pos2(xa, ya), pos2(xa, yc), pos2(xb, yc), pos2(xb, yb), end], tip, false)
+            }
         } else {
             // back to an earlier column: out of its left, along a free height, into the box's right
             let tip = pos2(rb.right() + 3.0, yb);
-            let (xa, xb) = (col_x[ca] - gap * 0.5 + 8.0 * style as f32, col_x[cb] + col_w[cb] + 18.0 + 6.0 * style as f32);
+            let xa = x0.unwrap_or(col_x[ca] - 20.0);
+            let xb = x1.unwrap_or(col_x[cb] + col_w[cb] + 20.0);
             let yc = free_y(cb, ca, yb);
-            let wp =
-                vec![pos2(ra.left(), ya), pos2(xa, ya), pos2(xa, yc), pos2(xb, yc), pos2(xb, yb), pos2(tip.x + head_size(w).0 - 3.0, yb)];
-            lines.push(RouteLine { pts: rounded(&wp, 8.0), colour, width: w, style });
-            heads.push((tip, colour, w, true));
-        }
-    };
-    for (a, b, _) in &g.flows {
-        if !g.opens.contains(&(*a, *b)) {
-            link(*a, *b, 1, node_colour(*b), &mut lines, &mut heads);
-        }
-    }
-    for (a, b) in &g.could {
-        link(*a, *b, 2, node_colour(*b).gamma_multiply(0.75), &mut lines, &mut heads);
+            (
+                vec![pos2(ra.left(), ya), pos2(xa, ya), pos2(xa, yc), pos2(xb, yc), pos2(xb, yb), pos2(tip.x + head_size(w).0 - 3.0, yb)],
+                tip,
+                true,
+            )
+        };
+        lines.push(RouteLine { pts: rounded(&wp, 8.0), colour, width: w, style, from: None });
+        heads.push((tip, colour, w, left_head));
     }
     draw_lines(&painter, &lines);
     for (tip, colour, w, left) in heads {
@@ -1129,10 +1210,32 @@ struct RouteLine {
     colour: Color32,
     width: f32,
     style: u8,
+    /// The colour it fades from over its first stretch (that of the lines it comes from), if another.
+    from: Option<Color32>,
 }
 
 /// A line through waypoints joined straight (each step level or upright), its corners rounded (90°).
 fn rounded(wp: &[Pos2], r: f32) -> Vec<Pos2> {
+    let mut clean: Vec<Pos2> = Vec::new();
+    for p in wp {
+        if clean.last().is_none_or(|q| (*q - *p).length() > 0.5) {
+            clean.push(*p);
+        }
+    }
+    let mut k = 1;
+    while k + 1 < clean.len() {
+        let (a, p, b) = (clean[k - 1], clean[k], clean[k + 1]);
+        let cross = (p - a).x * (b - p).y - (p - a).y * (b - p).x;
+        if cross.abs() < 0.5 {
+            clean.remove(k);
+        } else {
+            k += 1;
+        }
+    }
+    let wp = &clean[..];
+    if wp.len() < 3 {
+        return wp.to_vec();
+    }
     let mut out = vec![wp[0]];
     for k in 1..wp.len() - 1 {
         let (p, a, b) = (wp[k], wp[k - 1], wp[k + 1]);
@@ -1241,8 +1344,13 @@ fn draw_lines(painter: &egui::Painter, ls: &[RouteLine]) {
                 let chord = p1 - p0;
                 let clen = chord.length().max(1e-6);
                 let dir = chord / clen;
+                // up over a level stretch, to the right on an upright one
                 let mut nrm = vec2(dir.y, -dir.x);
-                if nrm.y > 0.0 || (nrm.y.abs() < 1e-3 && nrm.x > 0.0) {
+                if dir.x.abs() >= dir.y.abs() {
+                    if nrm.y > 0.0 {
+                        nrm = -nrm;
+                    }
+                } else if nrm.x < 0.0 {
                     nrm = -nrm;
                 }
                 let h = HOP.min(clen * 0.6);
@@ -1258,9 +1366,42 @@ fn draw_lines(painter: &egui::Painter, ls: &[RouteLine]) {
             out.push(pts[k]);
         }
         match l.style {
-            0 => {
-                painter.add(Shape::line(out, Stroke::new(l.width, l.colour)));
-            }
+            0 => match l.from {
+                // from the colour it comes from into its own over its first ~7 mm
+                Some(c0) => {
+                    const FADE: f32 = 26.0;
+                    let mix = |t: f32| {
+                        let m = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
+                        Color32::from_rgba_unmultiplied(
+                            m(c0.r(), l.colour.r()),
+                            m(c0.g(), l.colour.g()),
+                            m(c0.b(), l.colour.b()),
+                            m(c0.a(), l.colour.a()),
+                        )
+                    };
+                    let mut d = 0.0;
+                    let mut k = 0;
+                    while k + 1 < out.len() && d < FADE {
+                        let len = (out[k + 1] - out[k]).length();
+                        // short pieces, each in its share of the fade
+                        let pieces = (len / 3.0).ceil().max(1.0) as usize;
+                        for q in 0..pieces {
+                            let (t0, t1) = (q as f32 / pieces as f32, (q + 1) as f32 / pieces as f32);
+                            let (p0, p1) = (out[k] + (out[k + 1] - out[k]) * t0, out[k] + (out[k + 1] - out[k]) * t1);
+                            let at = ((d + len * (t0 + t1) / 2.0) / FADE).min(1.0);
+                            painter.line_segment([p0, p1], Stroke::new(l.width, mix(at)));
+                        }
+                        d += len;
+                        k += 1;
+                    }
+                    if k + 1 < out.len() {
+                        painter.add(Shape::line(out[k..].to_vec(), Stroke::new(l.width, l.colour)));
+                    }
+                }
+                None => {
+                    painter.add(Shape::line(out, Stroke::new(l.width, l.colour)));
+                }
+            },
             1 => painter.extend(Shape::dashed_line(&out, Stroke::new(l.width, l.colour), 5.0, 4.0)),
             _ => painter.extend(Shape::dotted_line(&out, l.colour, 6.0, 1.3)),
         }
