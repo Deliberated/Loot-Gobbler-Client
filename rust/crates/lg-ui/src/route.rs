@@ -432,8 +432,8 @@ fn stack_panel(
     const PER_ROW: usize = 6;
     let cols = entries.len().min(PER_ROW);
     let rows = entries.len().div_ceil(PER_ROW);
-    let (w, h) = (cols as f32 * CELL + 16.0, rows as f32 * (CELL + 12.0) + 16.0 + 22.0);
-    let panel = Rect::from_min_size(pos2(ir.center().x - 20.0, ir.top() - 8.0 - h), vec2(w.max(290.0), h));
+    let (w, h) = (cols as f32 * CELL + 16.0, rows as f32 * (CELL + 12.0) + 12.0);
+    let panel = Rect::from_min_size(pos2(ir.center().x - 20.0, ir.top() - 8.0 - h), vec2(w, h));
     let hover = ui.input(|i| i.pointer.hover_pos());
     let id = ui.scope_id().with(("route-stack", col, d.name.as_str()));
     let was_open: bool = ui.data(|m| m.get_temp(id)).unwrap_or(false);
@@ -459,13 +459,14 @@ fn stack_panel(
         );
         let ground = Color32::from_rgb(p.header.r(), p.header.g(), p.header.b());
         painter.rect(grown, 6.0, ground, Stroke::new(1.0, p.gold.gamma_multiply(0.6)), StrokeKind::Inside);
-        let mut named: Option<&Entry> = None;
         for (k, en) in entries.iter().enumerate() {
             let (c, rw) = ((k % PER_ROW) as f32, (k / PER_ROW) as f32);
             let cell =
                 Rect::from_min_size(pos2(area.left() + 8.0 + c * CELL, area.top() + 8.0 + rw * (CELL + 12.0)), vec2(CELL, CELL + 12.0));
             let cell = Rect::from_center_size(cell.center() + (from - cell.center()) * (1.0 - e) * 0.6, cell.size());
-            let resp = aui.interact(cell, id.with(("cell", k)), if choice.is_some() { Sense::click() } else { Sense::hover() });
+            let resp = aui
+                .interact(cell, id.with(("cell", k)), if choice.is_some() { Sense::click() } else { Sense::hover() })
+                .on_hover_text(&en.name);
             let under = t > 0.99 && resp.hovered();
             if under && choice.is_some() {
                 aui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -501,30 +502,7 @@ fn stack_panel(
                 &text(12.0),
                 if en.on { p.ink_soft } else { fixed::MUTED },
             );
-            if under {
-                named = Some(en);
-            }
         }
-        // below the grid: the one under the mouse, else what they are
-        let line = match (named, choice) {
-            (Some(en), Some(_)) => {
-                format!("{} · {} · click to {}", en.name, en.note, if en.picked { "stop focusing on it" } else { "focus on it" })
-            }
-            (Some(en), None) => format!("{} · difficulty {}", en.name, en.note),
-            (None, Some(_)) => "Any one will do: click to focus on it".to_string(),
-            (None, None) => {
-                d.fills.first().map_or(String::new(), |(lo, hi)| format!("Any of these counts: difficulty {}–{}", trim(*lo), trim(*hi)))
-            }
-        };
-        let f = text(14.0);
-        jtext::draw(
-            &painter,
-            pos2(area.left() + 10.0, area.bottom() - 8.0),
-            Align2::LEFT_BOTTOM,
-            &widgets::fit(&painter, &line, &f, area.width() - 20.0),
-            &f,
-            if named.is_some() { p.ink } else { fixed::MUTED },
-        );
     });
     if let (Some(name), Some(c)) = (toggle, choice) {
         let value = quest_route::toggled_choice(choices_value, &c.id, &name);

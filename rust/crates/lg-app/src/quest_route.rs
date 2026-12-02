@@ -104,6 +104,8 @@ pub struct RouteDungeon {
     pub fills: Vec<(f64, f64)>,
     /// Where it is one of several an objective lets do.
     pub choice: Option<Choice>,
+    /// Shown beside another dungeon either of which will do (that one's runs are the ones counted).
+    pub alt_of: Option<String>,
 }
 
 /// Dungeons of a difficulty a step needs: how many, and how many of its dungeons count already.
@@ -135,7 +137,8 @@ pub struct Step {
 
 impl Step {
     pub fn runs(&self) -> i32 {
-        self.dungeons.iter().map(|d| d.runs).sum::<i32>() + self.ranges.iter().map(|r| (r.needed - r.covered).max(0)).sum::<i32>()
+        self.dungeons.iter().filter(|d| d.alt_of.is_none()).map(|d| d.runs).sum::<i32>()
+            + self.ranges.iter().map(|r| (r.needed - r.covered).max(0)).sum::<i32>()
     }
 }
 
@@ -346,6 +349,7 @@ fn step(
             under: None,
             fills: Vec::new(),
             choice: None,
+            alt_of: None,
         });
         e.runs = e.runs.max(runs);
         if !e.missions.iter().any(|m| m == mission) {
@@ -439,21 +443,28 @@ fn step(
         let mut shown: Vec<&(Pick, i32)> =
             options.iter().filter(|o| base.iter().any(|b| b.0.0 == o.0.0) || (progress(o) > 0 && progress(o) >= ahead)).collect();
         shown.sort_by_key(|(o, _)| o.1);
-        let Some(((d, n, under), _)) = shown.first().map(|x| (*x).clone()) else { continue };
-        add(&mut need, &d, n, &mname, under);
+        let Some(front) = shown.first().map(|x| x.0.0.clone()) else { continue };
         let choice = Choice {
             id,
             options: options.iter().map(|((o, left, _), asked)| (o.clone(), *left, *asked)).collect(),
             picked,
             shown: shown.iter().map(|(o, _)| o.0.clone()).collect(),
         };
-        if let Some(e) = need.get_mut(&d) {
-            for (o, _) in &options {
-                if !choice.shown.contains(&o.0) && !e.instead_of.contains(&o.0) {
-                    e.instead_of.push(o.0.clone());
+        // each shown dungeon a box of its own; beside the one in front, the others are "or"
+        for ((d, n, under), _) in shown.iter().map(|x| (*x).clone()) {
+            let new = !need.contains_key(&d);
+            add(&mut need, &d, n, &mname, under);
+            if let Some(e) = need.get_mut(&d) {
+                for (o, _) in &options {
+                    if !choice.shown.contains(&o.0) && !e.instead_of.contains(&o.0) {
+                        e.instead_of.push(o.0.clone());
+                    }
+                }
+                e.choice = Some(choice.clone());
+                if new && d != front {
+                    e.alt_of = Some(front.clone());
                 }
             }
-            e.choice = Some(choice);
         }
     }
     // what the difficulties still lack: a dungeon of that difficulty (one the step runs anyway, else the first of
