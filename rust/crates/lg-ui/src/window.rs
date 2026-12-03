@@ -354,6 +354,11 @@ impl Window {
 
     /// Opens a tab, or a page of it: "Inventory:st", "Inventory:log", "Characters:<charId|classes|pets>",
     /// "Battles:dps|overlay", "Social:discord", "Guild:<page name>".
+    /// The tab shown (for the log).
+    pub fn shown(&self) -> &str {
+        &self.tab_seen
+    }
+
     pub fn open(&mut self, spec: &str) {
         let (tab, page) = spec.split_once(':').map_or((spec, ""), |(t, p)| (t, p));
         self.shell.selected = tab.to_string();

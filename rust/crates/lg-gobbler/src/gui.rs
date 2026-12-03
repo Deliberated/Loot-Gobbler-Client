@@ -774,9 +774,13 @@ impl eframe::App for Gui {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // a slow frame is written to the log with what took the time (to find where the window lags)
+        let t0 = std::time::Instant::now();
+        let mut packets = 0usize;
         // what was captured since the last frame
         if let Some(c) = &self.capture {
             let frames: Vec<_> = c.frames.try_iter().take(5000).collect();
+            packets = frames.len();
             for f in frames {
                 self.feeder.frame(&mut self.app, &self.own, f.link_type, (f.micros / 1000) as i64, &f.data);
             }
@@ -805,28 +809,54 @@ impl eframe::App for Gui {
         if self.capture.is_some() || self.window.shell.overlays_on {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
         }
+        let t_packets = t0.elapsed();
         self.sounds();
         self.chosen();
         self.granted();
         if self.granting.is_some() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
         }
+        let t1 = std::time::Instant::now();
         self.server(ui.ctx());
+        let t_server = t1.elapsed();
         // what the views asked for last frame is done before this one is drawn
+        let t1 = std::time::Instant::now();
         if !self.handing_over
             && let Err(e) = self.app.save_changed(&self.own)
         {
             lg_app::applog::err(&format!("cannot save into {}: {e}", self.own.display()));
         }
+        let t_save = t1.elapsed();
+        let t1 = std::time::Instant::now();
         let mut all = ui.new_child(egui::UiBuilder::new().max_rect(ui.ctx().content_rect()));
         self.window.show(&mut all, &self.app, now_ms());
+        let t_view = t1.elapsed();
         // the Server tab took these in
         self.app.server.clear_password = false;
         self.app.server.clear_register_token = false;
         self.app.server.clear_redeem = false;
         self.app.server.moderation.clear_note = false;
         let mut asks = Vec::new();
+        let t1 = std::time::Instant::now();
         self.overlays.show(ui.ctx(), &mut self.window.icons, &self.app, &self.window.props, now_ms(), &mut asks);
+        let t_overlays = t1.elapsed();
+        let total = t0.elapsed();
+        if total.as_millis() >= 80 {
+            let ms = |d: std::time::Duration| d.as_millis();
+            lg_app::applog::line(
+                "slow",
+                &format!(
+                    "frame {} ms: packets {} ({packets}), server {}, save {}, view {} ({}), overlays {}",
+                    ms(total),
+                    ms(t_packets),
+                    ms(t_server),
+                    ms(t_save),
+                    ms(t_view),
+                    self.window.shown(),
+                    ms(t_overlays)
+                ),
+            );
+        }
         for a in asks {
             self.window.ask(a);
         }
