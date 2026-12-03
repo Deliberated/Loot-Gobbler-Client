@@ -61,9 +61,24 @@ pub fn with_colour(guild_version: bool, g: &lg_gamedata::colours::Group) -> Stri
     format!("{}{CUPE}:{}", if guild_version { "g" } else { "" }, g.code)
 }
 
-/// A mode a run can be in: one of [`MODES`], or a C-UPE with its colour.
+/// A C-UPE in a colour of your own (`CUPE:Own:<hue>:<within>`): its hue (black -1, white 361) and how close.
+pub fn own(mode: &str) -> Option<(f32, f32)> {
+    if kind(mode) != CUPE {
+        return None;
+    }
+    let rest = base(mode).strip_prefix("CUPE:Own:")?;
+    let (h, w) = rest.split_once(':')?;
+    Some((h.parse().ok()?, w.parse().ok()?))
+}
+
+/// The C-UPE in a colour of your own, with or without its guild version.
+pub fn with_own(guild_version: bool, hue: f32, within: f32) -> String {
+    format!("{}{CUPE}:Own:{}:{}", if guild_version { "g" } else { "" }, hue.round() as i32, within.round() as i32)
+}
+
+/// A mode a run can be in: one of [`MODES`], or a C-UPE with its colour (a group, or one of your own).
 pub fn known(mode: &str) -> bool {
-    MODES.contains(&mode) || colour(mode).is_some()
+    MODES.contains(&mode) || colour(mode).is_some() || own(mode).is_some()
 }
 
 /// A mode's name as shown: the variants as `<letter>-UPE` / `<letters>-PE`, the guild version marked at the UPE or
@@ -82,6 +97,14 @@ pub fn label(mode: &str) -> String {
 
 /// A run's mode in words: its name, a C-UPE's colour after it ("C-UPE · Red").
 pub fn named(mode: &str) -> String {
+    if let Some((h, w)) = own(mode) {
+        let what = match h {
+            h if h <= lg_gamedata::colours::OWN_BLACK => "black".to_string(),
+            h if h >= lg_gamedata::colours::OWN_WHITE => "white".to_string(),
+            h => format!("{}° ±{}°", h.round(), w.round()),
+        };
+        return format!("{} · your colour ({what})", label(mode));
+    }
     match colour(mode) {
         Some(g) => format!("{} · {}", label(mode), g.label),
         None => label(mode),
@@ -277,6 +300,8 @@ pub struct Run {
     pub t0_start: Option<bool>,
     pub pet: bool,
     pub no_pet: bool,
+    /// A C-UPE in a colour of your own: the items that fitted it when the run started, its only items.
+    pub palette: Vec<i32>,
 }
 
 /// Java `repair`, at loading: old modes renamed, then the per-slot arrays the length of the slots.
@@ -390,6 +415,9 @@ fn read_run(v: &lg_world::json::Json) -> Result<(Run, bool), crate::java::Thrown
         r.trades = x;
     }
     r.t0_start = gson::boolean(v.get("t0Start"))?;
+    if let Some(x) = ints_or("palette")? {
+        r.palette = x;
+    }
     Ok((r, mode_missing))
 }
 
@@ -418,6 +446,7 @@ impl Run {
             t0_start: None,
             pet: false,
             no_pet: false,
+            palette: Vec::new(),
         }
     }
 
@@ -718,7 +747,8 @@ impl Upe {
             repair(run);
             let items = Items(data);
             for g in reward_groups {
-                let fits: Vec<i32> = g.iter().copied().filter(|id| Self::misfit(&items, &run.mode, *id, None).is_none()).collect();
+                let fits: Vec<i32> =
+                    g.iter().copied().filter(|id| Self::misfit(&items, &run.mode, *id, None, &run.palette).is_none()).collect();
                 if fits.len() < g.len() {
                     crate::applog::line("upe", &format!("Mission reward items {:?} do not fit a {} loadout: left out", g, run.mode));
                 }
@@ -745,7 +775,7 @@ impl Upe {
 
 /// Whether an item may be in the loadout of a run in this mode (UT or ST for a UPE, UT only for a pure UPE...).
 pub fn fits_mode(data: &GameData, mode: &str, item: i32) -> bool {
-    Upe::misfit(&Items(data), mode, item, None).is_none()
+    Upe::misfit(&Items(data), mode, item, None, &[]).is_none()
 }
 
 fn use_allowance(run: &mut Run, item: i32) -> bool {
@@ -778,6 +808,7 @@ fn merge_run(mine: &mut Run, o: Run) {
     if o.marked_at > mine.marked_at {
         mine.mode = o.mode;
         mine.no_pet = o.no_pet;
+        mine.palette = o.palette;
         mine.marked = o.marked;
         mine.marked_at = o.marked_at;
     }
@@ -1548,7 +1579,8 @@ impl Upe {
     }
 
     /// Java `misfit`: why this item may not be in the loadout of a run in this mode.
-    fn misfit(items: &Items, mode: &str, item: i32, ench: Option<&Vec<i32>>) -> Option<&'static str> {
+    /// `palette`: a C-UPE run's items in a colour of your own, as kept when it started (empty: as the colour has them now).
+    fn misfit(items: &Items, mode: &str, item: i32, ench: Option<&Vec<i32>>, palette: &[i32]) -> Option<&'static str> {
         let b = base(mode);
         if b == PPE {
             return None;
@@ -1577,6 +1609,16 @@ impl Upe {
                 && !want.fits(is)
             {
                 return Some("not of the run's colours");
+            }
+            if let Some((h, w)) = own(mode) {
+                let fits = if palette.is_empty() {
+                    !items.0.ut_colours.contains_key(&item) || lg_gamedata::colours::own_fits(items.0, item, h, w)
+                } else {
+                    palette.contains(&item)
+                };
+                if !fits {
+                    return Some("not among the items of the run's colour");
+                }
             }
         }
         None
@@ -1626,7 +1668,7 @@ impl Upe {
                 continue;
             }
             let (o, name) = (run.origin[i].clone(), items.name(item));
-            if let Some(m) = Self::misfit(&items, &run.mode, item, run.enchants[i].as_ref()) {
+            if let Some(m) = Self::misfit(&items, &run.mode, item, run.enchants[i].as_ref(), &run.palette) {
                 changed |= break_run(run, format!("Equipped {name}, {m}"), now);
             } else if o == GUILD || o == CHECKING {
                 if !guild(&run.mode) {
@@ -1673,6 +1715,8 @@ impl Upe {
             let m = mode.filter(|m| known(m)).map_or(run.mode.clone(), str::to_string);
             let np = no_pet.unwrap_or(run.no_pet);
             if run.can_start(&m, np) {
+                // a colour of your own: the items that fit it now are the run's
+                run.palette = own(&m).map_or_else(Vec::new, |(h, w)| lg_gamedata::colours::own_items(c.data, h, w));
                 run.mode = m;
                 run.no_pet = np;
                 run.marked = true;
@@ -1888,7 +1932,7 @@ mod label_tests {
             d.items.insert(item(id, "UT"));
         }
         let items = super::Items(&d);
-        let fit = |mode: &str, id: i32| super::Upe::misfit(&items, mode, id, None);
+        let fit = |mode: &str, id: i32| super::Upe::misfit(&items, mode, id, None, &[]);
         let misfit = |id: i32| fit("CUPE:RedOrangeYellow", id);
         assert_eq!(misfit(1), None, "orange and yellow: any of red, orange, yellow");
         assert_eq!(misfit(9), None, "red alone too");
@@ -1906,5 +1950,13 @@ mod label_tests {
         assert!(fit("CUPE:PurplePink", 6).is_some(), "purple without pink");
         assert_eq!(fit("CUPE:Rainbow", 7), None, "orange (for red and yellow), cyan and green: a rainbow");
         assert!(fit("CUPE:Rainbow", 8).is_some(), "no yellow or orange: not a rainbow");
+        // a colour of your own: near the hue (measured, or the colour's usual place), black and white at the ends; a
+        // run keeps the items it started with
+        assert_eq!(super::own("gCUPE:Own:228:20"), Some((228.0, 20.0)));
+        assert!(super::known("CUPE:Own:-1:0") && !super::known("CUPE:Own:x:1"));
+        assert_eq!(fit("CUPE:Own:230:10", 2), None, "blue near 230");
+        assert!(fit("CUPE:Own:120:10", 2).is_some(), "not near green");
+        assert_eq!(super::Upe::misfit(&items, "CUPE:Own:120:10", 2, None, &[2]), None, "kept when the run started");
+        assert!(super::Upe::misfit(&items, "CUPE:Own:230:10", 2, None, &[9]).is_some(), "not kept: out");
     }
 }

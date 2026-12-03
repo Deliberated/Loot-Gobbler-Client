@@ -20,8 +20,10 @@ pub struct Wizard {
     variant: String,
     guild: bool,
     no_pet: bool,
-    /// C-UPE: the colour group picked (its place in `GROUPS`; None: the first).
+    /// C-UPE: the colour group picked (its place in `GROUPS`, one past the last: your own colour; None: the first).
     colour: Option<usize>,
+    /// Your own colour as set on the Game Modes page: its hue and how close.
+    pub own: (f32, f32),
     /// The characters there were when step 2 began, and the new ones already judged.
     before: HashSet<i32>,
     told: HashSet<i32>,
@@ -143,7 +145,10 @@ impl Wizard {
     fn mode(&self) -> String {
         if self.category == upe::UPE && self.variant == upe::CUPE {
             let groups = &lg_gamedata::colours::GROUPS;
-            return upe::with_colour(self.guild, &groups[self.colour.unwrap_or(0).min(groups.len() - 1)]);
+            return match groups.get(self.colour.unwrap_or(0)) {
+                Some(g) => upe::with_colour(self.guild, g),
+                None => upe::with_own(self.guild, self.own.0, self.own.1),
+            };
         }
         upe::with_guild(if self.category == upe::UPE { &self.variant } else { &self.category }, self.guild)
     }
@@ -240,6 +245,13 @@ impl Wizard {
                     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                         self.colour = Some(gi);
                     }
+                }
+                // your own colour, as set on the Game Modes page: the items near it now are the run's
+                let mine = lg_gamedata::colours::GROUPS.len();
+                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width().min(520.0), 32.0), Sense::click());
+                mode_badge::own_bar(ui.painter(), r, self.own.0, self.own.1, picked == mine, resp.hovered());
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.colour = Some(mine);
                 }
             }
         }

@@ -54,15 +54,15 @@ impl Colour {
     /// How the colour is shown (its swatch).
     pub fn rgb(self) -> [u8; 3] {
         match self {
-            Colour::Red => [214, 58, 58],
-            Colour::Orange => [232, 136, 40],
-            Colour::Yellow => [236, 204, 56],
-            Colour::Green => [78, 182, 78],
-            Colour::Cyan => [56, 196, 206],
-            Colour::Blue => [66, 108, 226],
-            Colour::Purple => [148, 82, 216],
-            Colour::Pink => [232, 98, 184],
-            Colour::White => [232, 232, 232],
+            Colour::Red => [192, 38, 38],
+            Colour::Orange => [214, 112, 26],
+            Colour::Yellow => [212, 176, 34],
+            Colour::Green => [48, 156, 58],
+            Colour::Cyan => [34, 166, 178],
+            Colour::Blue => [50, 88, 204],
+            Colour::Purple => [128, 62, 194],
+            Colour::Pink => [206, 78, 162],
+            Colour::White => [226, 226, 226],
             Colour::Black => [38, 38, 42],
         }
     }
@@ -256,6 +256,55 @@ pub fn near_hue(colours: &[Colour], hues: &[(Colour, f32)], hue: f32, within: f3
         let at = hues.iter().find(|(k, _)| k == c).map(|(_, h)| *h).or(c.hue());
         at.is_some_and(|h| hue_gap(h, hue) <= within)
     })
+}
+
+/// A colour of your own: black and white below and above the hues (they have none).
+pub const OWN_BLACK: f32 = -1.0;
+pub const OWN_WHITE: f32 = 361.0;
+
+/// Whether an item fits a colour of your own: black or white (its colours as reviewed have it), or a hue within
+/// `within` degrees of one of its colours.
+pub fn own_fits(data: &crate::GameData, id: i32, hue: f32, within: f32) -> bool {
+    let Some(cs) = data.ut_colours.get(&id) else { return false };
+    if hue <= OWN_BLACK {
+        return cs.contains(&Colour::Black);
+    }
+    if hue >= OWN_WHITE {
+        return cs.contains(&Colour::White);
+    }
+    near_hue(cs, data.ut_hues.get(&id).map_or(&[][..], |v| v.as_slice()), hue, within)
+}
+
+/// Every C-UPE item that fits a colour of your own (any slot), in id order.
+pub fn own_items(data: &crate::GameData, hue: f32, within: f32) -> Vec<i32> {
+    let mut out: Vec<i32> =
+        data.ut_colours.keys().copied().filter(|id| data.items.item(*id).is_some_and(counts) && own_fits(data, *id, hue, within)).collect();
+    out.sort_unstable();
+    out
+}
+
+/// How a hue is shown (the wheel, a badge): deep, not bright; black and white as themselves.
+pub fn own_rgb(hue: f32) -> [u8; 3] {
+    if hue <= OWN_BLACK {
+        return Colour::Black.rgb();
+    }
+    if hue >= OWN_WHITE {
+        return Colour::White.rgb();
+    }
+    let (s, v) = (0.86, 0.72);
+    let h = hue.rem_euclid(360.0) / 60.0;
+    let c = v * s;
+    let x = c * (1.0 - (h % 2.0 - 1.0).abs());
+    let (r, g, b) = match h as i32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = v - c;
+    [((r + m) * 255.0) as u8, ((g + m) * 255.0) as u8, ((b + m) * 255.0) as u8]
 }
 
 /// How far apart two hues are around the wheel (0..180 degrees).

@@ -162,9 +162,12 @@ fn date(zone: &lg_app::localtime::Zone, t: i64) -> String {
 impl GameModesView {
     fn mode(&self) -> String {
         if self.category == "UPE" && self.variant == upe::CUPE {
-            // (a colour of your own is only looked at: the mode takes the first group then)
+            // a colour of your own: its hue and how close (a run started in it keeps the items near it now)
             let groups = &lg_gamedata::colours::GROUPS;
-            return upe::with_colour(self.guild, groups.get(self.colour).unwrap_or(&groups[0]));
+            return match groups.get(self.colour) {
+                Some(g) => upe::with_colour(self.guild, g),
+                None => upe::with_own(self.guild, self.own_hue, self.own_within),
+            };
         }
         upe::with_guild(if self.category == "UPE" { &self.variant } else { &self.category }, self.guild)
     }
@@ -271,7 +274,9 @@ impl GameModesView {
             self.category = m;
         }
         if open_wizard && self.wizard.is_none() {
-            self.wizard = Some(crate::game_mode_wizard::Wizard::new());
+            let mut w = crate::game_mode_wizard::Wizard::new();
+            w.own = (self.own_hue, self.own_within);
+            self.wizard = Some(w);
         }
         // the chosen mode on the right
         let mode = self.mode();
@@ -431,21 +436,10 @@ impl GameModesView {
     }
 }
 
-/// Your own colour's black and white: below and above the hues (they have none).
-const OWN_BLACK: f32 = -1.0;
-const OWN_WHITE: f32 = 361.0;
+use lg_gamedata::colours::{OWN_BLACK, OWN_WHITE};
 
-/// Whether an item fits your own colour: black or white (its colours as reviewed have it), or a hue within `within`.
 fn own_fits(data: &lg_gamedata::GameData, id: i32, hue: f32, within: f32) -> bool {
-    use lg_gamedata::colours::Colour;
-    let Some(cs) = data.ut_colours.get(&id) else { return false };
-    if hue <= OWN_BLACK {
-        return cs.contains(&Colour::Black);
-    }
-    if hue >= OWN_WHITE {
-        return cs.contains(&Colour::White);
-    }
-    lg_gamedata::colours::near_hue(cs, data.ut_hues.get(&id).map_or(&[][..], |v| v.as_slice()), hue, within)
+    lg_gamedata::colours::own_fits(data, id, hue, within)
 }
 
 /// C-UPE's items (see [`lg_gamedata::colours::counts`]) by colour group (its place in `GROUPS`) and slot type.
@@ -600,10 +594,9 @@ fn colour_section(
         };
         *colour = mine;
     }
-    let hue_colour = |h: f32| match h {
-        h if h <= OWN_BLACK => Color32::from_rgb(0x26, 0x26, 0x2A),
-        h if h >= OWN_WHITE => Color32::from_rgb(0xE8, 0xE8, 0xE8),
-        h => Color32::from(egui::ecolor::Hsva::new(h / 360.0, 0.72, 0.86, 1.0)),
+    let hue_colour = |h: f32| {
+        let [r, g, b] = lg_gamedata::colours::own_rgb(h);
+        Color32::from_rgb(r, g, b)
     };
     let hue_x = |h: f32| hue_r.left() + hue_r.width() * h / 360.0;
     let steps = 72;

@@ -224,6 +224,9 @@ fn main() {
                         modes.push(lg_app::upe::with_colour(false, g));
                     }
                     modes.push(lg_app::upe::with_colour(true, &lg_gamedata::colours::GROUPS[3]));
+                    modes.push(lg_app::upe::with_own(false, 150.0, 20.0));
+                    modes.push(lg_app::upe::with_own(false, 330.0, 45.0));
+                    modes.push(lg_app::upe::with_own(false, -1.0, 0.0));
                     for (i, m) in modes.iter().enumerate() {
                         let at = egui::pos2(30.0 + (i % 4) as f32 * 300.0, 30.0 + (i / 4) as f32 * 80.0);
                         lg_ui::mode_badge::draw(&painter, at, m, false, 2.0);

@@ -97,7 +97,73 @@ pub fn group_bar(painter: &Painter, r: egui::Rect, g: &lg_gamedata::colours::Gro
     }
 }
 
+/// The colours a colour of your own blends: across its range (hue less to more the distance), or black or white.
+fn own_stops(hue: f32, within: f32) -> Vec<Color32> {
+    let c = |h: f32| {
+        let [r, g, b] = lg_gamedata::colours::own_rgb(h);
+        Color32::from_rgb(r, g, b)
+    };
+    if hue <= lg_gamedata::colours::OWN_BLACK || hue >= lg_gamedata::colours::OWN_WHITE {
+        return vec![c(hue)];
+    }
+    (0..=6).map(|k| c((hue - within + 2.0 * within * k as f32 / 6.0).rem_euclid(360.0))).collect()
+}
+
+/// Your own colour as a long bar (the wizard): its range blended, its name on it; framed gold when picked.
+pub fn own_bar(painter: &Painter, r: egui::Rect, hue: f32, within: f32, picked: bool, hovered: bool) {
+    let stops = own_stops(hue, within);
+    let steps = 24;
+    let mut mesh = Mesh::default();
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let mut c = stop(&stops, t);
+        if hovered {
+            c = lerp(c, Color32::WHITE, 0.12);
+        }
+        let x = r.left() + r.width() * t;
+        mesh.colored_vertex(pos2(x, r.top()), lerp(c, Color32::WHITE, 0.18));
+        mesh.colored_vertex(pos2(x, r.bottom()), lerp(c, Color32::BLACK, 0.25));
+        if i > 0 {
+            let b = 2 * i as u32;
+            mesh.add_triangle(b - 2, b - 1, b);
+            mesh.add_triangle(b - 1, b + 1, b);
+        }
+    }
+    painter.add(Shape::mesh(mesh));
+    painter.rect_stroke(
+        r,
+        0.0,
+        Stroke::new(if picked { 3.0 } else { 1.0 }, if picked { rgb(0xE5B23A) } else { Color32::BLACK }),
+        egui::StrokeKind::Inside,
+    );
+    let label = match hue {
+        h if h <= lg_gamedata::colours::OWN_BLACK => "Your own colour: black".to_string(),
+        h if h >= lg_gamedata::colours::OWN_WHITE => "Your own colour: white".to_string(),
+        h => format!("Your own colour: {}° ±{}°", h.round(), within.round()),
+    };
+    let light = hue >= lg_gamedata::colours::OWN_WHITE;
+    let (ink, shade) =
+        if light { (rgb(0x2A2418), Color32::from_white_alpha(120)) } else { (Color32::WHITE, Color32::from_black_alpha(170)) };
+    let f = crate::widgets::text(18.0);
+    let at = pos2(r.left() + 12.0, r.center().y);
+    jtext::draw(painter, at + egui::vec2(1.0, 1.0), Align2::LEFT_CENTER, &label, &f, shade);
+    jtext::draw(painter, at, Align2::LEFT_CENTER, &label, &f, ink);
+}
+
 fn style(mode: &str) -> Style {
+    if let Some((h, w)) = upe::own(mode) {
+        let light = h >= lg_gamedata::colours::OWN_WHITE;
+        let colors = own_stops(h, w);
+        let mid = stop(&colors, 0.5);
+        return Style {
+            edge: lerp(mid, Color32::WHITE, 0.55),
+            text: if light { rgb(0x2A2418) } else { Color32::WHITE },
+            shadow: Some(if light { Color32::from_rgba_unmultiplied(255, 255, 255, 110) } else { Color32::from_black_alpha(170) }),
+            glow: None,
+            colors,
+            across: true,
+        };
+    }
     if let Some(g) = upe::colour(mode) {
         let colors: Vec<Color32> = g.blend().into_iter().map(rgb_of).collect();
         let light = g.light();
@@ -287,7 +353,7 @@ pub fn draw(painter: &Painter, at: Pos2, mode: &str, no_pet: bool, k: f32) {
     } else {
         fan(painter, pos2(x + w / 2.0, y + h / 2.0), &outline, |p| stop(&s.colors, (p.y - y) / h));
     }
-    if upe::colour(mode).is_some() {
+    if upe::colour(mode).is_some() || upe::own(mode).is_some() {
         waves(painter, x, y, w, h, k, &s);
     }
     // a sheen on top

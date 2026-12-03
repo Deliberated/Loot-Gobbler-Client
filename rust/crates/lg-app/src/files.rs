@@ -565,6 +565,7 @@ pub(crate) fn upe(u: &mut crate::upe::Upe) -> String {
             .raw("t0Start", r.t0_start.map(|b| b.to_string()))
             .bool("pet", r.pet)
             .bool("noPet", r.no_pet)
+            .raw("palette", (!r.palette.is_empty()).then(|| ints(&r.palette)))
             .end();
         (id.to_string(), Some(v))
     }));
