@@ -17,6 +17,8 @@ const FOCUS_LINE: f32 = 4.0;
 const BOX_H: f32 = 34.0;
 const BOX_ON_H: f32 = 44.0;
 const STATUS_H: f32 = 43.0;
+/// The account icon's place at the left of the tab row (the tabs start after it).
+pub const ACCOUNT_W: f32 = 58.0;
 
 /// How the update button looks: gold; dark while busy; glowing with a sliding shine when an update is there; a
 /// progress bar while downloading.
@@ -91,6 +93,10 @@ pub struct Shell {
     focus_glide: Option<(std::collections::HashMap<i32, f32>, f64)>,
     /// The boxes' new order after a drag ended (their ids), this frame.
     pub focus_order: Option<Vec<i32>>,
+    /// The account icon left of the tabs: the character shown's look, whether its bar is open, a click this frame.
+    pub account_icon: Option<egui::TextureId>,
+    pub account_open: bool,
+    pub clicked_account: bool,
 }
 
 /// One focus in the row under the line: a run's character.
@@ -141,6 +147,9 @@ impl Default for Shell {
             focus_drag: None,
             focus_glide: None,
             focus_order: None,
+            account_icon: None,
+            account_open: false,
+            clicked_account: false,
         }
     }
 }
@@ -165,6 +174,7 @@ impl Shell {
         self.clicked_info = None;
         self.clicked_focus = None;
         self.focus_order = None;
+        self.clicked_account = false;
         let all = ui.max_rect();
         let painter = ui.painter().clone();
         painter.rect_filled(all, 0.0, p.sand);
@@ -359,9 +369,33 @@ impl Shell {
         // the tab row: drag a tab to reorder them; the others glide out of its way (Java `TabBar`)
         self.order_changed = false;
         // the tabs right under the title bar; under them the focus line: full gold while a focus is on, dimmed without
-        let row = Rect::from_min_size(pos2(all.left(), menu.bottom()), vec2(all.width(), TAB_H));
+        // the account icon first (its bar opens over the tabs), the tabs after it
+        let slot = Rect::from_min_size(pos2(all.left(), menu.bottom()), vec2(ACCOUNT_W, TAB_H));
+        let row = Rect::from_min_size(pos2(all.left() + ACCOUNT_W, menu.bottom()), vec2(all.width() - ACCOUNT_W, TAB_H));
         let line = Rect::from_min_size(pos2(all.left(), row.bottom()), vec2(all.width(), FOCUS_LINE));
-        painter.rect_filled(row, 0.0, p.sand);
+        painter.rect_filled(slot.union(row), 0.0, p.sand);
+        let acc = ui
+            .interact(slot, ui.scope_id().with("account-icon"), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Your account: the character shown, the loot shown, your accounts, the settings");
+        if acc.hovered() || self.account_open {
+            painter.rect_filled(slot, 0.0, p.header);
+        }
+        // the character in a round gold frame, standing on the line (which runs on under it as under the tabs)
+        let c = pos2(slot.center().x, slot.bottom() - 21.0);
+        painter.circle_stroke(c, 19.0, Stroke::new(2.0, if acc.hovered() { p.gold_hover } else { p.gold }));
+        if let Some(t) = self.account_icon {
+            painter.image(
+                t,
+                Rect::from_center_size(c, vec2(30.0, 30.0)),
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+        if acc.clicked() {
+            self.clicked_account = true;
+        }
+        crate::guide::mark(ui, "account.icon", slot);
         let font = theme::head(17.0);
         let widths: Vec<f32> = self.order.iter().map(|t| text_width(ui, &t.to_uppercase(), &font) + s(26.0)).collect();
         let strip_w: f32 = widths.iter().sum();

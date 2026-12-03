@@ -176,6 +176,8 @@ pub struct Window {
     pub guild: guild::GuildView,
     pub guide: crate::guide::Guide,
     pub tour: crate::guide::FeatureTour,
+    /// The account bar (the character icon left of the tabs opens it).
+    pub account: crate::account::AccountBar,
     /// The greeting of the very first start, the release notes window, and what of the start is still to come
     /// (Java `TomatoGUI`: the release notes after an update, then the greeting, then the Newcomer's Guide).
     pub welcome: bool,
@@ -261,6 +263,7 @@ impl Window {
             guild: guild::GuildView::default(),
             guide: Default::default(),
             tour: Default::default(),
+            account: Default::default(),
             tab_seen: String::new(),
             tab_flash: None,
             slide_seen: String::new(),
@@ -651,6 +654,16 @@ impl Window {
         let placed: Vec<i32> = self.props.get("focusOrder").unwrap_or("").split(',').filter_map(|s| s.trim().parse().ok()).collect();
         self.shell.focus_boxes.sort_by_key(|b| placed.iter().position(|id| *id == b.id).unwrap_or(usize::MAX));
         self.shell.focus_on = crate::focus::focused_char(app, &self.props).map(|c| c.char_id);
+        // the account icon: the character the account bar shows
+        self.shell.account_icon = crate::account::shown_char(app, &self.props, now).and_then(|ch| {
+            let skin = if ch.skin > 0 { ch.skin } else { ch.class_type };
+            self.icons.skin(ui.ctx(), data, skin, ch.tex1, ch.tex2, 60).map(|t| t.id())
+        });
+        self.shell.account_open = self.account.open;
+        // the seasons the missions show, kept (the account bar's season list)
+        if let Some(v) = crate::account::to_keep(app, &self.props) {
+            self.asks.push(Ask::Set(crate::account::SEASONS_KEY.into(), v));
+        }
         let order = self.shell.order.clone();
         let Window {
             shell,
@@ -749,6 +762,18 @@ impl Window {
         }
         if let Some(pick) = self.shell.clicked_focus {
             self.asks.push(Ask::Set(crate::focus::KEY.into(), crate::focus::value_for(app, pick)));
+        }
+        if self.shell.clicked_account {
+            self.account.open = !self.account.open;
+        }
+        {
+            // the account bar over the window, from under the title bar down to the status bar
+            let screen = ui.ctx().content_rect();
+            let below_title = self.shell.menu_rect.bottom();
+            let bottom = screen.bottom() - 43.0;
+            let Window { icons, en, loadout, props, asks, account, shell, .. } = self;
+            let mut c = profile::Ctx { app, p: &palette, icons, now, en, loadout, props, asks };
+            account.show(ui.ctx(), &mut c, below_title, bottom, shell.sniffing);
         }
         if self.shell.order_changed {
             self.asks.push(Ask::Set("tabOrder".into(), self.shell.order.join("|")));

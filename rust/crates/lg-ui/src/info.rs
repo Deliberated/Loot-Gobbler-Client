@@ -229,33 +229,8 @@ impl Info {
             if crate::inventory::button(ui, p, upd_r, "Check for updates", false, "about-updates") {
                 asks.push(Ask::CheckUpdatesAbout);
             }
-            // "Say Thanks!" at the bottom left, as high as the buttons: a Ko-fi cup in a box, the tip page on a click
-            let thanks_f = crate::theme::body(20.0);
-            let thanks_w = 12.0 + 26.0 + 8.0 + jtext::width(&painter, "Say Thanks!", &thanks_f) + 14.0;
-            let thanks_r = Rect::from_min_size(pos2(r.left() + 32.0, close_r.top()), vec2(thanks_w, 36.0));
-            let thanks = ui
-                .interact(thanks_r, ui.scope_id().with("about-thanks"), Sense::click())
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(KO_FI);
-            painter.rect(
-                thanks_r,
-                0.0,
-                if thanks.hovered() { crate::theme::mix(p.header, p.gold, 0.2) } else { p.header },
-                Stroke::new(1.5, if thanks.hovered() { p.gold } else { Color32::BLACK }),
-                StrokeKind::Inside,
-            );
-            ko_fi_cup(&painter, pos2(thanks_r.left() + 12.0, thanks_r.center().y - 10.0));
-            jtext::draw(
-                &painter,
-                pos2(thanks_r.left() + 12.0 + 26.0 + 8.0, thanks_r.center().y),
-                Align2::LEFT_CENTER,
-                "Say Thanks!",
-                &thanks_f,
-                p.ink,
-            );
-            if thanks.clicked() {
-                asks.push(Ask::OpenUrl(KO_FI.into()));
-            }
+            // "Say Thanks!" at the bottom left, as high as the buttons
+            say_thanks(ui, p, pos2(r.left() + 32.0, close_r.top()), "about-thanks", asks);
             let cr = ui.interact(close_r, ui.scope_id().with("about-close"), Sense::click());
             painter.rect(close_r, 0.0, p.gold, Stroke::new(1.5, Color32::BLACK), StrokeKind::Inside);
             jtext::draw(&painter, close_r.center(), Align2::CENTER_CENTER, "CLOSE", &small, p.on_accent);
@@ -268,6 +243,39 @@ impl Info {
             self.about = false;
         }
     }
+}
+
+/// "Say Thanks!" (About, the account bar): a Ko-fi cup and the words in a box from `at` (top left), the tip page on a
+/// click; its rect.
+pub(crate) fn say_thanks(ui: &egui::Ui, p: &Palette, at: egui::Pos2, id: &str, asks: &mut Vec<Ask>) -> Rect {
+    let painter = ui.painter();
+    let r = Rect::from_min_size(at, vec2(say_thanks_width(painter), 36.0));
+    let resp = ui.interact(r, ui.scope_id().with(id), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(KO_FI);
+    painter.rect(
+        r,
+        0.0,
+        if resp.hovered() { crate::theme::mix(p.header, p.gold, 0.2) } else { p.header },
+        Stroke::new(1.5, if resp.hovered() { p.gold } else { Color32::BLACK }),
+        StrokeKind::Inside,
+    );
+    ko_fi_cup(painter, pos2(r.left() + 12.0, r.center().y - 10.0));
+    jtext::draw(
+        painter,
+        pos2(r.left() + 12.0 + 26.0 + 8.0, r.center().y),
+        Align2::LEFT_CENTER,
+        "Say Thanks!",
+        &crate::theme::body(20.0),
+        p.ink,
+    );
+    if resp.clicked() {
+        asks.push(Ask::OpenUrl(KO_FI.into()));
+    }
+    r
+}
+
+/// How wide "Say Thanks!" is.
+pub(crate) fn say_thanks_width(painter: &egui::Painter) -> f32 {
+    12.0 + 26.0 + 8.0 + jtext::width(painter, "Say Thanks!", &crate::theme::body(20.0)) + 14.0
 }
 
 /// Where "Say Thanks!" in About leads: the developer's Ko-fi tip page.

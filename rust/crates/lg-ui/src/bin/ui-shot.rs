@@ -851,6 +851,14 @@ fn main() {
                             win.inventory.st_row = row;
                         }
                     }
+                    // "account:<box>:<setting>:<seasons>": the account bar open over the Profile, a box open (loot, accounts,
+                    // settings; - none), in Settings a section (its index; - none), the season list open (1)
+                    if let Some(rest) = tab.strip_prefix("account:") {
+                        let parts: Vec<&str> = rest.split(':').collect();
+                        let num = |i: usize| parts.get(i).and_then(|v| v.parse::<usize>().ok());
+                        win.open("Profile");
+                        win.account.preview(num(0), num(1), parts.get(2) == Some(&"1"));
+                    }
                     // "Inventory:keys:<item id>": the Keys page with that key clicked
                     if let Some(k) = tab.strip_prefix("Inventory:keys:").and_then(|k| k.parse::<i32>().ok()) {
                         win.open("Inventory:keys");
