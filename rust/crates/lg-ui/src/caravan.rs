@@ -900,7 +900,8 @@ impl Scene<'_> {
         }
         let gold = per == 10;
         let (body, band, lock) = if gold { (GOLD_BODY, GOLD_BAND, BONE) } else { (WOOD, INK, GOLD_BODY) };
-        let (w, h) = (38.0, 20.0);
+        // the chest a little taller than wide-and-flat, so it stands out at the back
+        let (w, h) = (38.0, 27.0);
         let (bx, rim) = (cx - w / 2.0, y - h);
         block(p, t, bx + 2.0, rim - 15.0, w - 4.0, 15.0, if gold { GOLD_BAND } else { WOOD_DARK });
         p.rect_filled(t.r(bx + 8.0, rim - 12.0, 3.0, 12.0), 0.0, band);
