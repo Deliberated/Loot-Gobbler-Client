@@ -998,13 +998,22 @@ fn flow_new(
     let now_hovered = (0..g.nodes.len())
         .filter(|&i| base[g.nodes[i].level] + g.nodes[i].sub as u32 == 0)
         .find(|&i| ui.rect_contains_pointer(rect_of(layout.nodes[i])));
-    let ahead: Vec<bool> = {
+    // what it contributes to: its own lines (solid, and dashed: its runs flowing into a difficulty), then from each box
+    // reached only the solid ones (opening the next, bringing a reward); a later box's dashed or dotted lines (its runs
+    // counting elsewhere instead, where it could take runs from) are not the hovered dungeon's doing
+    let (ahead, ahead_edges): (Vec<bool>, Vec<bool>) = {
         let mut seen = vec![false; fg.nodes.len()];
+        let mut lines = vec![false; fg.edges.len()];
         if let Some(h) = now_hovered {
             let mut todo = vec![h];
             seen[h] = true;
             while let Some(v) = todo.pop() {
-                for e in fg.edges.iter().filter(|e| e.from == v) {
+                for (k, e) in fg.edges.iter().enumerate().filter(|(_, e)| e.from == v) {
+                    let follows = e.kind == fl::Kind::Solid || (v == h && e.kind == fl::Kind::Dashed);
+                    if !follows {
+                        continue;
+                    }
+                    lines[k] = true;
                     if !seen[e.to] {
                         seen[e.to] = true;
                         todo.push(e.to);
@@ -1012,7 +1021,7 @@ fn flow_new(
                 }
             }
         }
-        seen
+        (seen, lines)
     };
     let lit_node = |v: usize| match (hovered, now_hovered) {
         (_, Some(_)) => ahead[v],
@@ -1020,7 +1029,9 @@ fn flow_new(
         (Some(gi), None) if v >= first_goal => v == first_goal + gi,
         (Some(gi), None) => reaches[v].contains(&g.goals[gi].0),
     };
-    let lit_edge = |k: usize| lit_node(fg.edges[k].from) && lit_node(fg.edges[k].to);
+    let lit_edge = |k: usize| {
+        if now_hovered.is_some() { ahead_edges[k] } else { lit_node(fg.edges[k].from) && lit_node(fg.edges[k].to) }
+    };
     let grey = |c: Color32| {
         let l = ((c.r() as u32 + c.g() as u32 + c.b() as u32) / 3) as u8;
         Color32::from_rgb(l, l, l).gamma_multiply(0.3)
