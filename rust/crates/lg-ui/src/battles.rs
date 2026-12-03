@@ -197,7 +197,10 @@ impl BattlesView {
             .current
             .as_ref()
             .filter(|v| focus.is_none_or(|id| app.characters.playing().is_some_and(|p| p.char_id == id)) || its(v));
-        let mut visits: Vec<&Visit> = app.dungeon_visits.visits.iter().filter(|v| !v.hidden && its(v)).collect();
+        // the account bar's season: only the dungeons run in it
+        let season = crate::account::loot_filter(app, c.props).0;
+        let season = lg_app::collection::LootFilter { seasonal: None, ..season };
+        let mut visits: Vec<&Visit> = app.dungeon_visits.visits.iter().filter(|v| !v.hidden && its(v) && season.time_ok(v.start)).collect();
         if !self.example {
             self.example_visit = None;
         } else if self.example_visit.is_none() {

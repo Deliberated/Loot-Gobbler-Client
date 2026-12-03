@@ -16,7 +16,8 @@ pub const SCOPE_KEY: &str = "lootScope";
 pub const SEASON_KEY: &str = "lootSeason";
 /// The character the bar and its icon show (its id; none: the one played most).
 pub const CHAR_KEY: &str = "accountChar";
-/// The seasons seen in the missions, kept: "number|end (unix s)|name~name" per season, ";" between them.
+/// The seasons seen in the missions, kept: "number|end (unix s)|name~name|start (ms, 0 unknown)" per season, ";"
+/// between them.
 pub const SEASONS_KEY: &str = "seasonsSeen";
 
 const SCOPES: [(&str, &str); 3] = [("seasonal", "Seasonal"), ("regular", "Non-seasonal"), ("both", "Both")];
@@ -31,8 +32,10 @@ const SUB_HEAD_H: f32 = 30.0;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Season {
     pub number: i32,
+    /// Its end (unix s) and its start (ms; 0 while not known: the server tells the one running).
     pub end: i64,
     pub names: Vec<String>,
+    pub start: i64,
 }
 
 /// The seasons known, the newest first: those kept, and the ones the missions list now (passes ending together as
@@ -48,6 +51,7 @@ pub fn seasons(app: &lg_app::App, props: &lg_app::properties::Properties) -> Vec
                     }
                 }
                 k.end = s.end;
+                k.start = k.start.max(s.start);
             }
             None => out.push(s),
         }
@@ -62,11 +66,12 @@ fn kept(props: &lg_app::properties::Properties) -> Vec<Season> {
         .unwrap_or("")
         .split(';')
         .filter_map(|e| {
-            let mut parts = e.splitn(3, '|');
+            let mut parts = e.splitn(4, '|');
             let number = parts.next()?.trim().parse().ok()?;
             let end = parts.next()?.trim().parse().ok()?;
             let names = parts.next().unwrap_or("").split('~').filter(|n| !n.is_empty()).map(str::to_string).collect();
-            Some(Season { number, end, names })
+            let start = parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+            Some(Season { number, end, names, start })
         })
         .collect()
 }
@@ -95,10 +100,17 @@ fn current(app: &lg_app::App) -> Vec<Season> {
                 number: number.unwrap_or(0),
                 end: s.end_date,
                 names: vec![name].into_iter().filter(|n| !n.is_empty()).collect(),
+                start: 0,
             }),
         }
     }
     out.retain(|s| s.number > 0);
+    // the start of the one running, from the server (it keeps the seasons' ends)
+    if let Some((start, end)) = app.server.guild.season_range() {
+        for s in out.iter_mut().filter(|s| (s.end * 1000 - end).abs() < 86_400_000) {
+            s.start = start;
+        }
+    }
     out
 }
 
@@ -107,7 +119,38 @@ pub fn to_keep(app: &lg_app::App, props: &lg_app::properties::Properties) -> Opt
     let all = seasons(app, props);
     let before = kept(props);
     (all != before && !all.is_empty())
-        .then(|| all.iter().map(|s| format!("{}|{}|{}", s.number, s.end, s.names.join("~"))).collect::<Vec<_>>().join(";"))
+        .then(|| all.iter().map(|s| format!("{}|{}|{}|{}", s.number, s.end, s.names.join("~"), s.start)).collect::<Vec<_>>().join(";"))
+}
+
+/// The loot the bar's scope and season let through, and a few words for it ("Season 32 · seasonal"; empty when it
+/// lets everything through). A season runs from the end of the one before it (or the start the server gives the
+/// season running) to its own end; with neither known, from the beginning.
+pub fn loot_filter(app: &lg_app::App, props: &lg_app::properties::Properties) -> (lg_app::collection::LootFilter, String) {
+    let seasonal = match props.get(SCOPE_KEY) {
+        Some("seasonal") => Some(true),
+        Some("regular") => Some(false),
+        _ => None,
+    };
+    let list = seasons(app, props);
+    let pick = match props.get(SEASON_KEY).unwrap_or("all") {
+        "all" => None,
+        "latest" => (!list.is_empty()).then_some(0),
+        n => list.iter().position(|s| s.number.to_string() == n),
+    };
+    let mut words: Vec<String> = Vec::new();
+    let (mut from, mut to) = (0, 0);
+    if let Some(i) = pick {
+        let s = &list[i];
+        to = s.end * 1000;
+        from = list.get(i + 1).map(|before| before.end * 1000).filter(|e| *e > 0).unwrap_or(s.start);
+        words.push(format!("Season {}", s.number));
+    }
+    match seasonal {
+        Some(true) => words.push("seasonal".into()),
+        Some(false) => words.push("non-seasonal".into()),
+        None => {}
+    }
+    (lg_app::collection::LootFilter { seasonal, from, to }, words.join(" · "))
 }
 
 /// The character the bar shows: the one picked, else the one played most (alive), else any alive.
@@ -385,6 +428,18 @@ impl AccountBar {
             self.seasons_open = !self.seasons_open;
         }
         y += 22.0;
+        // a season whose start is not known yet: all before its end counts (said so)
+        let (lf, _) = loot_filter(c.app, c.props);
+        if lf.to > 0 && lf.from == 0 {
+            y += crate::widgets::wrapped(
+                &painter,
+                pos2(at.x + 12.0, y),
+                "Its start is not known yet: everything before its end counts. Being logged in to your server once while it runs tells it.",
+                &text(15.0),
+                w - 24.0,
+                fixed::MUTED,
+            );
+        }
         // the list, opening under it (the box grows with it)
         let list_t = ui.ctx().animate_bool_with_time(ui.scope_id().with("season-list"), self.seasons_open, OPEN_S);
         if list_t > 0.0 {

@@ -1022,6 +1022,11 @@ impl GuildState {
         self.version += 1;
     }
 
+    /// The season the caravan counts (the server's): its start and end (ms), when known.
+    pub fn season_range(&self) -> Option<(i64, i64)> {
+        self.caravan_raw.as_ref().map(|c| (c.season.start, c.season.end)).filter(|(s, e)| *s > 0 && *e > 0)
+    }
+
     /// The season running now, as the server knows it: its key (its lowest id), None while not known.
     pub fn season_key(&self) -> Option<String> {
         self.caravan_raw.as_ref().and_then(|c| c.season.ids.iter().min()).map(|id| id.to_string())

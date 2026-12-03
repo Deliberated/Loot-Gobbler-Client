@@ -43,6 +43,34 @@ impl Seen {
     }
 }
 
+/// The loot shown (the account bar's scope and season): which side a find was made on, and between when (ms; 0 no
+/// bound). A removal never counts; nor, once a season is picked, a find whose time is not known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LootFilter {
+    pub seasonal: Option<bool>,
+    pub from: i64,
+    pub to: i64,
+}
+
+impl LootFilter {
+    /// Something is filtered (else everything shows as always).
+    pub fn active(&self) -> bool {
+        self.seasonal.is_some() || self.from > 0 || self.to > 0
+    }
+
+    /// A time within the season (after its start, up to its end).
+    pub fn time_ok(&self, at: i64) -> bool {
+        if self.from == 0 && self.to == 0 {
+            return true;
+        }
+        at > 0 && at > self.from && (self.to == 0 || at <= self.to)
+    }
+
+    pub fn matches(&self, f: &Find) -> bool {
+        !f.is_removal() && self.seasonal.is_none_or(|s| f.seasonal == Some(s)) && self.time_ok(f.at)
+    }
+}
+
 /// One copy found, or one gone (Java: `Find`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Find {
@@ -114,6 +142,11 @@ impl Entry {
         let h = self.history.get_or_insert_with(Vec::new);
         h.push(f);
         trim(h);
+    }
+
+    /// How many copies were found within the filter.
+    pub fn found_in(&self, lf: &LootFilter) -> usize {
+        self.history.as_ref().map_or(0, |h| h.iter().filter(|f| lf.matches(f)).count())
     }
 
     pub fn removed(&self) -> i32 {
@@ -593,6 +626,25 @@ fn parse_entries(text: &str) -> Result<Vec<(i32, Entry)>, crate::java::Thrown> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_loot_filter_takes_the_side_and_the_season() {
+        let mut f = Find::of(DROP, 2, "", "White", 1_000, "t");
+        f.seasonal = Some(true);
+        let all = LootFilter::default();
+        assert!(!all.active() && all.matches(&f));
+        assert!(LootFilter { seasonal: Some(true), ..all }.matches(&f));
+        assert!(!LootFilter { seasonal: Some(false), ..all }.matches(&f));
+        // the season: after its start, up to its end
+        assert!(LootFilter { from: 500, to: 1_000, ..all }.matches(&f));
+        assert!(!LootFilter { from: 1_000, to: 2_000, ..all }.matches(&f));
+        // a removal never counts
+        let gone = Find::of(FED, -1, "", "", 1_000, "t");
+        assert!(!all.matches(&gone));
+        // a time not known: out once a season is picked
+        let old = Find::of(DROP, 0, "", "", 0, "t");
+        assert!(all.matches(&old) && !LootFilter { from: 1, ..all }.matches(&old));
+    }
 
     #[test]
     fn a_collected_item_is_recorded_once_for_each_character_carrying_it() {

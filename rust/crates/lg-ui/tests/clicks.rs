@@ -134,8 +134,10 @@ fn tabs_reorder_by_dragging() {
     let _ = h.state_mut().take_asks();
     // Inventory dragged past Characters' middle
     let y = 30.0 + 23.0;
-    let to = h.state().shell.tab_x["Characters"] + 10.0;
-    let from = 20.0;
+    // the tabs start after the account icon
+    let left = lg_ui::shell::ACCOUNT_W;
+    let to = left + h.state().shell.tab_x["Characters"] + 10.0;
+    let from = left + 20.0;
     h.input_mut().events.push(Event::PointerMoved(Pos2::new(from, y)));
     h.run_steps(1);
     h.input_mut().events.push(Event::PointerButton {

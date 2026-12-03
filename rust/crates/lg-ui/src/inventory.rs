@@ -1056,9 +1056,16 @@ impl InventoryView {
             if app.holdings.known() { app.holdings.counts_and_best(&hctx, &living) } else { (HashMap::new(), HashMap::new()) };
         let known = app.holdings.known();
         let upe_items: HashMap<i32, (i32, i32, String, String)> = gathered(app, self.upe_char);
+        // the account bar's scope and season: the items found within them lit (how many copies found), else what you
+        // hold as always
+        let (lf, lf_words) = crate::account::loot_filter(app, c.props);
+        let filtered = lf.active() && self.upe_char == 0;
         let held = |id: i32| -> i32 {
             if self.upe_char != 0 {
                 return upe_items.get(&id).map_or(0, |e| e.0);
+            }
+            if filtered {
+                return app.collection.entry(id).map_or(0, |e| e.found_in(&lf) as i32);
             }
             if known { counts.get(&id).copied().unwrap_or(0) } else { app.collection.entry(id).map_or(0, |e| e.held()) }
         };
@@ -1185,6 +1192,7 @@ impl InventoryView {
         } else {
             "Collection".to_string()
         };
+        let title = if filtered && !lf_words.is_empty() { format!("{title} · {lf_words}") } else { title };
         let mut filter = self.filter;
         // the grid's cells as last drawn, for "Copy as image"
         let grid_cells: std::cell::RefCell<(Vec<Cell>, usize)> = Default::default();
