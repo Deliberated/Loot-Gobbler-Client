@@ -18,7 +18,7 @@ pub struct GameModesView {
     pub no_pet: bool,
     /// The wizard for a new run, while open.
     pub wizard: Option<crate::game_mode_wizard::Wizard>,
-    /// C-UPE: the colour looked at, and the class whose loadouts show (None: the focused character's, else Priest).
+    /// C-UPE: the class looked at (None: the focused character's, else Priest) and its colour picked.
     pub colour: lg_gamedata::colours::Colour,
     pub class: Option<i32>,
 }
@@ -441,7 +441,8 @@ fn colour_pools(data: &lg_gamedata::GameData) -> std::collections::HashMap<(lg_g
     out
 }
 
-/// C-UPE's colours, a class's possible loadouts in the colour picked and every class's count; gives its height.
+/// C-UPE: the class first, then the colours it can fill a loadout of (the most loadouts left), then its possible
+/// loadouts in the colour picked; gives its height.
 fn colour_section(
     ui: &mut Ui,
     p: &Palette,
@@ -467,13 +468,87 @@ fn colour_section(
         Color32::from_rgb(r, g, b)
     };
     let heading = |y: f32, t: &str| jtext::draw(&painter, pos2(at.x, y), Align2::LEFT_TOP, t, &text(18.0), p.gold).bottom();
-    let mut y = heading(at.y, "COLOUR") + 8.0;
-    // the colours: each with how many classes can fill a loadout of it
-    let (sw, sh, gap) = (100.0, 52.0, 8.0);
+    // the class (the focused character's to start with, else Priest)
+    let Some(cl) = class
+        .and_then(|id| classes.iter().find(|c| c.id == id).copied())
+        .or_else(|| classes.iter().find(|c| c.name == "Priest").copied())
+        .or(classes.first().copied())
+    else {
+        return 0.0;
+    };
+    let mut y = heading(at.y, "CLASS") + 8.0;
+    let (bw, bh, gap) = (122.0, 40.0, 6.0);
+    let per_row = ((w + gap) / (bw + gap)).floor().max(1.0) as usize;
+    for (i, c) in classes.iter().enumerate() {
+        let r = Rect::from_min_size(pos2(at.x + (i % per_row) as f32 * (bw + gap), y + (i / per_row) as f32 * (bh + gap)), vec2(bw, bh));
+        let on = c.id == cl.id;
+        let resp = ui.interact(r, ui.scope_id().with(("cupe-class", c.id)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        painter.rect(
+            r,
+            0.0,
+            if on {
+                mix(p.gold, p.paper, 0.25)
+            } else if resp.hovered() {
+                p.header
+            } else {
+                p.sand
+            },
+            Stroke::new(if on { 2.5 } else { 1.0 }, if on { p.gold } else { Color32::BLACK }),
+            StrokeKind::Inside,
+        );
+        let ir = Rect::from_min_size(r.min + vec2(4.0, 4.0), vec2(32.0, 32.0));
+        if let Some(tx) = icons.object(ui.ctx(), data, c.id, 32) {
+            painter.image(tx.id(), ir, crate::detail::uv(), Color32::WHITE);
+        }
+        let name = widgets::fit(&painter, &c.name, &text(15.0), bw - 44.0);
+        jtext::draw(
+            &painter,
+            pos2(ir.right() + 4.0, r.center().y),
+            Align2::LEFT_CENTER,
+            &name,
+            &text(15.0),
+            if on { p.gold } else { p.ink },
+        );
+        if resp.clicked() {
+            *class = Some(c.id);
+        }
+    }
+    y += classes.len().div_ceil(per_row) as f32 * (bh + gap) + 10.0;
+    // the colours it can fill a loadout of, the most loadouts first
+    let mut avail: Vec<(Colour, u64)> = Colour::ALL.into_iter().filter_map(|c| loadouts(c, cl).map(|n| (c, n))).collect();
+    avail.sort_by_key(|(c, n)| (std::cmp::Reverse(*n), *c));
+    let hy = heading(y, "COLOUR");
+    let none_of = Colour::ALL.len() - avail.len();
+    if none_of > 0 {
+        jtext::draw(
+            &painter,
+            pos2(at.x + 90.0, y + 3.0),
+            Align2::LEFT_TOP,
+            &format!("{none_of} colour{} without an item for every slot", if none_of == 1 { "" } else { "s" }),
+            &text(14.0),
+            fixed::MUTED,
+        );
+    }
+    y = hy + 8.0;
+    if avail.is_empty() {
+        y += wrapped(
+            &painter,
+            pos2(at.x, y),
+            &format!("No colour has an item for every slot of a {}.", cl.name),
+            &text(15.0),
+            w,
+            fixed::MUTED,
+        );
+        return y - at.y;
+    }
+    if !avail.iter().any(|(c, _)| c == colour) {
+        *colour = avail[0].0;
+    }
+    let (sw, sh) = (116.0, 52.0);
     let per_row = ((w + gap) / (sw + gap)).floor().max(1.0) as usize;
-    for (i, c) in Colour::ALL.into_iter().enumerate() {
+    for (i, (c, n)) in avail.iter().enumerate() {
         let r = Rect::from_min_size(pos2(at.x + (i % per_row) as f32 * (sw + gap), y + (i / per_row) as f32 * (sh + gap)), vec2(sw, sh));
-        let on = c == *colour;
+        let on = c == colour;
         let resp = ui.interact(r, ui.scope_id().with(("cupe-colour", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         painter.rect(
             r,
@@ -492,52 +567,29 @@ fn colour_section(
         painter.rect(
             sq,
             0.0,
-            swatch(c),
-            Stroke::new(2.0, if c == Colour::Black { fixed::MUTED } else { Color32::BLACK }),
+            swatch(*c),
+            Stroke::new(2.0, if *c == Colour::Black { fixed::MUTED } else { Color32::BLACK }),
             StrokeKind::Inside,
         );
         jtext::draw(&painter, pos2(sq.right() + 8.0, r.top() + 10.0), Align2::LEFT_TOP, c.name(), &text(17.0), p.ink);
-        let can = classes.iter().filter(|cl| loadouts(c, cl).is_some()).count();
         jtext::draw(
             &painter,
             pos2(sq.right() + 8.0, r.top() + 30.0),
             Align2::LEFT_TOP,
-            &format!("{can} of {}", classes.len()),
+            &format!("{} loadouts", num(*n as i64)),
             &text(13.0),
             fixed::MUTED,
         );
         if resp.clicked() {
-            *colour = c;
+            *colour = *c;
         }
     }
-    y += (Colour::ALL.len().div_ceil(per_row)) as f32 * (sh + gap) + 10.0;
-    // one class's possible loadouts in it
-    let cl = class
-        .and_then(|id| classes.iter().find(|c| c.id == id).copied())
-        .or_else(|| classes.iter().find(|c| c.name == "Priest").copied())
-        .or(classes.first().copied());
-    let Some(cl) = cl else { return y - at.y };
-    let hy = heading(y, "POSSIBLE LOADOUTS");
-    let pick = Rect::from_min_size(pos2(at.x + 200.0, y - 2.0), vec2(170.0, 28.0));
-    let mut chosen = None;
-    ui.scope_builder(egui::UiBuilder::new().max_rect(pick), |ui| {
-        egui::ComboBox::from_id_salt("cupe-class").width(160.0).selected_text(egui::RichText::new(&cl.name).font(text(17.0))).show_ui(
-            ui,
-            |ui| {
-                for c in &classes {
-                    if ui.selectable_label(c.id == cl.id, egui::RichText::new(&c.name).font(text(16.0))).clicked() {
-                        chosen = Some(c.id);
-                    }
-                }
-            },
-        );
-    });
-    if let Some(id) = chosen {
-        *class = Some(id);
-    }
+    y += avail.len().div_ceil(per_row) as f32 * (sh + gap) + 10.0;
+    // its possible loadouts in the colour picked
     let slots = cl.slot_types.unwrap_or_default();
     let counts: Vec<usize> = slots.iter().map(|t| count(*colour, *t)).collect();
     let total: u64 = counts.iter().map(|n| *n as u64).product();
+    let hy = heading(y, "POSSIBLE LOADOUTS");
     let sum = format!(
         "{} {}: {} = {} loadout{}",
         colour.name(),
@@ -546,8 +598,8 @@ fn colour_section(
         num(total as i64),
         if total == 1 { "" } else { "s" }
     );
-    jtext::draw(&painter, pos2(pick.right() + 16.0, pick.center().y), Align2::LEFT_CENTER, &sum, &text(16.0), fixed::MUTED);
-    y = hy.max(pick.bottom()) + 10.0;
+    jtext::draw(&painter, pos2(at.x + 200.0, y + 3.0), Align2::LEFT_TOP, &sum, &text(16.0), fixed::MUTED);
+    y = hy + 10.0;
     let names = ["WEAPON", "ABILITY", "ARMOR", "RING"];
     let col_w = ((w - 12.0 * 3.0) / 4.0).floor();
     let (cell, per) = (46.0, ((col_w - 8.0) / 46.0).floor().max(1.0) as usize);
@@ -577,9 +629,6 @@ fn colour_section(
             }
             widgets::tip(ui, ir, ("cupe-item", *id), &data.items.item(*id).map_or(String::new(), |i| i.name.clone()));
         }
-        if items.is_empty() {
-            jtext::draw(&painter, pos2(cx + 8.0, head.bottom() + 14.0), Align2::LEFT_TOP, "none of this colour", &text(14.0), fixed::MUTED);
-        }
         tallest = tallest.max(32.0 + 10.0 + (items.len().max(1).div_ceil(per)) as f32 * cell);
     }
     y += tallest + 6.0;
@@ -590,70 +639,7 @@ fn colour_section(
         &text(14.0),
         w,
         fixed::MUTED,
-    ) + 14.0;
-    // every class: its loadouts per colour (a click picks it)
-    let hy = heading(y, "EVERY CLASS");
-    jtext::draw(
-        &painter,
-        pos2(at.x + 150.0, y + 3.0),
-        Align2::LEFT_TOP,
-        "loadouts per colour (a cross: a slot has no item of that colour)",
-        &text(14.0),
-        fixed::MUTED,
     );
-    y = hy + 8.0;
-    let (lw, rh) = (120.0, 26.0);
-    let cw = ((w - lw) / Colour::ALL.len() as f32).floor();
-    for (k, c) in Colour::ALL.into_iter().enumerate() {
-        let cx = at.x + lw + k as f32 * cw;
-        painter.rect(
-            Rect::from_min_size(pos2(cx + 4.0, y + 5.0), vec2(14.0, 14.0)),
-            0.0,
-            swatch(c),
-            Stroke::new(1.0, Color32::BLACK),
-            StrokeKind::Inside,
-        );
-        jtext::draw(&painter, pos2(cx + 22.0, y + 12.0), Align2::LEFT_CENTER, c.name(), &text(14.0), p.ink);
-    }
-    y += rh;
-    for (i, c) in classes.iter().enumerate() {
-        let row = Rect::from_min_size(pos2(at.x, y), vec2(lw + cw * Colour::ALL.len() as f32, rh - 2.0));
-        let resp =
-            ui.interact(row, ui.scope_id().with(("cupe-class-row", c.id)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let picked = c.id == cl.id;
-        if picked {
-            painter.rect_filled(row, 0.0, mix(p.gold, p.paper, 0.2));
-        } else if resp.hovered() {
-            painter.rect_filled(row, 0.0, p.header);
-        } else if i % 2 == 0 {
-            painter.rect_filled(row, 0.0, p.sand);
-        }
-        jtext::draw(
-            &painter,
-            pos2(at.x + 8.0, row.center().y),
-            Align2::LEFT_CENTER,
-            &c.name,
-            &text(15.0),
-            if picked { p.gold } else { p.ink },
-        );
-        for (k, col) in Colour::ALL.into_iter().enumerate() {
-            let q = pos2(at.x + lw + k as f32 * cw + cw / 2.0, row.center().y);
-            match loadouts(col, c) {
-                Some(n) => {
-                    jtext::draw(&painter, q, Align2::CENTER_CENTER, &num(n as i64), &text(15.0), p.ink);
-                }
-                None => {
-                    let red = Color32::from_rgb(150, 70, 60);
-                    painter.line_segment([q - vec2(4.0, 4.0), q + vec2(4.0, 4.0)], Stroke::new(1.5, red));
-                    painter.line_segment([q - vec2(4.0, -4.0), q + vec2(4.0, -4.0)], Stroke::new(1.5, red));
-                }
-            }
-        }
-        if resp.clicked() {
-            *class = Some(c.id);
-        }
-        y += rh;
-    }
     y - at.y
 }
 
