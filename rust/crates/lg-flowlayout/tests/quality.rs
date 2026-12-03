@@ -13,7 +13,7 @@ fn the_screenshot_crosses_no_more_than_it_did() {
 #[test]
 fn the_simple_cases_cross_nothing() {
     for (name, g) in fixtures::all() {
-        if matches!(name, "screenshot" | "tracked" | "marked" | "marked_later" | "marked_latest") {
+        if matches!(name, "screenshot" | "tracked" | "marked" | "marked_later" | "marked_latest" | "back_and_on") {
             continue;
         }
         assert_eq!(metrics::measure(&g, &layout(&g, &Default::default())).crossings, 0, "{name}");
@@ -43,4 +43,12 @@ fn the_marked_routes_cross_no_more_than_they_did() {
         let m = metrics::measure(&g, &layout(&g, &Default::default()));
         assert!(m.crossings <= most, "{name}: {m}");
     }
+}
+
+#[test]
+fn the_back_and_on_route_crosses_no_more_than_it_did() {
+    let g = fixtures::back_and_on();
+    let m = metrics::measure(&g, &layout(&g, &Default::default()));
+    println!("back_and_on: {m}");
+    assert!(m.crossings <= 12, "{m}");
 }

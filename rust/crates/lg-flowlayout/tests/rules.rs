@@ -38,3 +38,47 @@ fn rule_5_no_hops_within_a_flow() {
 fn rule_6_hops_only_where_flows_cross_level_and_clear_of_corners() {
     each(|r| &r.hops);
 }
+
+/// Not one of the seven: a line leaving a box's left side (back to an earlier layer) and one leaving or reaching its
+/// right side never at the same height (the two would read as one line running through the box).
+#[test]
+fn no_line_seems_to_run_through_a_box() {
+    for (name, g) in fixtures::all() {
+        let l = layout(&g, &Default::default());
+        for (v, r) in l.nodes.iter().enumerate() {
+            let at_side = |x: f64| -> Vec<f64> {
+                l.edges
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(k, pts)| {
+                        let e = &g.edges[k];
+                        let mut out = Vec::new();
+                        if let (Some(a), true) = (pts.first(), e.from == v)
+                            && (a.x - x).abs() < 1.0
+                        {
+                            out.push(a.y);
+                        }
+                        if let (Some(b), true) = (pts.last(), e.to == v)
+                            && (b.x - x).abs() < 1.0
+                        {
+                            out.push(b.y);
+                        }
+                        out
+                    })
+                    .collect()
+            };
+            // the back lines leaving the left side
+            let back_left: Vec<f64> = l
+                .edges
+                .iter()
+                .enumerate()
+                .filter(|(k, pts)| g.edges[*k].from == v && pts.first().is_some_and(|a| (a.x - r.x).abs() < 1.0))
+                .map(|(_, pts)| pts[0].y)
+                .collect();
+            let right = at_side(r.right());
+            for y in &back_left {
+                assert!(right.iter().all(|ry| (ry - y).abs() >= 1.0), "{name}: box {v} has a line out of both sides at {y}");
+            }
+        }
+    }
+}

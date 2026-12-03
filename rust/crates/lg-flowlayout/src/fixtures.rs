@@ -325,6 +325,44 @@ pub fn marked_latest() -> Graph {
     g
 }
 
+/// The route of 2026-12-03 with a one-of-three box whose dotted line goes back left while its dashed one leaves to
+/// the right: they must not leave at one height (read as one line through the box).
+pub fn back_and_on() -> Graph {
+    let mut g = Graph::default();
+    g.node("At the Heart of Winter", 62.0, 74.0, Some(0));
+    g.node("At the Heart of Winter", 62.0, 74.0, Some(0));
+    g.node("At the Heart of Winter", 62.0, 74.0, Some(0));
+    g.node("Echoes of Winter", 174.0, 90.0, Some(0));
+    g.node("The Frostbound Depths", 214.0, 74.0, Some(0));
+    g.node("The Coldest End", 174.0, 90.0, Some(1));
+    g.node("Tunnel Rat", 338.0, 74.0, Some(0));
+    g.node("Travel of the Decade", 384.0, 132.0, Some(0));
+    g.node("59:109", 230.0, 68.0, Some(2));
+    g.node("59:6", 230.0, 68.0, Some(2));
+    g.node("59:9", 230.0, 68.0, Some(2));
+    g.node("59:10", 230.0, 68.0, Some(2));
+    g.node("bonus:Tunnel Rat", 230.0, 58.0, Some(2));
+    g.node("bonus:Travel of the Decade", 230.0, 58.0, Some(2));
+    g.edge(4, 5, Kind::Solid, 3);
+    g.edge(0, 8, Kind::Solid, 0);
+    g.edge(1, 8, Kind::Solid, 0);
+    g.edge(2, 8, Kind::Solid, 0);
+    g.edge(3, 9, Kind::Solid, 1);
+    g.edge(4, 10, Kind::Solid, 2);
+    g.edge(5, 11, Kind::Solid, 3);
+    g.edge(6, 12, Kind::Solid, 4);
+    g.edge(7, 13, Kind::Solid, 5);
+    g.edge(3, 13, Kind::Solid, 5);
+    g.edge(0, 13, Kind::Solid, 5);
+    g.edge(5, 13, Kind::Dashed, 5);
+    g.edge(0, 4, Kind::Dashed, 2);
+    g.edge(1, 4, Kind::Dashed, 2);
+    g.edge(2, 4, Kind::Dashed, 2);
+    g.edge(5, 4, Kind::Dotted, 2);
+    g.edge(7, 4, Kind::Dotted, 2);
+    g
+}
+
 pub fn all() -> Vec<(&'static str, Graph)> {
     vec![
         ("fan_out", fan_out()),
@@ -337,5 +375,6 @@ pub fn all() -> Vec<(&'static str, Graph)> {
         ("marked", marked()),
         ("marked_later", marked_later()),
         ("marked_latest", marked_latest()),
+        ("back_and_on", back_and_on()),
     ]
 }

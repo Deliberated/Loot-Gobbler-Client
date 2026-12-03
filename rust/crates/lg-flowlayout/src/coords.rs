@@ -122,9 +122,48 @@ pub(crate) fn ports(g: &Graph, l: &Layered, order: &[Vec<usize>]) -> Ports {
             }
         }
         ins.sort_unstable();
+        // a line going back to an earlier layer leaves this box on its left side: never at a height a line leaves its
+        // right side at (the two would read as one line running through the box), the ports spread over more room
+        // where they would
+        let starts_here = |from: usize, f: u32| {
+            l.chains
+                .iter()
+                .enumerate()
+                .any(|(k, c)| l.reversed[k] && g.edges[k].flow == f && c.len() >= 2 && c[c.len() - 1] == v && c[c.len() - 2] == from)
+        };
+        let right: Vec<f64> = (0..total).map(|i| spread(v, total, i)).collect();
+        let is_back = |i: usize| st.iter().any(|s| s.1 == v && s.2 == ins[i].1 && starts_here(s.0, s.2));
+        // the slots: the lines arriving from the top in their order, the back lines below them (moved further down
+        // while one would leave at a right side port's height; below rather than above: fewer crossings on the routes
+        // kept as fixtures)
+        let normal: Vec<usize> = (0..ins.len()).filter(|&i| !is_back(i)).collect();
+        let back: Vec<usize> = (0..ins.len()).filter(|&i| is_back(i)).collect();
+        let place = |extra: usize| -> Vec<usize> {
+            let mut slot_of = vec![0usize; ins.len()];
+            for (k, &i) in normal.iter().enumerate() {
+                slot_of[i] = k;
+            }
+            for (j, &i) in back.iter().enumerate() {
+                slot_of[i] = normal.len() + extra + j;
+            }
+            slot_of
+        };
+        let mut extra = 0;
+        if !back.is_empty() && total > 0 {
+            while extra < 3 {
+                let k = ins.len() + extra;
+                let slots = place(extra);
+                if back.iter().all(|&i| right.iter().all(|r| (spread(v, k, slots[i]) - r).abs() >= 4.0)) {
+                    break;
+                }
+                extra += 1;
+            }
+        }
+        let room = ins.len() + extra;
+        let slot_of = place(extra);
         for s in st.iter().filter(|s| s.1 == v) {
             let i = ins.iter().position(|x| x.1 == s.2).unwrap_or(0);
-            p.into.insert((s.0, v, s.2), spread(v, ins.len(), i));
+            p.into.insert((s.0, v, s.2), spread(v, room, slot_of[i]));
         }
     }
     p
