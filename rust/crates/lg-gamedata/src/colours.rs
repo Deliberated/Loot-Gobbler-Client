@@ -120,8 +120,8 @@ fn family(h: f32, v: f32) -> Fam {
 }
 
 /// What a C-UPE run is played in: a group of colours. Its parts each take one of their colours; an item fits with
-/// `need` of its parts among its colours (any two of red, orange, yellow; blue or cyan and green; every part of a
-/// rainbow).
+/// `need` of its parts among its colours: one colour alone; any of red, orange, yellow (or red, orange, pink); blue or
+/// cyan with green; two of blue, cyan, purple; purple with pink; every part of a rainbow.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Group {
     /// As saved in a run's mode (`CUPE:<code>`).
@@ -130,76 +130,50 @@ pub struct Group {
     pub label: &'static str,
     pub parts: &'static [&'static [Colour]],
     pub need: usize,
-    /// An item no group takes by its parts goes by its colours: to each group one of them is among these of.
-    pub singles: &'static [Colour],
     pub rainbow: bool,
 }
 
 use Colour as K;
 
-pub const GROUPS: [Group; 7] = [
-    Group {
-        code: "RedOrangeYellow",
-        label: "Red, Orange, Yellow",
-        parts: &[&[K::Red], &[K::Orange], &[K::Yellow]],
-        need: 2,
-        singles: &[K::Red, K::Orange, K::Yellow],
-        rainbow: false,
-    },
-    Group {
-        code: "BlueGreen",
-        label: "Blue or Cyan, Green",
-        parts: &[&[K::Blue, K::Cyan], &[K::Green]],
-        need: 2,
-        singles: &[K::Green],
-        rainbow: false,
-    },
-    Group {
-        code: "BluePurple",
-        label: "Blue, Cyan, Purple",
-        parts: &[&[K::Blue], &[K::Cyan], &[K::Purple]],
-        need: 2,
-        singles: &[K::Blue, K::Cyan],
-        rainbow: false,
-    },
-    Group {
-        code: "PurplePink",
-        label: "Purple, Pink",
-        parts: &[&[K::Purple], &[K::Pink]],
-        need: 2,
-        singles: &[K::Purple, K::Pink],
-        rainbow: false,
-    },
-    Group { code: "White", label: "White", parts: &[&[K::White]], need: 1, singles: &[K::White], rainbow: false },
-    Group { code: "Black", label: "Black", parts: &[&[K::Black]], need: 1, singles: &[K::Black], rainbow: false },
+/// A colour alone.
+const fn one(code: &'static str, parts: &'static [&'static [Colour]]) -> Group {
+    Group { code, label: code, parts, need: 1, rainbow: false }
+}
+
+pub const GROUPS: [Group; 16] = [
+    Group { code: "RedOrangeYellow", label: "Red, Orange, Yellow", parts: &[&[K::Red, K::Orange, K::Yellow]], need: 1, rainbow: false },
+    Group { code: "RedOrangePink", label: "Red, Orange, Pink", parts: &[&[K::Red, K::Orange, K::Pink]], need: 1, rainbow: false },
+    Group { code: "BlueGreen", label: "Blue or Cyan, Green", parts: &[&[K::Blue, K::Cyan], &[K::Green]], need: 2, rainbow: false },
+    Group { code: "BluePurple", label: "Blue, Cyan, Purple", parts: &[&[K::Blue], &[K::Cyan], &[K::Purple]], need: 2, rainbow: false },
+    Group { code: "PurplePink", label: "Purple, Pink", parts: &[&[K::Purple], &[K::Pink]], need: 2, rainbow: false },
     Group {
         code: "Rainbow",
         label: "Rainbow",
         parts: &[&[K::Red, K::Orange], &[K::Blue, K::Cyan], &[K::Yellow, K::Orange], &[K::Green]],
         need: 4,
-        singles: &[],
         rainbow: true,
     },
+    one("Red", &[&[K::Red]]),
+    one("Orange", &[&[K::Orange]]),
+    one("Yellow", &[&[K::Yellow]]),
+    one("Green", &[&[K::Green]]),
+    one("Cyan", &[&[K::Cyan]]),
+    one("Blue", &[&[K::Blue]]),
+    one("Purple", &[&[K::Purple]]),
+    one("Pink", &[&[K::Pink]]),
+    one("White", &[&[K::White]]),
+    one("Black", &[&[K::Black]]),
 ];
 
 impl Group {
-    /// The group saved as `code`; a single colour (as runs were saved before the groups) the first group with it.
+    /// The group saved as `code`.
     pub fn by_code(code: &str) -> Option<&'static Group> {
-        GROUPS.iter().find(|g| g.code.eq_ignore_ascii_case(code)).or_else(|| {
-            let c = Colour::by_name(code)?;
-            GROUPS.iter().find(|g| !g.rainbow && g.parts.iter().any(|p| p.contains(&c)))
-        })
+        GROUPS.iter().find(|g| g.code.eq_ignore_ascii_case(code))
     }
 
-    /// Whether the group takes an item of these colours by its parts: `need` of them among the colours.
-    pub fn takes(&self, colours: &[Colour]) -> bool {
-        self.parts.iter().filter(|p| p.iter().any(|c| colours.contains(c))).count() >= self.need
-    }
-
-    /// Whether an item of these colours fits a run of this group: the group takes it, or no group does and one of its
-    /// colours is among the group's singles (a red item alone: red, orange, yellow).
+    /// Whether an item of these colours fits a run of this group: `need` of its parts among them.
     pub fn fits(&self, colours: &[Colour]) -> bool {
-        self.takes(colours) || (!GROUPS.iter().any(|g| g.takes(colours)) && self.singles.iter().any(|c| colours.contains(c)))
+        self.parts.iter().filter(|p| p.iter().any(|c| colours.contains(c))).count() >= self.need
     }
 
     /// The colours its bar and badge blend, in order.
@@ -213,7 +187,7 @@ impl Group {
 
     /// Whether it is pale (dark text on it).
     pub fn light(&self) -> bool {
-        self.code == "White"
+        self.code == "White" || self.code == "Yellow"
     }
 }
 
