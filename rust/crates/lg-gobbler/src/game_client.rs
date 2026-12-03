@@ -17,7 +17,9 @@ pub fn of(_server: [u8; 4]) -> Option<Env> {
     None
 }
 
-/// The game a client's program path is.
+/// The game a client's program path is (used on Windows only, where the connection's program is known; tested
+/// everywhere).
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn env_of_path(path: &str) -> Option<Env> {
     let p = path.to_lowercase().replace('/', "\\");
     if p.contains("\\testing\\") {
