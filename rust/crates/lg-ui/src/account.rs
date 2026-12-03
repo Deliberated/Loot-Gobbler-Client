@@ -492,7 +492,7 @@ impl AccountBar {
                 rows.push(if i == 0 { (label(s, true), "latest".into()) } else { (label(s, false), s.number.to_string()) });
             }
             let full = 8.0 + rows.len() as f32 * 32.0 + if rows.len() > 1 { 10.0 } else { 0.0 };
-            let lr = Rect::from_min_size(pos2(dd.left() - 60.0, y + 4.0), vec2(dd.width() + 60.0, full * list_t));
+            let lr = Rect::from_min_size(pos2(dd.left(), y + 4.0), vec2(dd.width(), full * list_t));
             let lp = painter.with_clip_rect(lr.intersect(ui.clip_rect()));
             lp.rect(lr, 0.0, p.sand, Stroke::new(1.5, p.gold), StrokeKind::Inside);
             let mut ry = lr.top() + 4.0;
@@ -503,7 +503,6 @@ impl AccountBar {
                 if on || hit.hovered() {
                     lp.rect_filled(rr, 0.0, p.header);
                 }
-                let names = if i == 0 { String::new() } else { seasons.get(i - 1).map_or(String::new(), |s| s.names.join(" · ")) };
                 jtext::draw(
                     &lp,
                     pos2(rr.left() + 8.0, rr.center().y),
@@ -512,11 +511,6 @@ impl AccountBar {
                     &text(18.0),
                     if on { p.gold } else { p.ink },
                 );
-                if !names.is_empty() {
-                    let room = rr.width() - 16.0 - jtext::width(&lp, text_, &text(18.0)) - 12.0;
-                    let n = crate::widgets::fit(&lp, &names, &text(14.0), room.max(20.0));
-                    jtext::draw(&lp, pos2(rr.right() - 8.0, rr.center().y), Align2::RIGHT_CENTER, &n, &text(14.0), fixed::MUTED);
-                }
                 if hit.clicked() {
                     c.asks.push(crate::window::Ask::Set(own_key(c.app, SEASON_KEY), value.clone()));
                     self.seasons_open = false;
