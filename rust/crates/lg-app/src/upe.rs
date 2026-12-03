@@ -39,14 +39,17 @@ pub fn base(mode: &str) -> &str {
     if guild(mode) { &mode[1..] } else { mode }
 }
 
+/// A mode's name as shown: the variants as `<letter>-UPE` / `<letters>-PE`, the guild version marked at the UPE or
+/// PE (P-gUPE, ST-gPE; gUPE, gPPE). The codes saved stay as they were.
 pub fn label(mode: &str) -> String {
-    let b = base(mode);
-    let l = match b {
-        SHINY_UPE => "Shiny UPE",
-        DIVINE_PE => "Divine PE",
-        _ => b,
-    };
-    format!("{}{l}", if guild(mode) { "g" } else { "" })
+    let g = if guild(mode) { "g" } else { "" };
+    match base(mode) {
+        PUPE => format!("P-{g}UPE"),
+        STPE => format!("ST-{g}PE"),
+        SHINY_UPE => format!("S-{g}UPE"),
+        DIVINE_PE => format!("D-{g}PE"),
+        b => format!("{g}{b}"),
+    }
 }
 
 /// PPE or UPE (Java `category`).
@@ -104,7 +107,7 @@ pub const OWN_RULES: [&str; 7] = [
 
 /// What the guild version adds.
 pub const GUILD_RULES: [&str; 5] = [
-    "Trading is allowed with guild mates of your Loot Gobbler guild who play a guild mode themselves (gPPE, gUPE, gSTPE...).",
+    "Trading is allowed with guild mates of your Loot Gobbler guild who play a guild mode themselves (gPPE, gUPE, P-gUPE, ST-gPE...).",
     "Only items gathered in the run may change hands: dropped, crafted from the run's own things, or traded in from another guild run.",
     "Both sides need Loot Gobbler running: each reports the trade to the server and checks the other's report, where the partner's run got the items. Until it arrives, items from the trade are marked as checking; without a fitting report within 5 minutes the trade is illegal and the run is lost.",
     "Trading with anyone else (a run without the guild version, other Loot Gobbler friends, players without Loot Gobbler) loses the run.",
@@ -1782,5 +1785,14 @@ mod mission_tests {
         u.mission_step("57:1002", 7, false, 1); // it had progress before
         u.mission_claimed(&GameData::default(), Some("57:1002"), 7, &[vec![23624]], 2);
         assert!(u.runs[&7].allowed.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod label_tests {
+    #[test]
+    fn modes_are_named_with_the_guild_mark_at_the_upe_or_pe() {
+        let names: Vec<String> = super::MODES.iter().map(|m| super::label(m)).collect();
+        assert_eq!(names, ["PPE", "gPPE", "UPE", "gUPE", "P-UPE", "P-gUPE", "ST-PE", "ST-gPE", "S-UPE", "S-gUPE", "D-PE", "D-gPE"]);
     }
 }
