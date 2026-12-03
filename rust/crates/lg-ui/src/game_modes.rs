@@ -544,35 +544,12 @@ fn colour_section(
         }
     }
     y += classes.len().div_ceil(per_row) as f32 * (bh + gap) + 10.0;
-    // every colour group as a long bar of its colours: those it can fill a loadout of first (the most loadouts first),
-    // then, dimmed, those it cannot
-    let mut all: Vec<(usize, Option<u64>)> = (0..GROUPS.len()).map(|g| (g, loadouts(g, cl))).collect();
-    all.sort_by_key(|(g, n)| (n.is_none(), std::cmp::Reverse(n.unwrap_or(0)), *g));
-    y = heading(y, "COLOURS") + 8.0;
-    if *colour != mine && all.iter().all(|(g, _)| g != colour) {
-        *colour = all[0].0;
-    }
+    // the colour: one of your own, picked on the wheel (the groups of before stay for runs started in them)
+    *colour = mine;
     let bar_w = w.min(620.0);
-    for (i, (g, n)) in all.iter().enumerate() {
-        let r = Rect::from_min_size(pos2(at.x, y + i as f32 * 42.0), vec2(bar_w, 36.0));
-        let resp = ui.interact(r, ui.scope_id().with(("cupe-group", *g)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let note = match n {
-            Some(n) => format!("{} loadouts", num(*n as i64)),
-            None => "a slot without an item".to_string(),
-        };
-        crate::mode_badge::group_bar(&painter, r, &GROUPS[*g], *g == *colour, resp.hovered(), &note);
-        if n.is_none() {
-            painter.rect_filled(r, 0.0, Color32::from_black_alpha(140));
-        }
-        if resp.clicked() {
-            *colour = *g;
-        }
-    }
-    y += all.len() as f32 * 42.0 + 6.0;
     // a colour of your own: drag along the wheel (black at its left end, white at its right: they have no hue), and
     // how close an item must come
-    y += 8.0;
-    y = heading(y, "YOUR OWN COLOUR") + 8.0;
+    y = heading(y, "COLOUR") + 8.0;
     const CAP: f32 = 34.0;
     let wheel = Rect::from_min_size(pos2(at.x, y), vec2(bar_w, 36.0));
     let hue_r = Rect::from_min_max(pos2(wheel.left() + CAP, wheel.top()), pos2(wheel.right() - CAP, wheel.bottom()));

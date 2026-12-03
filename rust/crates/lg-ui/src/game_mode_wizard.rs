@@ -145,7 +145,7 @@ impl Wizard {
     fn mode(&self) -> String {
         if self.category == upe::UPE && self.variant == upe::CUPE {
             let groups = &lg_gamedata::colours::GROUPS;
-            return match groups.get(self.colour.unwrap_or(0)) {
+            return match groups.get(self.colour.unwrap_or(groups.len())) {
                 Some(g) => upe::with_colour(self.guild, g),
                 None => upe::with_own(self.guild, self.own.0, self.own.1),
             };
@@ -237,19 +237,11 @@ impl Wizard {
             // C-UPE: its colour group, each a long bar of its colours
             if self.variant == upe::CUPE {
                 ui.add_space(10.0);
-                ui.label(egui::RichText::new("COLOURS").font(text(18.0)).color(gold(p)));
-                let picked = self.colour.unwrap_or(0);
-                for (gi, g) in lg_gamedata::colours::GROUPS.iter().enumerate() {
-                    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width().min(520.0), 32.0), Sense::click());
-                    mode_badge::group_bar(ui.painter(), r, g, gi == picked, resp.hovered(), "");
-                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        self.colour = Some(gi);
-                    }
-                }
+                ui.label(egui::RichText::new("COLOUR (set on the Game Modes page)").font(text(18.0)).color(gold(p)));
                 // your own colour, as set on the Game Modes page: the items near it now are the run's
                 let mine = lg_gamedata::colours::GROUPS.len();
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width().min(520.0), 32.0), Sense::click());
-                mode_badge::own_bar(ui.painter(), r, self.own.0, self.own.1, picked == mine, resp.hovered());
+                mode_badge::own_bar(ui.painter(), r, self.own.0, self.own.1, true, resp.hovered());
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     self.colour = Some(mine);
                 }
