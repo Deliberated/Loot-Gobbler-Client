@@ -213,7 +213,7 @@ fn main() {
                 .build_ui(|ui| {
                     lg_ui::theme::apply(ui.ctx(), &pal);
                     ui.painter().rect_filled(ui.max_rect(), 0.0, pal.sand);
-                    let names = ["Items", "ST Sets", "Keys", "Log"];
+                    let names = ["Items", "ST Sets", "Pops", "Log"];
                     for k in 0..=8 {
                         let t = k as f32 / 8.0;
                         let at = egui::pos2(20.0, 20.0 + k as f32 * 46.0);

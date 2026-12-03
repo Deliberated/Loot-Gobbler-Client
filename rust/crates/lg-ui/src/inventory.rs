@@ -697,7 +697,7 @@ impl InventoryView {
         {
             c.asks.push(crate::window::Ask::Set("collectionUpeColumn".into(), (!column_on).to_string()));
         }
-        const PAGES: [&str; 4] = ["Items", "Sets", "Keys", "Log"];
+        const PAGES: [&str; 4] = ["Items", "Sets", "Pops", "Log"];
         // Sets from Items: the two melt into one page; Sets again: the plain sets; Items: back to the items
         if let Some(i) = widgets::segmented(ui, &p, pos2(pages_x, all.top()), 36.0, &PAGES, self.page, false, &[]) {
             match (self.melt, i) {
@@ -1719,6 +1719,7 @@ impl InventoryView {
     /// Inventory > Keys: every dungeon key and mystery key you hold, on your characters and in your vaults, the
     /// regular side and the seasonal one apart (a gold bar over each, as Battles' days), most held first; each card
     /// says where its copies are. With a character picked in the column, only its keys.
+    /// The Pops page: keys, vials, runes and incantations, what you hold of each.
     fn keys(&mut self, ui: &mut Ui, c: &mut Ctx, body: Rect) {
         const CARD_MIN_WIDTH: f32 = 250.0;
         const GAP: f32 = 8.0;
@@ -1726,8 +1727,16 @@ impl InventoryView {
         let p = *c.p;
         let app = c.app;
         let data = app.world.data();
-        let is_key =
-            |id: i32| data.items.item(id).is_some_and(|i| i.labels.contains("KEY") || i.name.to_lowercase().ends_with("mystery key"));
+        // the pops: keys, and the vials, runes and incantations you use up in a dungeon
+        let is_key = |id: i32| {
+            data.items.item(id).is_some_and(|i| {
+                let name = i.name.to_lowercase();
+                let used_up = i.labels.contains("CONSUMABLE") && i.labels.contains("UT");
+                i.labels.contains("KEY")
+                    || name.ends_with("mystery key")
+                    || (used_up && (name.starts_with("vial of") || name.ends_with(" rune") || name.ends_with("incantation")))
+            })
+        };
         let living: HashMap<i32, bool> = app.characters.living().iter().map(|l| (l.char_id, l.seasonal)).collect();
         let mut copies = app.holdings.copies_of(&living, is_key);
         if self.upe_char != 0 {
@@ -1760,9 +1769,9 @@ impl InventoryView {
         let cols = (((main.width() - base + 0.001) / (CARD_MIN_WIDTH + GAP)).floor()).max(1.0) as usize;
         let icons = &mut *c.icons;
         let title = if self.upe_char != 0 {
-            app.characters.get(self.upe_char).map_or("Keys".to_string(), |ch| format!("Keys · {}", ch.class_name))
+            app.characters.get(self.upe_char).map_or("Pops".to_string(), |ch| format!("Pops · {}", ch.class_name))
         } else {
-            "Keys".to_string()
+            "Pops".to_string()
         };
         widgets::section(
             ui,
@@ -1783,7 +1792,7 @@ impl InventoryView {
                     let mut y = top.y + 4.0;
                     if groups.iter().all(|(_, k)| k.is_empty()) {
                         let msg = if app.holdings.known() {
-                            "No keys on your characters or in your vaults."
+                            "No keys, vials or runes on your characters or in your vaults."
                         } else {
                             "Shown once Loot Gobbler has seen your characters (log in) and your vault."
                         };
@@ -1801,7 +1810,7 @@ impl InventoryView {
                             &painter,
                             pos2(t.right() + 10.0, t.center().y),
                             Align2::LEFT_CENTER,
-                            &format!("{n} key{}", if n == 1 { "" } else { "s" }),
+                            &format!("{n} pop{}", if n == 1 { "" } else { "s" }),
                             &f16,
                             fixed::MUTED,
                         );
@@ -1927,7 +1936,7 @@ impl InventoryView {
         let rows: Vec<(String, usize)> = groups
             .iter()
             .flat_map(|(label, keys)| {
-                [(format!("{label} keys"), keys.iter().map(|(_, h)| h.len()).sum()), (format!("{label} kinds"), keys.len())]
+                [(format!("{label} pops"), keys.iter().map(|(_, h)| h.len()).sum()), (format!("{label} kinds"), keys.len())]
             })
             .collect();
         let sum = Rect::from_min_size(side.min, vec2(side.width(), head + 2.0 + 16.0 + rows.len() as f32 * (lh + 2.0)));
@@ -1935,7 +1944,7 @@ impl InventoryView {
             ui,
             &p,
             sum,
-            "Your Keys",
+            "Your Pops",
             fixed::GREEN,
             |_, _| {},
             |ui, r| {
@@ -1957,7 +1966,7 @@ impl InventoryView {
             ui,
             &p,
             dr,
-            "Key Details",
+            "Pop Details",
             fixed::BLUE,
             |_, _| {},
             |ui, r| {
@@ -1972,7 +1981,7 @@ impl InventoryView {
                                 painter,
                                 pos2(top.x + 10.0, top.y + 8.0),
                                 Align2::LEFT_TOP,
-                                "Click a key to see what it opens.",
+                                "Click a pop to see what it opens.",
                                 &text(18.0),
                                 fixed::MUTED,
                             );
