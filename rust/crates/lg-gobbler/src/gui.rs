@@ -34,6 +34,8 @@ pub struct Gui {
     bounds_changed: Option<std::time::Instant>,
     /// What the item sounds were last seen at (amulet saves, the matrix firing, the time).
     seen_saves: usize,
+    /// Whose records the counts above were seen in (another account's are loaded on switching to it).
+    seen_player: Option<String>,
     seen_matrix: i64,
     seen_at: i64,
     overlays: lg_ui::overlay_windows::OverlayWindows,
@@ -74,6 +76,7 @@ impl Gui {
             bounds: None,
             bounds_changed: None,
             seen_saves: 0,
+            seen_player: None,
             seen_matrix: 0,
             seen_at: now_ms(),
             overlays: Default::default(),
@@ -101,6 +104,7 @@ impl Gui {
         g.app.server.guild = kept;
         g.app.server.reconnect();
         g.seen_saves = g.app.amulet_saves.count();
+        g.seen_player = g.app.players.active.clone();
         g.seen_matrix = g.app.cooldowns.matrix_fired;
         // Java: the startup sound once the window is up
         let sounds = crate::sound::Sounds(&g.window.props);
@@ -460,9 +464,12 @@ impl Gui {
             }
         }
         let saves = self.app.amulet_saves.count();
-        if saves > self.seen_saves {
+        // another account's records loaded (or back to yours): their saves are old, not new ones
+        let player = self.app.players.active.clone();
+        if player == self.seen_player && saves > self.seen_saves {
             s.item("amuletSoundFile");
         }
+        self.seen_player = player;
         self.seen_saves = saves;
         let last = self.app.amulet_saves.saves.iter().rev().find(|x| !x.removed).map_or(0, |x| x.t);
         let ready = last + lg_app::amulet_saves::RECHARGE_MS;
