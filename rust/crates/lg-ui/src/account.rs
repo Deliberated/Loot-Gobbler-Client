@@ -261,6 +261,8 @@ impl AccountBar {
             .interact(pic, ui.scope_id().with("account-pic"), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text("Click to show another character");
+        // a golden mist in the frame, behind the character
+        crate::widgets::golden_mist(&painter.with_clip_rect(pic.shrink(2.0).intersect(painter.clip_rect())), pic.center(), 44.0);
         painter.rect_stroke(
             pic,
             0.0,
@@ -277,7 +279,11 @@ impl AccountBar {
             self.picking = !self.picking;
         }
         // your name and the fame of all your characters (seasonal and regular)
-        let name = c.props.get("playerName").filter(|n| !n.is_empty()).map(str::to_string).unwrap_or_else(|| app.players.main.clone());
+        // (the account shown: another one's name while viewing it)
+        let name = match app.account().trim() {
+            "" => c.props.get("playerName").unwrap_or("").to_string(),
+            n => n.to_string(),
+        };
         let fame: i64 = app.characters.all().filter(|c| c.alive).map(|c| c.fame).sum();
         let tx = pic.right() + 16.0;
         jtext::draw(&painter, pos2(tx, y + 14.0), Align2::LEFT_TOP, &name, &crate::theme::head(30.0), p.ink);
@@ -428,8 +434,17 @@ impl AccountBar {
         let f = text(20.0);
         let mut y = at.y + 22.0;
         let scope = own(c.app, c.props, SCOPE_KEY).and_then(|v| SCOPES.iter().position(|s| s.0 == v)).unwrap_or(2);
-        jtext::draw(&painter, pos2(at.x + 12.0, y), Align2::LEFT_CENTER, &format!("Scope: {}", SCOPES[scope].1), &f, p.ink);
-        if let Some(n) = switch(ui, &p, pos2(at.x + w - 12.0, y), scope) {
+        let label = jtext::draw(&painter, pos2(at.x + 12.0, y), Align2::LEFT_CENTER, &format!("Scope: {}", SCOPES[scope].1), &f, p.ink);
+        // the words step it on too
+        let words = ui
+            .interact(label.expand(4.0), ui.scope_id().with("scope-words"), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Seasonal, Regular or Both: click to switch");
+        let mut next = switch(ui, &p, pos2(at.x + w - 12.0, y), scope);
+        if words.clicked() {
+            next = Some((scope + 1) % 3);
+        }
+        if let Some(n) = next {
             c.asks.push(crate::window::Ask::Set(own_key(c.app, SCOPE_KEY), SCOPES[n].0.into()));
         }
         y += 42.0;
@@ -682,18 +697,20 @@ fn switch(ui: &Ui, p: &Palette, right: egui::Pos2, stop: usize) -> Option<usize>
     painter.circle_filled(pos2(kx - 3.0, r.center().y - 3.0), 4.0, Color32::from_rgb(0xEE, 0xEE, 0xF2));
     let _ = p;
     let nearest = |x: f32| stops.iter().enumerate().min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs())).map_or(stop, |(i, _)| i);
-    // dragged: the stop nearest where it was let go
-    if resp.drag_stopped()
-        && let Some(q) = ui.input(|i| i.pointer.latest_pos())
-    {
-        let n = nearest(q.x);
-        return (n != stop).then_some(n);
-    }
-    // clicked: on the knob, the next stop (around again after the last); beside it, the stop there
+    // clicked (a press with a little movement is a click too): on the knob, the next stop (around again after the
+    // last); beside it, the stop there
     if resp.clicked()
         && let Some(q) = resp.interact_pointer_pos()
     {
         let n = if (q.x - kx).abs() <= 11.0 { (stop.min(2) + 1) % 3 } else { nearest(q.x) };
+        return (n != stop).then_some(n);
+    }
+    // dragged further than a click: the stop nearest where it was let go
+    if resp.drag_stopped()
+        && let (Some(from), Some(q)) = (ui.input(|i| i.pointer.press_origin()), ui.input(|i| i.pointer.latest_pos()))
+        && (q.x - from.x).abs() > 6.0
+    {
+        let n = nearest(q.x);
         return (n != stop).then_some(n);
     }
     None

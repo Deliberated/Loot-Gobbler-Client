@@ -384,16 +384,11 @@ impl Shell {
         // the character in a round gold frame filling the slot's height, standing on the line (which runs on under it
         // as under the tabs)
         let c = pos2(slot.center().x, slot.bottom() - 23.0);
-        painter.circle_stroke(c, 22.0, Stroke::new(2.0, if acc.hovered() { p.gold_hover } else { p.gold }));
-        // a golden mist over the frame, behind the character (as the quests' done bars glow): stacked discs, at d px
-        // from the middle the light of `light(d)`; kept in the icon's own square (not over the line under it)
-        let light = |d: f32| 0.75 / (1.0 + ((d - 20.0) / 5.0 * 1.702).exp());
-        let mist = painter.with_clip_rect(slot.intersect(painter.clip_rect()));
-        const REACH: i32 = 32;
-        for r in (1..=REACH).rev() {
-            let a = if r == REACH { light(REACH as f32) } else { light(r as f32) - light(r as f32 + 1.0) };
-            mist.circle_filled(c, r as f32, Color32::from_rgba_unmultiplied(255, 200, 40, (a * 255.0).round() as u8));
-        }
+        // all of it kept in the slot (a hair of the frame showed above it, over the account bar)
+        let painter = painter.with_clip_rect(slot.intersect(painter.clip_rect()));
+        painter.circle_stroke(c, 21.5, Stroke::new(2.0, if acc.hovered() { p.gold_hover } else { p.gold }));
+        // a golden mist over the frame, behind the character
+        crate::widgets::golden_mist(&painter, c, 20.0);
         if let Some(t) = self.account_icon {
             // drawn as a disc inside the frame (a skin filling its square loses only its corners)
             let (size, inner) = (40.0, 21.0);

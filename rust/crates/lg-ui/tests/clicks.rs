@@ -234,14 +234,49 @@ fn the_loot_scope_switch_reaches_every_stop() {
         let _ = h.state_mut().take_asks();
         assert_eq!(h.state().props.get("lootScope"), Some(want), "clicked at {x}");
     }
+    // a real hand: pressed, moved a few px, let go, on the knob (at seasonal now): around through all three
+    for want in ["regular", "both", "seasonal", "regular"] {
+        let knob = match h.state().props.get("lootScope") {
+            Some("seasonal") => 290.0,
+            Some("regular") => 315.0,
+            _ => 340.0,
+        };
+        let at = Pos2::new(knob, 240.0);
+        h.input_mut().events.push(Event::PointerMoved(at));
+        h.run_steps(1);
+        h.input_mut().events.push(Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Default::default(),
+        });
+        h.run_steps(1);
+        let moved = at + egui::vec2(3.0, 1.0);
+        h.input_mut().events.push(Event::PointerMoved(moved));
+        h.run_steps(1);
+        h.input_mut().events.push(Event::PointerButton {
+            pos: moved,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        });
+        h.run_steps(30);
+        let _ = h.state_mut().take_asks();
+        assert_eq!(h.state().props.get("lootScope"), Some(want), "a shaky click on the knob");
+    }
+    // the words "Scope: ..." step it on too
+    click(&mut h, Pos2::new(60.0, 240.0));
+    h.run_steps(30);
+    let _ = h.state_mut().take_asks();
+    assert_eq!(h.state().props.get("lootScope"), Some("both"), "a click on the words");
     // closed (a click beside it) and opened again: the switch still takes clicks
     click(&mut h, Pos2::new(900.0, 600.0));
     h.run_steps(60);
     assert!(!h.state().account.open);
     h.state_mut().account.open = true;
     h.run_steps(60);
-    click(&mut h, Pos2::new(340.0, 240.0));
+    click(&mut h, Pos2::new(290.0, 240.0));
     h.run_steps(30);
     let _ = h.state_mut().take_asks();
-    assert_eq!(h.state().props.get("lootScope"), Some("both"), "after opening again");
+    assert_eq!(h.state().props.get("lootScope"), Some("seasonal"), "after opening again");
 }
