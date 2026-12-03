@@ -174,6 +174,35 @@ fn main() {
             println!("card {id}");
             continue;
         }
+        // "icon:<object id>:<size>": an object's icon alone on the panel colour (for mockups made elsewhere)
+        if let Some((id, size)) = tab.strip_prefix("icon:").and_then(|r| r.split_once(':')) {
+            let (id, size): (i32, f32) = (id.parse().expect("id"), size.parse().expect("size"));
+            let pal = lg_ui::theme::palette(None);
+            let mut win = lg_ui::window::Window::new(&assets, props.clone());
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(size, size))
+                .with_pixels_per_point(1.0)
+                .with_accessibility_check(false)
+                .wgpu()
+                .build_ui(|ui| {
+                    lg_ui::theme::apply(ui.ctx(), &pal);
+                    let r = ui.max_rect();
+                    ui.painter().rect_filled(r, 0.0, pal.header);
+                    if let Some(t) = win.icons.object(ui.ctx(), app.world.data(), id, size as u32) {
+                        ui.painter().image(
+                            t.id(),
+                            r,
+                            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                            egui::Color32::WHITE,
+                        );
+                    }
+                });
+            harness.run_steps(3);
+            let img = harness.render().expect("render");
+            img.save(std::path::Path::new(out).join(format!("icon-{id}.png"))).expect("save");
+            println!("icon {id}");
+            continue;
+        }
         // "mock:route": the quest route's rework (a mockup), in three moments
         if tab == "mock:route" || tab == "mock:route-example" || tab == "mock:merge" || tab == "mock:grave" {
             let pal = lg_ui::theme::palette(None);
