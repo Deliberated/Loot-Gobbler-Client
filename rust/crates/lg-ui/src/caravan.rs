@@ -2347,7 +2347,7 @@ fn self_card_height(painter: &egui::Painter) -> f32 {
 }
 
 /// Under the road (the room below it): a kerb, a cobbled pavement and a verge of grass with bushes and tufts, rolling
-/// by with the road (the verge a little faster: nearer), lit as the hour is (`night`: 0 day, 1 night).
+/// to the right with the road's dashes (the verge a little faster: nearer), lit as the hour is (`night`: 0 day, 1 night).
 fn under_road(p: &egui::Painter, r: Rect, dist: f32, night: f32) {
     let lit = |n: Color32, d: Color32| crate::scenery::mix(d, n, night);
     // the kerb
@@ -2358,7 +2358,7 @@ fn under_road(p: &egui::Painter, r: Rect, dist: f32, night: f32) {
     let stone = lit(rgb(0x55402B), rgb(0x8C7458));
     for row in 0..2 {
         let y = pave.top() + 2.0 + row as f32 * 10.0;
-        let mut x = r.left() - (dist + row as f32 * 12.0).rem_euclid(24.0);
+        let mut x = r.left() - 24.0 + (dist + row as f32 * 12.0).rem_euclid(24.0);
         while x < r.right() {
             p.rect_filled(Rect::from_min_size(pos2(x, y), vec2(20.0, 8.0)), 1.0, stone);
             x += 24.0;
@@ -2374,7 +2374,7 @@ fn under_road(p: &egui::Painter, r: Rect, dist: f32, night: f32) {
     let things: Vec<(f32, f32, i32)> =
         (0..22).map(|_| (rnd.next_int(640) as f32, rnd.next_int(1000) as f32 / 1000.0, rnd.next_int(10))).collect();
     let (bush, bush_lit, tuft) = (lit(rgb(0x1E3A22), rgb(0x3F7A3A)), lit(rgb(0x2C4E2C), rgb(0x5A9A4E)), lit(rgb(0x3A5228), rgb(0x7AB050)));
-    let mut base = r.left() - (dist * 1.25).rem_euclid(PERIOD);
+    let mut base = r.left() - PERIOD + (dist * 1.25).rem_euclid(PERIOD);
     while base < r.right() + 60.0 {
         for (x0, fy, kind) in &things {
             let (x, y) = (base + x0, verge.top() + 12.0 + fy * (verge.height() - 26.0).max(0.0));
