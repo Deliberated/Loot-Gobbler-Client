@@ -634,12 +634,6 @@ fn table(
                     let mine = b.players.iter().find(|x| x.me).and_then(|m| m.guild.as_deref()).filter(|g| !g.is_empty());
                     let guildmate = mine.is_some_and(|g| pl.guild.as_deref() == Some(g)) || who.0.contains(&pl.name.to_lowercase());
                     let mut marks: Vec<(&str, Color32, bool)> = Vec::new();
-                    // how the numbers were come by: yours sniffed (your own packets), the others' observed
-                    if pl.me {
-                        marks.push(("SNIFFED", Color32::from_rgb(0x3F, 0xC4, 0xD6), true));
-                    } else {
-                        marks.push(("OBSERVED", Color32::from_rgb(0xB0, 0x8C, 0xF5), true));
-                    }
                     if !pl.me && guildmate {
                         marks.push(("GUILD", Color32::from_rgb(0x4C, 0xAF, 0x50), true));
                     }
@@ -679,7 +673,21 @@ fn table(
                 }
                 _ => {
                     let gold = i == n - 1;
-                    jtext::draw(painter, pos2(cx, cy), Align2::LEFT_CENTER, t, &f, if gold { fixed::GOLD } else { p.ink });
+                    let tr = jtext::draw(painter, pos2(cx, cy), Align2::LEFT_CENTER, t, &f, if gold { fixed::GOLD } else { p.ink });
+                    // the damage: how it was come by, yours sniffed (your own packets), the others' observed
+                    if i == 4 {
+                        let (label, c) = if pl.me {
+                            ("SNIFFED", Color32::from_rgb(0x3F, 0xC4, 0xD6))
+                        } else {
+                            ("OBSERVED", Color32::from_rgb(0xB0, 0x8C, 0xF5))
+                        };
+                        let mf = text(16.0);
+                        let mh = jtext::height(painter, &mf) + 2.0;
+                        let bw = jtext::bold_width(painter, label, &mf) + 8.0;
+                        let br = Rect::from_min_size(pos2(tr.right() + 8.0, cy - mh / 2.0), vec2(bw - 1.0, mh - 1.0));
+                        painter.rect_stroke(br, 3.0, Stroke::new(1.2, c), StrokeKind::Inside);
+                        jtext::draw_bold(painter, pos2(br.left() + 4.0, cy), Align2::LEFT_CENTER, label, &mf, c);
+                    }
                 }
             }
             x += widths[i];
