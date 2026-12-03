@@ -487,14 +487,10 @@ fn tile(
     }
     let (x, y) = (r.left() + 8.0, r.top() + 8.0);
     let portal = data.dungeons.portal_by_name.get(&v.dungeon).copied().unwrap_or(-1);
-    // where you died, the portal greyed (its pixels only)
-    let portal_icon = if v.died_at >= 0 {
-        icons.fitted_faded(ui.ctx(), data, portal, 64, ICON as u32)
-    } else {
-        icons.fitted(ui.ctx(), data, portal, 64, ICON as u32)
-    };
-    if let Some(t) = portal_icon {
-        painter.image(t.id(), Rect::from_min_size(pos2(x, y), vec2(ICON, ICON)), uv(), Color32::WHITE);
+    // where you died, the portal darkened (its pixels only: the tint leaves the transparent ones as they are)
+    let tint = if v.died_at >= 0 { Color32::from_gray(85) } else { Color32::WHITE };
+    if let Some(t) = icons.fitted(ui.ctx(), data, portal, 64, ICON as u32) {
+        painter.image(t.id(), Rect::from_min_size(pos2(x, y), vec2(ICON, ICON)), uv(), tint);
     }
     // the rank and how long, then the potions
     let mx = x + ICON + 10.0;
@@ -627,7 +623,7 @@ fn tile(
         jtext::draw_bold(painter, br.center(), Align2::CENTER_CENTER, "NOT COMPLETED", &ff, red);
         widgets::tip(ui, br, ("open", v.start), "You left before its boss was killed");
     }
-    // a death: the gravestone on the greyed portal, "DIED" in red at the bottom middle
+    // a death: the gravestone on the darkened portal, "DIED" in red at the bottom middle
     if v.died_at >= 0 {
         let killer = v.killed_by.as_deref().unwrap_or("something");
         let tip = format!("Died here after {}, killed by {killer}", duration(i64::from(v.died_at)));
