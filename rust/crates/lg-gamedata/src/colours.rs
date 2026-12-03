@@ -130,6 +130,8 @@ pub struct Group {
     pub label: &'static str,
     pub parts: &'static [&'static [Colour]],
     pub need: usize,
+    /// An item no group takes by its parts goes by its colours: to each group one of them is among these of.
+    pub singles: &'static [Colour],
     pub rainbow: bool,
 }
 
@@ -141,18 +143,41 @@ pub const GROUPS: [Group; 7] = [
         label: "Red, Orange, Yellow",
         parts: &[&[K::Red], &[K::Orange], &[K::Yellow]],
         need: 2,
+        singles: &[K::Red, K::Orange, K::Yellow],
         rainbow: false,
     },
-    Group { code: "BlueGreen", label: "Blue or Cyan, Green", parts: &[&[K::Blue, K::Cyan], &[K::Green]], need: 2, rainbow: false },
-    Group { code: "BluePurple", label: "Blue, Cyan, Purple", parts: &[&[K::Blue], &[K::Cyan], &[K::Purple]], need: 2, rainbow: false },
-    Group { code: "PurplePink", label: "Purple, Pink", parts: &[&[K::Purple], &[K::Pink]], need: 2, rainbow: false },
-    Group { code: "White", label: "White", parts: &[&[K::White]], need: 1, rainbow: false },
-    Group { code: "Black", label: "Black", parts: &[&[K::Black]], need: 1, rainbow: false },
+    Group {
+        code: "BlueGreen",
+        label: "Blue or Cyan, Green",
+        parts: &[&[K::Blue, K::Cyan], &[K::Green]],
+        need: 2,
+        singles: &[K::Green],
+        rainbow: false,
+    },
+    Group {
+        code: "BluePurple",
+        label: "Blue, Cyan, Purple",
+        parts: &[&[K::Blue], &[K::Cyan], &[K::Purple]],
+        need: 2,
+        singles: &[K::Blue, K::Cyan],
+        rainbow: false,
+    },
+    Group {
+        code: "PurplePink",
+        label: "Purple, Pink",
+        parts: &[&[K::Purple], &[K::Pink]],
+        need: 2,
+        singles: &[K::Purple, K::Pink],
+        rainbow: false,
+    },
+    Group { code: "White", label: "White", parts: &[&[K::White]], need: 1, singles: &[K::White], rainbow: false },
+    Group { code: "Black", label: "Black", parts: &[&[K::Black]], need: 1, singles: &[K::Black], rainbow: false },
     Group {
         code: "Rainbow",
         label: "Rainbow",
         parts: &[&[K::Red, K::Orange], &[K::Blue, K::Cyan], &[K::Yellow, K::Orange], &[K::Green]],
         need: 4,
+        singles: &[],
         rainbow: true,
     },
 ];
@@ -166,9 +191,15 @@ impl Group {
         })
     }
 
-    /// Whether an item of these colours fits a run of this group: `need` of its parts among them.
-    pub fn fits(&self, colours: &[Colour]) -> bool {
+    /// Whether the group takes an item of these colours by its parts: `need` of them among the colours.
+    pub fn takes(&self, colours: &[Colour]) -> bool {
         self.parts.iter().filter(|p| p.iter().any(|c| colours.contains(c))).count() >= self.need
+    }
+
+    /// Whether an item of these colours fits a run of this group: the group takes it, or no group does and one of its
+    /// colours is among the group's singles (a red item alone: red, orange, yellow).
+    pub fn fits(&self, colours: &[Colour]) -> bool {
+        self.takes(colours) || (!GROUPS.iter().any(|g| g.takes(colours)) && self.singles.iter().any(|c| colours.contains(c)))
     }
 
     /// The colours its bar and badge blend, in order.

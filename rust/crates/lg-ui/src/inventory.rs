@@ -1930,17 +1930,23 @@ impl InventoryView {
                             }
                             y += ch + GAP;
                             // a pop clicked: a bar under its row with its places, seasonal and regular (as a set's
-                            // bar), and for a mystery key the keys it can give; opening and closing smoothly (the
-                            // most open one of the row)
-                            let mut bar: Option<(usize, i32, f32)> = None;
-                            for (k, (id, _)) in row.iter().enumerate() {
-                                let open = selected == Some(*id) && selected_seasonal == (label.starts_with("Seasonal"));
-                                let t = ui.ctx().animate_bool_with_time(ui.scope_id().with(("key-bar", *id, *label)), open, 0.22);
-                                if t > 0.0 && bar.is_none_or(|b| t > b.2) {
-                                    bar = Some((k, *id, t));
-                                }
+                            // bar), and for a mystery key the keys it can give. As a set's bar: another pop of the row
+                            // clicked, it stays open, the joint gliding over to the new card and its height easing to
+                            // the new places; closing, it keeps what it showed
+                            let here = label.starts_with("Seasonal");
+                            let Some(first) = row.first().map(|(id, _)| *id) else { continue };
+                            let rid = ui.scope_id().with(("key-row", *label, first));
+                            let sel_k = row.iter().position(|(id, _)| selected == Some(*id) && selected_seasonal == here);
+                            if let Some(k) = sel_k {
+                                let id = row[k].0;
+                                ui.ctx().data_mut(|d| d.insert_temp(rid.with("last"), (k, id)));
                             }
-                            if let Some((k, id, t)) = bar {
+                            let last: Option<(usize, i32)> = ui.ctx().data(|d| d.get_temp(rid.with("last")));
+                            let t = ui.ctx().animate_bool_with_time(rid.with("open"), sel_k.is_some(), 0.22);
+                            if t > 0.0
+                                && let Some((k, id)) = sel_k.map(|k| (k, row[k].0)).or(last)
+                            {
+                                let glide = if t >= 1.0 { 0.22 } else { 0.0 };
                                 let t = t * t * (3.0 - 2.0 * t);
                                 // every copy, both sides
                                 let all = copies.get(&id).cloned().unwrap_or_default();
@@ -1948,11 +1954,13 @@ impl InventoryView {
                                 let places_h = pop_places(ui, &p, icons, app, id, &all, at, false);
                                 let mystery = mystery_keys(data, id).is_some();
                                 let keys_h = if mystery { key_bar(ui, &p, icons, app, &held_n, id, at, false) } else { 0.0 };
-                                let full_h = places_h + keys_h;
+                                let full_h = ui.ctx().animate_value_with_time(rid.with("height"), places_h + keys_h, glide);
                                 let br = Rect::from_min_size(pos2(x, y), vec2(full, (full_h * t).round()));
                                 // joined to its card as a set's bar is: gold around both, the card's colour flowing down
                                 let card = Rect::from_min_size(pos2(x + k as f32 * (cw + GAP), y - GAP - ch), vec2(cw, ch));
-                                bar_frame(&painter, &p, card, card, br, t, p.header);
+                                let jx = ui.ctx().animate_value_with_time(rid.with("joint"), card.left(), glide);
+                                let joint = card.translate(vec2(jx - card.left(), 0.0));
+                                bar_frame(&painter, &p, card, joint, br, t, p.header);
                                 let mut clipped = ui.new_child(egui::UiBuilder::new().max_rect(br));
                                 clipped.set_clip_rect(br.shrink(2.0).intersect(ui.clip_rect()));
                                 pop_places(&clipped, &p, icons, app, id, &all, Rect::from_min_size(br.min, vec2(full, places_h)), true);
@@ -1961,7 +1969,7 @@ impl InventoryView {
                                     key_bar(&clipped, &p, icons, app, &held_n, id, kr, true);
                                 }
                                 y += br.height() + GAP * t;
-                                if t < 1.0 {
+                                if t < 1.0 || (jx - card.left()).abs() > 0.5 || (full_h - places_h - keys_h).abs() > 0.5 {
                                     ui.ctx().request_repaint();
                                 }
                             }
@@ -3821,9 +3829,9 @@ fn pop_places(
         bottom = bottom.max(y);
     }
     if draw {
-        // the divider between the two sides, as in a set's bar
-        let dx = r.left() + 15.0 + col_w - 1.0;
-        painter.rect_filled(Rect::from_min_max(pos2(dx, r.top() + 12.0), pos2(dx + 2.0, bottom - 6.0)), 0.0, p.gold.gamma_multiply(0.6));
+        // the divider between the two sides: a gold line with short caps, as between a character's packs
+        let dx = r.left() + 15.0 + col_w;
+        widgets::pack_divider(painter, dx, r.top() + 12.0, bottom - 6.0, p.gold);
     }
     bottom - r.top() + 6.0
 }

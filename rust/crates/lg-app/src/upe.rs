@@ -1891,16 +1891,17 @@ mod label_tests {
         let fit = |mode: &str, id: i32| super::Upe::misfit(&items, mode, id, None);
         let misfit = |id: i32| fit("CUPE:RedOrangeYellow", id);
         assert_eq!(misfit(1), None, "orange and yellow: two of red, orange, yellow");
-        assert!(misfit(9).is_some_and(|w| w.contains("colour")), "red alone is one of the three");
+        assert_eq!(misfit(9), None, "red alone, in no group by two colours: red, orange, yellow");
+        assert!(fit("CUPE:BluePurple", 9).is_some(), "and in no other");
         assert!(misfit(2).is_some_and(|w| w.contains("colour")), "a blue one");
         assert!(misfit(3).is_some_and(|w| w.contains("ST")), "a set ring");
         assert_eq!(misfit(4), None, "a colour not told: the benefit of the doubt");
         assert!(misfit(5).is_some_and(|w| w.contains("tiered")), "a tiered ring");
         assert_eq!(fit("gCUPE:BlueGreen", 7), None, "cyan and green: the guild version the same");
-        assert!(fit("CUPE:BlueGreen", 2).is_some(), "blue without green");
-        assert!(fit("CUPE:BluePurple", 2).is_some(), "blue alone is one of blue, cyan, purple");
+        assert!(fit("CUPE:BlueGreen", 2).is_some(), "blue alone: not blue or cyan, green (green alone goes there)");
+        assert_eq!(fit("CUPE:BluePurple", 2), None, "blue alone, in no group by two colours: blue, cyan, purple");
         assert_eq!(misfit(6), None, "red and orange");
-        assert!(fit("CUPE:PurplePink", 6).is_some(), "purple without pink");
+        assert!(fit("CUPE:PurplePink", 6).is_some(), "red and orange take it: its purple alone does not count");
         assert_eq!(fit("CUPE:Rainbow", 7), None, "orange (for red and yellow), cyan and green: a rainbow");
         assert!(fit("CUPE:Rainbow", 8).is_some(), "no yellow or orange: not a rainbow");
     }
