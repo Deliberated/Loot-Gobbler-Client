@@ -389,8 +389,8 @@ pub const PAINTS: [(&str, Color32); 6] = [
 
 /// Whether the first look after a start zooms in on you (pictures of the whole caravan switch it off).
 pub static FOCUS_ON_START: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-/// How far in the first look after a start zooms on you.
-const FOCUS_ZOOM: f64 = 2.0;
+/// The zoom before you pick one (the whole caravan across the view).
+const DEFAULT_ZOOM: f64 = 0.974;
 
 /// Java `Color.darker`.
 fn darker(c: Color32) -> Color32 {
@@ -1518,7 +1518,7 @@ impl CaravanView {
         let guild = &app.server.guild;
         let online = app.server.user.is_some() && app.server.state == lg_app::server::State::Online;
         let wanted = *self.zoom.get_or_insert_with(|| {
-            c.props.get("caravanZoom").and_then(|v| v.trim().parse::<f64>().ok()).map_or(1.0, |z| z.clamp(MIN_ZOOM, MAX_ZOOM))
+            c.props.get("caravanZoom").and_then(|v| v.trim().parse::<f64>().ok()).map_or(DEFAULT_ZOOM, |z| z.clamp(MIN_ZOOM, MAX_ZOOM))
         });
         // the zoom shown glides to the one wanted (a few frames), so zooming is smooth
         let shown = self.shown_zoom.get_or_insert(wanted);
@@ -1560,8 +1560,6 @@ impl CaravanView {
         if self.focus == 0 && FOCUS_ON_START.load(std::sync::atomic::Ordering::Relaxed) && members.iter().any(|m| m.id == me) {
             self.focus = 1;
             self.picked = me;
-            self.zoom = Some(FOCUS_ZOOM.clamp(MIN_ZOOM, MAX_ZOOM));
-            self.shown_zoom = self.zoom;
         }
         let zoom = self.shown_zoom.unwrap_or(zoom);
         let focus_wait = self.focus == 1;
@@ -1714,8 +1712,15 @@ impl CaravanView {
                     let out = area.show(&mut road, |ui| {
                         let sw = content_w.max(view_w);
                         let (all, _) = ui.allocate_exact_size(vec2(sw, scene_h + GROUND_ROOM), Sense::hover());
-                        // ground under the road
-                        ui.painter().rect_filled(Rect::from_min_max(pos2(all.left(), all.bottom() - GROUND_ROOM), all.max), 0.0, GROUND);
+                        // ground under the road: a kerb, a pavement, a verge with bushes rolling by
+                        let under = Rect::from_min_max(pos2(all.left(), all.bottom() - GROUND_ROOM), all.max);
+                        ui.painter().rect_filled(under, 0.0, GROUND);
+                        under_road(
+                            &ui.painter().with_clip_rect(under.intersect(ui.clip_rect())),
+                            under,
+                            (scene.phase * 2.0) as f32,
+                            crate::scenery::light(now).night,
+                        );
                         let sr = Rect::from_min_size(all.min, vec2(sw, scene_h));
                         let p2 = ui.painter().with_clip_rect(sr.intersect(ui.clip_rect()));
                         let extra = scene_h - HEIGHT;
@@ -2339,6 +2344,53 @@ fn self_card_height(painter: &egui::Painter) -> f32 {
         + 10.0
         + jtext::height(painter, &crate::theme::head(30.0)).max(32.0)
         + 14.0
+}
+
+/// Under the road (the room below it): a kerb, a cobbled pavement and a verge of grass with bushes and tufts, rolling
+/// by with the road (the verge a little faster: nearer), lit as the hour is (`night`: 0 day, 1 night).
+fn under_road(p: &egui::Painter, r: Rect, dist: f32, night: f32) {
+    let lit = |n: Color32, d: Color32| crate::scenery::mix(d, n, night);
+    // the kerb
+    p.rect_filled(Rect::from_min_size(r.min, vec2(r.width(), 5.0)), 0.0, lit(rgb(0x6B4E2E), rgb(0x9A7A50)));
+    // the pavement: cobbles in staggered rows
+    let pave = Rect::from_min_size(r.min + vec2(0.0, 5.0), vec2(r.width(), 22.0));
+    p.rect_filled(pave, 0.0, lit(rgb(0x3A2A1C), rgb(0x6E5A44)));
+    let stone = lit(rgb(0x55402B), rgb(0x8C7458));
+    for row in 0..2 {
+        let y = pave.top() + 2.0 + row as f32 * 10.0;
+        let mut x = r.left() - (dist + row as f32 * 12.0).rem_euclid(24.0);
+        while x < r.right() {
+            p.rect_filled(Rect::from_min_size(pos2(x, y), vec2(20.0, 8.0)), 1.0, stone);
+            x += 24.0;
+        }
+    }
+    // the verge
+    let verge = Rect::from_min_max(pos2(r.left(), pave.bottom() + 3.0), r.max);
+    p.rect_filled(verge, 0.0, lit(rgb(0x22301C), rgb(0x4E7A36)));
+    p.rect_filled(Rect::from_min_size(verge.min, vec2(r.width(), 2.0)), 0.0, lit(rgb(0x2E3E22), rgb(0x66944A)));
+    // bushes and tufts in a pattern repeating every 640 px
+    const PERIOD: f32 = 640.0;
+    let mut rnd = lg_app::java::JavaRandom::new(11);
+    let things: Vec<(f32, f32, i32)> =
+        (0..22).map(|_| (rnd.next_int(640) as f32, rnd.next_int(1000) as f32 / 1000.0, rnd.next_int(10))).collect();
+    let (bush, bush_lit, tuft) = (lit(rgb(0x1E3A22), rgb(0x3F7A3A)), lit(rgb(0x2C4E2C), rgb(0x5A9A4E)), lit(rgb(0x3A5228), rgb(0x7AB050)));
+    let mut base = r.left() - (dist * 1.25).rem_euclid(PERIOD);
+    while base < r.right() + 60.0 {
+        for (x0, fy, kind) in &things {
+            let (x, y) = (base + x0, verge.top() + 12.0 + fy * (verge.height() - 26.0).max(0.0));
+            if *kind < 3 {
+                let s = 9.0 + *kind as f32 * 3.0;
+                p.circle_filled(pos2(x, y), s, bush);
+                p.circle_filled(pos2(x + s * 0.9, y + 2.0), s * 0.8, bush);
+                p.circle_filled(pos2(x - s * 0.3, y - s * 0.3), s * 0.45, bush_lit);
+            } else {
+                for (dx, h) in [(-3.0, 6.0), (0.0, 9.0), (3.0, 6.0)] {
+                    p.line_segment([pos2(x + dx * 0.4, y + 4.0), pos2(x + dx, y + 4.0 - h)], Stroke::new(2.0, tuft));
+                }
+            }
+        }
+        base += PERIOD;
+    }
 }
 
 #[cfg(test)]
