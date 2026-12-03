@@ -621,22 +621,24 @@ fn tile(
         jtext::draw_bold(painter, br.center(), Align2::CENTER_CENTER, "NOT COMPLETED", &ff, red);
         widgets::tip(ui, br, ("open", v.start), "You left before its boss was killed");
     }
-    // a death: "DIED" in red after the name, the gravestone to its right
+    // a death: the portal darkened with the gravestone on it, "DIED" in red at the bottom middle
     if v.died_at >= 0 {
         let killer = v.killed_by.as_deref().unwrap_or("something");
         let tip = format!("Died here after {}, killed by {killer}", duration(i64::from(v.died_at)));
         let red = Color32::from_rgb(0xD8, 0x5A, 0x4A);
-        let ff = text(13.0);
-        let tw = jtext::bold_width(painter, "DIED", &ff) + 14.0;
-        let h = jtext::height(painter, &ff) + 4.0;
-        let br = Rect::from_min_size(pos2(name.right() + 10.0, name.center().y - h / 2.0), vec2(tw, h));
-        painter.rect(br, 0.0, Color32::from_black_alpha(90), Stroke::new(1.0, red), StrokeKind::Inside);
-        jtext::draw_bold(painter, br.center(), Align2::CENTER_CENTER, "DIED", &ff, red);
-        let gr = Rect::from_min_size(pos2(br.right() + 5.0, name.center().y - 15.0), vec2(28.0, 28.0));
+        painter.rect_filled(Rect::from_min_size(pos2(x, y), vec2(ICON, ICON)), 0.0, Color32::from_black_alpha(120));
+        let gr = Rect::from_min_size(pos2(x + ICON - 34.0, y + ICON - 36.0), vec2(38.0, 38.0));
         if let Some(t) = grave_icon(ui.ctx()) {
             painter.image(t.id(), gr, uv(), Color32::WHITE);
         }
-        widgets::tip(ui, br.union(gr), ("died", v.start), &tip);
+        let ff = text(13.0);
+        let tw = jtext::bold_width(painter, "DIED", &ff) + 14.0;
+        let h = jtext::height(painter, &ff) + 4.0;
+        let br = Rect::from_min_size(pos2(r.center().x - tw / 2.0, name.center().y - h / 2.0), vec2(tw, h));
+        painter.rect(br, 0.0, Color32::from_black_alpha(90), Stroke::new(1.0, red), StrokeKind::Inside);
+        jtext::draw_bold(painter, br.center(), Align2::CENTER_CENTER, "DIED", &ff, red);
+        widgets::tip(ui, gr, ("died-grave", v.start), &tip);
+        widgets::tip(ui, br, ("died", v.start), &tip);
     }
     // Java `mates`: the guildmates who fought with you, in their look then, rows of two at the top right
     let shown = if current { app.dps_history.live.as_ref() } else { run };
