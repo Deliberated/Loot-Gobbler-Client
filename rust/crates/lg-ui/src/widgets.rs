@@ -1271,3 +1271,15 @@ pub fn golden_mist_faded(painter: &egui::Painter, c: egui::Pos2, mid: f32, share
         painter.circle_filled(c, r as f32, egui::Color32::from_rgba_unmultiplied(255, 200, 40, (a * 255.0).round() as u8));
     }
 }
+
+/// A golden mist that stays inside a circle of radius `r` (bright in the middle, fading out by its edge), at a
+/// `share` of its light.
+pub fn golden_mist_inside(painter: &egui::Painter, c: egui::Pos2, r: f32, share: f32) {
+    let soft = 3.0;
+    let light = |d: f32| 0.75 * share / (1.0 + ((d - (r - 6.0)) / soft * 1.702).exp());
+    let reach = r.floor() as i32;
+    for k in (1..=reach).rev() {
+        let a = if k == reach { light(reach as f32) } else { light(k as f32) - light(k as f32 + 1.0) };
+        painter.circle_filled(c, k as f32, egui::Color32::from_rgba_unmultiplied(255, 200, 40, (a * 255.0).round() as u8));
+    }
+}

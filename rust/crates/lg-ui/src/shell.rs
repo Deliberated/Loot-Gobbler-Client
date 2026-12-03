@@ -397,10 +397,10 @@ impl Shell {
         // as under the tabs)
         let c = pos2(slot.center().x, slot.bottom() - 23.0);
         // all of it kept in the slot (a hair of the frame showed above it, over the account bar)
-        let painter = painter.with_clip_rect(slot.intersect(painter.clip_rect()));
+        let icon_painter = painter.with_clip_rect(slot.intersect(painter.clip_rect()));
         if lit > 0.0 {
             let t = lit * lit * (3.0 - 2.0 * lit);
-            crate::widgets::golden_mist_faded(&painter, c, 14.0 + 6.0 * t, t);
+            crate::widgets::golden_mist_faded(&icon_painter, c, 11.0 + 4.0 * t, t);
         }
         // opening: the bubble is dented from the left, pops (gold drops fly off, the character fades) and the bar
         // slides in; closed again, it blows up anew
@@ -432,9 +432,9 @@ impl Shell {
             if e < POP_DENT {
                 let u = e / POP_DENT;
                 let u = u * u * (3.0 - 2.0 * u);
-                bubble(&painter, self.account_icon, c, 1.0, 16.0 * u, 1.0 + 0.1 * u, 1.0, Some(ring));
+                bubble(&icon_painter, self.account_icon, c, 1.0, 16.0 * u, 1.0 + 0.1 * u, 1.0, Some(ring));
             } else if e < POP_DENT + POP_BURST {
-                popped(&painter, self.account_icon, c, (e - POP_DENT) / POP_BURST);
+                popped(&icon_painter, self.account_icon, c, (e - POP_DENT) / POP_BURST);
             } else {
                 self.pop_at = None;
             }
@@ -447,14 +447,14 @@ impl Shell {
             let k = u - 1.0;
             let scale = (1.0 + 2.7 * k * k * k + 1.7 * k * k).max(0.0);
             if u > 0.0 {
-                bubble(&painter, self.account_icon, c, scale, 0.0, 1.0, 1.0, Some(ring));
+                bubble(&icon_painter, self.account_icon, c, scale, 0.0, 1.0, 1.0, Some(ring));
             }
             if u >= 1.0 {
                 self.inflate_at = None;
             }
             moving = true;
         } else {
-            bubble(&painter, self.account_icon, c, 1.0, 0.0, 1.0, 1.0, Some(ring));
+            bubble(&icon_painter, self.account_icon, c, 1.0, 0.0, 1.0, 1.0, Some(ring));
         }
         if moving {
             ui.ctx().request_repaint();
@@ -1193,7 +1193,8 @@ fn bubble(
     if let Some(col) = ring {
         painter.add(egui::Shape::closed_line(outline(21.5 * scale), Stroke::new(2.0, col)));
     }
-    crate::widgets::golden_mist_faded(painter, c + vec2(dent / 4.0, 0.0), 20.0 * scale, alpha.min(1.0));
+    // the mist inside the frame only (past it, the slot's square would cut it off)
+    crate::widgets::golden_mist_inside(painter, c + vec2(dent / 4.0, 0.0), 21.0 * scale, alpha.min(1.0));
     if let Some(t) = icon {
         // the character clipped to the inside (a skin filling its square loses only its corners): a fan from the middle
         let size = 40.0 * scale;
