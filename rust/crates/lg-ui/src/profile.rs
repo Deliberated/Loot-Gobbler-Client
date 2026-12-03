@@ -943,10 +943,10 @@ fn optimization_box(ui: &Ui, p: &Palette, r: egui::Rect) {
     }
 }
 
-/// The fame bonus giving your character the most fame: of those it has not done yet, the one with the highest share of
-/// its fame, and what it brings (that share of the character's fame and the fame on top). None: no character, or
+/// The fame bonus your character is furthest along on (the share of its dungeons done; ties: the more fame), of those
+/// not done yet, and what it brings (its share of the character's fame and the fame on top). None: no character, or
 /// every bonus done.
-fn best_bonus(app: &App, props: &lg_app::properties::Properties) -> Option<(&'static lg_app::fame_bonus::Set, f64, i64, String)> {
+fn best_bonus(app: &App, props: &lg_app::properties::Properties) -> Option<(&'static lg_app::fame_bonus::Set, usize, usize, i64, String)> {
     let ch = crate::fame_bonuses::character(app, props)?;
     let counts = lg_app::fame_bonus::counts(app, ch);
     lg_app::fame_bonus::SETS
@@ -954,19 +954,20 @@ fn best_bonus(app: &App, props: &lg_app::properties::Properties) -> Option<(&'st
         .filter(|s| !lg_app::fame_bonus::left(s, counts.as_ref()).is_empty())
         .map(|s| {
             let (pct, flat) = crate::route::parse_bonus(s.bonus);
-            (s, pct, flat)
+            let done = lg_app::fame_bonus::progress(s, counts.as_ref()).0;
+            (s, done, s.dungeons.len(), (ch.fame as f64 * pct / 100.0).round() as i64 + flat)
         })
-        .max_by(|a, b| a.1.total_cmp(&b.1).then(a.2.cmp(&b.2)).then(b.0.name.cmp(a.0.name)))
-        .map(|(s, pct, flat)| {
-            let gain = (ch.fame as f64 * pct / 100.0).round() as i64 + flat;
-            (s, pct, gain, ch.class_name.clone())
+        .max_by(|a, b| {
+            let share = |x: &(&lg_app::fame_bonus::Set, usize, usize, i64)| x.1 as f64 / x.2.max(1) as f64;
+            share(a).total_cmp(&share(b)).then(a.3.cmp(&b.3)).then(b.0.name.cmp(a.0.name))
         })
+        .map(|(s, done, of, gain)| (s, done, of, gain, ch.class_name.clone()))
 }
 
 /// The second suggestion box: "Gain x Fame" (a fame medal), the best fame bonus to go for; a click opens it on the Fame
 /// Bonuses page.
 fn fame_box(ui: &Ui, p: &Palette, app: &App, props: &lg_app::properties::Properties, r: egui::Rect) {
-    let Some((set, pct, gain, class)) = best_bonus(app, props) else {
+    let Some((set, done, of, gain, class)) = best_bonus(app, props) else {
         suggestion(ui.painter(), p, r);
         return;
     };
@@ -974,8 +975,8 @@ fn fame_box(ui: &Ui, p: &Palette, app: &App, props: &lg_app::properties::Propert
         .interact(r, ui.scope_id().with("suggest-fame"), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(format!(
-            "{}: {} on your {} ({:.1}% of its fame and the fame on top). Click to see its dungeons.",
-            set.name, set.bonus, class, pct
+            "{}: {done} of {of} dungeons done on your {class}, the closest bonus to finish. It gives {} (that share of its fame and the fame on top). Click to see its dungeons.",
+            set.name, set.bonus
         ));
     let painter = ui.painter();
     let lit = resp.hovered();
@@ -999,7 +1000,7 @@ fn fame_box(ui: &Ui, p: &Palette, app: &App, props: &lg_app::properties::Propert
         painter,
         egui::pos2(r.left() + 66.0, r.center().y + 14.0),
         egui::Align2::LEFT_CENTER,
-        &format!("{} · {}", set.name, set.bonus),
+        &format!("{} · {done}/{of} done · {}", set.name, set.bonus),
         &text(14.0),
         p.gold,
     );

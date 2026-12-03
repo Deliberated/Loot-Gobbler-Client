@@ -182,6 +182,28 @@ impl Icons {
         Some(tex)
     }
 
+    /// [`Self::fitted`] greyed out as [`Self::skin_faded`] greys a look (only its pixels; the transparency kept).
+    pub fn fitted_faded(&mut self, ctx: &egui::Context, data: &GameData, id: i32, from: u32, size: u32) -> Option<TextureHandle> {
+        let px = ((size as f32 * ctx.pixels_per_point()).round() as u32).max(1);
+        let key = format!("fit-faded-{id}-{from}-{px}");
+        if let Some(t) = self.skins.get(&key) {
+            return Some(t.clone());
+        }
+        let mut out = self.fitted_image(data, id, from, px)?;
+        for p in out.rgba.as_chunks_mut::<4>().0 {
+            let lum = 0.30 * f32::from(p[0]) + 0.59 * f32::from(p[1]) + 0.11 * f32::from(p[2]);
+            let g = ((128.0 + (lum - 128.0) * 0.30) * 0.80).round().clamp(0.0, 255.0) as u8;
+            (p[0], p[1], p[2]) = (g, g, g);
+        }
+        let tex = ctx.load_texture(
+            key.clone(),
+            ColorImage::from_rgba_unmultiplied([px as usize, px as usize], &out.rgba),
+            TextureOptions::NEAREST,
+        );
+        self.skins.insert(key, tex.clone());
+        Some(tex)
+    }
+
     /// The pixels of [`Self::fitted`].
     pub fn fitted_image(&mut self, data: &GameData, id: i32, from: u32, size: u32) -> Option<Image> {
         let src = outlined(&self.sprites.object(data, id)?, from);
