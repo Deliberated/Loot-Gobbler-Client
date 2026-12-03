@@ -987,6 +987,51 @@ pub fn tours() -> Vec<Tour> {
                 Vec::new(),
             ),
         ],
+    }, Tour {
+        id: "v0.0.12",
+        steps: vec![
+            step(
+                "Your account",
+                "Your character now sits left of the tabs. Click it: your account bar opens.",
+                Some("Profile"),
+                vec!["account.icon"],
+                vec!["account.icon"],
+            ),
+            step(
+                "Switch accounts",
+                "Every account you played on this computer is here. Click one to look at its records: its own profile, inventory and battles.
+
+The sniffer keeps recording the account you play (the green dot), whichever one you look at.",
+                Some("Account:accounts"),
+                vec!["account.accounts"],
+                Vec::new(),
+            ),
+            step(
+                "Your loot scope",
+                "Which loot the app shows: Seasonal, Regular or Both (click the switch to step through them), and from which season: All, the latest, or an earlier one.
+
+Each account keeps its own.",
+                Some("Account:loot"),
+                vec!["account.loot"],
+                Vec::new(),
+            ),
+            step(
+                "C-UPE",
+                "A new game mode: Colored UPE. The loadout holds only UT items of the colour you pick, from your own drops.",
+                Some("Game Modes:CUPE"),
+                vec!["gm.variants"],
+                Vec::new(),
+            ),
+            step(
+                "Your colour",
+                "Pick it on the circle: around it the hue, from the white middle to the black rim how light or dark. Gradient and Lightness set how close an item's colour must be.
+
+The dots show where your class can fill a whole loadout; dragging near one snaps onto it. The badge is the one your run will wear, and a run started in it keeps exactly the items shown.",
+                Some("Game Modes:CUPE"),
+                vec!["gm.cupe.colour"],
+                Vec::new(),
+            ),
+        ],
     }]
 }
 

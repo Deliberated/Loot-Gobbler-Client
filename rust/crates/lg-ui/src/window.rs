@@ -300,6 +300,18 @@ impl Window {
                     self.asks.push(Ask::Set(Mode::KEY.into(), Mode::Collector.value().into()));
                 }
             }
+            // the account bar open, a box of it open (its loot, your accounts)
+            "Account:loot" | "Account:accounts" => {
+                self.open("Profile");
+                self.account.preview(Some(if spec == "Account:loot" { 0 } else { 1 }), None, false);
+            }
+            // the Game Modes tab at the C-UPE (the account bar closed)
+            "Game Modes:CUPE" => {
+                self.account.open = false;
+                self.open("Game Modes");
+                self.game_modes.category = "UPE".into();
+                self.game_modes.variant = lg_app::upe::CUPE.into();
+            }
             _ => self.open(spec),
         }
     }

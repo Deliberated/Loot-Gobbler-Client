@@ -423,6 +423,12 @@ impl AccountBar {
                 self.heights.insert(key, h);
             }
             let total = HEAD_H + if t > 0.0 { 2.0 + shown } else { 0.0 };
+            // for the tours: each box as a whole
+            crate::guide::mark(
+                ui,
+                ["account.loot", "account.accounts", "account.settings"][k],
+                Rect::from_min_size(pos2(x, y), vec2(bw, total)),
+            );
             painter.rect_stroke(
                 Rect::from_min_size(pos2(x, y), vec2(bw, total)),
                 0.0,

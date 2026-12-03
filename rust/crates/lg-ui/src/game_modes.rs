@@ -332,6 +332,8 @@ impl GameModesView {
                         widgets::tip(ui, Rect::from_min_size(pos2(vx, y), vec2(vw, 36.0)), ("variant", k), &format!("{}: {}", info.name, info.summary));
                         vx += vw;
                     }
+                    let row_w = widgets::segmented_width(&painter, &refs, false);
+                    crate::guide::mark(ui, "gm.variants", Rect::from_min_size(pos2(x + 6.0, y), vec2(row_w, 36.0)));
                     if let Some(i) = widgets::segmented(ui, &p, pos2(x + 6.0, y), 36.0, &refs, sel, false, &[]) {
                         variant = Some(UPE_VARIANTS[i].to_string());
                     }
@@ -708,12 +710,14 @@ fn colour_section(
     let mut within = own.within;
     track(y + 96.0, format!("Gradient: {}°", within.round()), &mut within, 5.0, 90.0, "cupe-own-within");
     let mut shade = own.shade;
-    track(y + 130.0, format!("Shade: ±{}%", (shade * 100.0).round()), &mut shade, 0.05, 0.5, "cupe-own-shade");
+    track(y + 130.0, format!("Lightness: ±{}%", (shade * 100.0).round()), &mut shade, 0.05, 0.5, "cupe-own-shade");
     if within.round() != own.within.round() || (shade - own.shade).abs() > 0.004 {
         own.within = within.round();
         own.shade = (shade * 100.0).round() / 100.0;
         *colour = mine;
     }
+    // for the tours: the circle, the badge and the sliders
+    crate::guide::mark(ui, "gm.cupe.colour", Rect::from_min_max(pos2(at.x - 4.0, y - 4.0), pos2(at.x + d + 24.0 + 340.0, y + d + 4.0)));
     y += d + 16.0;
     // its possible loadouts in the colour picked
     let slots = cl.slot_types.unwrap_or_default();
@@ -767,7 +771,7 @@ fn colour_section(
     y += wrapped(
         &painter,
         pos2(at.x, y),
-        "Red, Orange, Yellow and Red, Orange, Pink take an item with any of their colours; Blue or Cyan, Green needs blue or cyan with green; Blue, Cyan, Purple two of them; Purple, Pink both; a rainbow red or orange, blue or cyan, yellow or orange and green; a colour alone just that one. Your own colour takes an item with a colour near the spot picked on the circle: within the gradient in hue and the shade in lightness. Each item's colours were reviewed by hand; shiny items have their own.",
+        "Red, Orange, Yellow and Red, Orange, Pink take an item with any of their colours; Blue or Cyan, Green needs blue or cyan with green; Blue, Cyan, Purple two of them; Purple, Pink both; a rainbow red or orange, blue or cyan, yellow or orange and green; a colour alone just that one. Your own colour takes an item with a colour near the spot picked on the circle: within the gradient in hue and the lightness range picked. Each item's colours were reviewed by hand; shiny items have their own.",
         &text(14.0),
         w,
         fixed::MUTED,
