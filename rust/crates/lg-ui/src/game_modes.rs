@@ -431,6 +431,23 @@ impl GameModesView {
     }
 }
 
+/// Your own colour's black and white: below and above the hues (they have none).
+const OWN_BLACK: f32 = -1.0;
+const OWN_WHITE: f32 = 361.0;
+
+/// Whether an item fits your own colour: black or white (its colours as reviewed have it), or a hue within `within`.
+fn own_fits(data: &lg_gamedata::GameData, id: i32, hue: f32, within: f32) -> bool {
+    use lg_gamedata::colours::Colour;
+    let Some(cs) = data.ut_colours.get(&id) else { return false };
+    if hue <= OWN_BLACK {
+        return cs.contains(&Colour::Black);
+    }
+    if hue >= OWN_WHITE {
+        return cs.contains(&Colour::White);
+    }
+    lg_gamedata::colours::near_hue(cs, data.ut_hues.get(&id).map_or(&[][..], |v| v.as_slice()), hue, within)
+}
+
 /// C-UPE's items (see [`lg_gamedata::colours::counts`]) by colour group (its place in `GROUPS`) and slot type.
 fn colour_pools(data: &lg_gamedata::GameData) -> std::collections::HashMap<(usize, i32), Vec<i32>> {
     let mut out: std::collections::HashMap<(usize, i32), Vec<i32>> = Default::default();
@@ -470,10 +487,10 @@ fn colour_section(
     let mut pools = colour_pools(data);
     // a colour of your own: the items near it, as one more "group" past the last
     let mine = GROUPS.len();
-    for (id, cs) in &data.ut_colours {
+    for id in data.ut_colours.keys() {
         if let Some(it) = data.items.item(*id)
             && lg_gamedata::colours::counts(it)
-            && lg_gamedata::colours::near_hue(cs, data.ut_hues.get(id).map_or(&[][..], |v| v.as_slice()), own.0, own.1)
+            && own_fits(data, *id, own.0, own.1)
         {
             pools.entry((mine, it.slot_type)).or_default().push(*id);
         }
@@ -558,25 +575,43 @@ fn colour_section(
         }
     }
     y += all.len() as f32 * 42.0 + 6.0;
-    // a colour of your own: drag along the wheel, and how close an item must come
+    // a colour of your own: drag along the wheel (black at its left end, white at its right: they have no hue), and
+    // how close an item must come
     y += 8.0;
     y = heading(y, "YOUR OWN COLOUR") + 8.0;
+    const CAP: f32 = 34.0;
     let wheel = Rect::from_min_size(pos2(at.x, y), vec2(bar_w, 36.0));
+    let hue_r = Rect::from_min_max(pos2(wheel.left() + CAP, wheel.top()), pos2(wheel.right() - CAP, wheel.bottom()));
+    let (black_r, white_r) = (
+        Rect::from_min_max(wheel.min, pos2(hue_r.left(), wheel.bottom())),
+        Rect::from_min_max(pos2(hue_r.right(), wheel.top()), wheel.max),
+    );
     let resp =
         ui.interact(wheel, ui.scope_id().with("cupe-own-hue"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
     if (resp.clicked() || resp.dragged())
         && let Some(q) = ui.input(|i| i.pointer.latest_pos())
     {
-        own.0 = ((q.x - wheel.left()) / wheel.width()).clamp(0.0, 1.0) * 360.0;
+        own.0 = if q.x < hue_r.left() {
+            OWN_BLACK
+        } else if q.x > hue_r.right() {
+            OWN_WHITE
+        } else {
+            ((q.x - hue_r.left()) / hue_r.width()).clamp(0.0, 1.0) * 360.0
+        };
         *colour = mine;
     }
-    let hue_colour = |h: f32| Color32::from(egui::ecolor::Hsva::new(h / 360.0, 0.72, 0.86, 1.0));
+    let hue_colour = |h: f32| match h {
+        h if h <= OWN_BLACK => Color32::from_rgb(0x26, 0x26, 0x2A),
+        h if h >= OWN_WHITE => Color32::from_rgb(0xE8, 0xE8, 0xE8),
+        h => Color32::from(egui::ecolor::Hsva::new(h / 360.0, 0.72, 0.86, 1.0)),
+    };
+    let hue_x = |h: f32| hue_r.left() + hue_r.width() * h / 360.0;
     let steps = 72;
     let mut mesh = egui::Mesh::default();
     for i in 0..=steps {
         let t = i as f32 / steps as f32;
         let c = hue_colour(t * 360.0);
-        let xq = wheel.left() + wheel.width() * t;
+        let xq = hue_r.left() + hue_r.width() * t;
         mesh.colored_vertex(pos2(xq, wheel.top()), c);
         mesh.colored_vertex(pos2(xq, wheel.bottom()), mix(c, Color32::BLACK, 0.3));
         if i > 0 {
@@ -586,36 +621,103 @@ fn colour_section(
         }
     }
     painter.add(Shape::mesh(mesh));
+    painter.rect_filled(black_r, 0.0, hue_colour(OWN_BLACK));
+    painter.rect_filled(white_r, 0.0, hue_colour(OWN_WHITE));
+    painter.line_segment([pos2(hue_r.left(), wheel.top()), pos2(hue_r.left(), wheel.bottom())], Stroke::new(1.0, Color32::BLACK));
+    painter.line_segment([pos2(hue_r.right(), wheel.top()), pos2(hue_r.right(), wheel.bottom())], Stroke::new(1.0, Color32::BLACK));
     // how close: the span around the pick, lighter (around the wheel's ends too)
-    let span = |a: f32, b: f32| {
-        let (l, r) = (wheel.left() + wheel.width() * a / 360.0, wheel.left() + wheel.width() * b / 360.0);
-        painter.rect_filled(Rect::from_min_max(pos2(l, wheel.top()), pos2(r, wheel.bottom())), 0.0, Color32::from_white_alpha(46));
-    };
-    let (lo, hi) = (own.0 - own.1, own.0 + own.1);
-    span(lo.max(0.0), hi.min(360.0));
-    if lo < 0.0 {
-        span(360.0 + lo, 360.0);
+    if (0.0..=360.0).contains(&own.0) {
+        let span = |a: f32, b: f32| {
+            painter.rect_filled(
+                Rect::from_min_max(pos2(hue_x(a), wheel.top()), pos2(hue_x(b), wheel.bottom())),
+                0.0,
+                Color32::from_white_alpha(46),
+            );
+        };
+        let (lo, hi) = (own.0 - own.1, own.0 + own.1);
+        span(lo.max(0.0), hi.min(360.0));
+        if lo < 0.0 {
+            span(360.0 + lo, 360.0);
+        }
+        if hi > 360.0 {
+            span(0.0, hi - 360.0);
+        }
     }
-    if hi > 360.0 {
-        span(0.0, hi - 360.0);
+    // where a whole loadout of the class is possible (every slot an item within the distance picked): a thin sharp
+    // oval at each such place, so you see where the hits are
+    let slot_items: Vec<Vec<i32>> = cl
+        .slot_types
+        .unwrap_or_default()
+        .iter()
+        .map(|t| {
+            data.ut_colours
+                .keys()
+                .copied()
+                .filter(|id| data.items.item(*id).is_some_and(|it| it.slot_type == *t && lg_gamedata::colours::counts(it)))
+                .collect()
+        })
+        .collect();
+    let possible = |hue: f32| !slot_items.is_empty() && slot_items.iter().all(|ids| ids.iter().any(|id| own_fits(data, *id, hue, own.1)));
+    let lens = |cx: f32, light: bool| {
+        let (top, bottom, half) = (wheel.top() + 5.0, wheel.bottom() - 5.0, 1.6);
+        let mid = (top + bottom) / 2.0;
+        let pts: Vec<egui::Pos2> = (0..=12)
+            .map(|k| {
+                let a = k as f32 / 12.0 * std::f32::consts::PI;
+                pos2(cx + a.sin() * half, mid - a.cos() * (bottom - top) / 2.0)
+            })
+            .chain((1..12).map(|k| {
+                let a = k as f32 / 12.0 * std::f32::consts::PI;
+                pos2(cx - a.sin() * half, mid + a.cos() * (bottom - top) / 2.0)
+            }))
+            .collect();
+        let fill = if light { Color32::from_white_alpha(150) } else { Color32::from_black_alpha(150) };
+        painter.add(Shape::convex_polygon(pts, fill, Stroke::NONE));
+    };
+    const STEP: f32 = 6.0;
+    let mut hue = STEP / 2.0;
+    while hue < 360.0 {
+        if possible(hue) {
+            lens(hue_x(hue), true);
+        }
+        hue += STEP;
+    }
+    if possible(OWN_BLACK) {
+        lens(black_r.center().x, true);
+    }
+    if possible(OWN_WHITE) {
+        lens(white_r.center().x, false);
     }
     let on = *colour == mine;
     painter.rect_stroke(wheel, 0.0, Stroke::new(if on { 3.0 } else { 1.0 }, if on { p.gold } else { Color32::BLACK }), StrokeKind::Inside);
-    let kx = wheel.left() + wheel.width() * own.0 / 360.0;
+    let kx = match own.0 {
+        h if h <= OWN_BLACK => black_r.center().x,
+        h if h >= OWN_WHITE => white_r.center().x,
+        h => hue_x(h),
+    };
     painter.rect(
         Rect::from_center_size(pos2(kx, wheel.center().y), vec2(10.0, 44.0)),
         2.0,
         hue_colour(own.0),
-        Stroke::new(2.0, Color32::WHITE),
+        Stroke::new(2.0, p.gold),
         StrokeKind::Inside,
     );
     let note = match loadouts(mine, cl) {
         Some(n) => format!("{} loadouts", num(n as i64)),
         None => "a slot without an item".to_string(),
     };
-    let q = pos2(wheel.right() - 12.0, wheel.center().y);
+    let q = pos2(hue_r.right() - 10.0, wheel.center().y);
     jtext::draw(&painter, q + vec2(1.0, 1.0), Align2::RIGHT_CENTER, &note, &text(15.0), Color32::from_black_alpha(170));
     jtext::draw(&painter, q, Align2::RIGHT_CENTER, &note, &text(15.0), Color32::WHITE);
+    // the colour picked, alone in a box right of the wheel
+    let swatch = Rect::from_min_size(pos2(wheel.right() + 10.0, wheel.top()), vec2(wheel.height(), wheel.height()));
+    painter.rect(
+        swatch,
+        0.0,
+        hue_colour(own.0),
+        Stroke::new(if on { 3.0 } else { 1.0 }, if on { p.gold } else { Color32::BLACK }),
+        StrokeKind::Inside,
+    );
     y = wheel.bottom() + 10.0;
     // how close an item's colour must come: a short track
     let lab = format!("How close: within {}°", own.1.round());
@@ -650,7 +752,14 @@ fn colour_section(
     let hy = heading(y, "POSSIBLE LOADOUTS");
     let sum = format!(
         "{} {}: {} = {} loadout{}",
-        GROUPS.get(*colour).map_or_else(|| format!("Your colour ({}°)", own.0.round()), |g| g.label.to_string()),
+        GROUPS.get(*colour).map_or_else(
+            || match own.0 {
+                h if h <= OWN_BLACK => "Your colour (black)".to_string(),
+                h if h >= OWN_WHITE => "Your colour (white)".to_string(),
+                h => format!("Your colour ({}°)", h.round()),
+            },
+            |g| g.label.to_string(),
+        ),
         cl.name,
         counts.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(" × "),
         num(total as i64),
