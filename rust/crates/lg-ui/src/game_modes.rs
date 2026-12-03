@@ -18,22 +18,15 @@ pub struct GameModesView {
     pub no_pet: bool,
     /// The wizard for a new run, while open.
     pub wizard: Option<crate::game_mode_wizard::Wizard>,
-    /// C-UPE: the class looked at (None: the focused character's, else Priest) and its colour picked.
-    pub colour: lg_gamedata::colours::Colour,
+    /// C-UPE: the class looked at (None: the focused character's, else Priest) and its colour group picked (its
+    /// place in `GROUPS`).
+    pub colour: usize,
     pub class: Option<i32>,
 }
 
 impl Default for GameModesView {
     fn default() -> Self {
-        GameModesView {
-            category: "UPE".into(),
-            variant: "UPE".into(),
-            guild: false,
-            no_pet: false,
-            wizard: None,
-            colour: lg_gamedata::colours::Colour::Red,
-            class: None,
-        }
+        GameModesView { category: "UPE".into(), variant: "UPE".into(), guild: false, no_pet: false, wizard: None, colour: 0, class: None }
     }
 }
 
@@ -62,7 +55,7 @@ pub(crate) fn loadout_chips(mode: &str) -> Vec<Chip> {
     let w = Color32::WHITE;
     let st_ink = rgb(0x3A2604);
     let mut l = match upe::kind(mode) {
-        upe::CUPE => vec![chip("UT of one colour", ut, w, true), chip("ST", st, st_ink, false), chip("Tiered", tiered, w, false)],
+        upe::CUPE => vec![chip("UT of one colour group", ut, w, true), chip("ST", st, st_ink, false), chip("Tiered", tiered, w, false)],
         "PPE" => vec![chip("Tiered", tiered, w, true), chip("UT", ut, w, true), chip("ST", st, st_ink, true)],
         "PUPE" => vec![chip("UT", ut, w, true), chip("ST", st, st_ink, false), chip("Tiered", tiered, w, false)],
         "STPE" => vec![chip("ST", st, st_ink, true), chip("UT", ut, w, false), chip("Tiered", tiered, w, false)],
@@ -156,7 +149,7 @@ fn date(zone: &lg_app::localtime::Zone, t: i64) -> String {
 impl GameModesView {
     fn mode(&self) -> String {
         if self.category == "UPE" && self.variant == upe::CUPE {
-            return upe::with_colour(self.guild, self.colour);
+            return upe::with_colour(self.guild, &lg_gamedata::colours::GROUPS[self.colour.min(lg_gamedata::colours::GROUPS.len() - 1)]);
         }
         upe::with_guild(if self.category == "UPE" { &self.variant } else { &self.category }, self.guild)
     }
@@ -421,15 +414,17 @@ impl GameModesView {
     }
 }
 
-/// C-UPE's items (see [`lg_gamedata::colours::counts`]), by colour and slot type.
-fn colour_pools(data: &lg_gamedata::GameData) -> std::collections::HashMap<(lg_gamedata::colours::Colour, i32), Vec<i32>> {
-    let mut out: std::collections::HashMap<(lg_gamedata::colours::Colour, i32), Vec<i32>> = Default::default();
+/// C-UPE's items (see [`lg_gamedata::colours::counts`]) by colour group (its place in `GROUPS`) and slot type.
+fn colour_pools(data: &lg_gamedata::GameData) -> std::collections::HashMap<(usize, i32), Vec<i32>> {
+    let mut out: std::collections::HashMap<(usize, i32), Vec<i32>> = Default::default();
     for (id, cs) in &data.ut_colours {
         if let Some(it) = data.items.item(*id)
             && lg_gamedata::colours::counts(it)
         {
-            for c in cs {
-                out.entry((*c, it.slot_type)).or_default().push(*id);
+            for (gi, g) in lg_gamedata::colours::GROUPS.iter().enumerate() {
+                if g.fits(cs) {
+                    out.entry((gi, it.slot_type)).or_default().push(*id);
+                }
             }
         }
     }
@@ -446,24 +441,20 @@ fn colour_section(
     p: &Palette,
     app: &lg_app::App,
     icons: &mut crate::icons::Icons,
-    colour: &mut lg_gamedata::colours::Colour,
+    colour: &mut usize,
     class: &mut Option<i32>,
     at: egui::Pos2,
     w: f32,
 ) -> f32 {
-    use lg_gamedata::colours::Colour;
+    use lg_gamedata::colours::GROUPS;
     let data = app.world.data();
     let painter = ui.painter().clone();
     let pools = colour_pools(data);
     let classes: Vec<&lg_gamedata::Class> = data.classes.iter().filter(|c| c.slot_types.is_some()).collect();
-    let count = |c: Colour, slot: i32| pools.get(&(c, slot)).map_or(0, Vec::len);
-    let loadouts = |c: Colour, cl: &lg_gamedata::Class| -> Option<u64> {
+    let count = |c: usize, slot: i32| pools.get(&(c, slot)).map_or(0, Vec::len);
+    let loadouts = |c: usize, cl: &lg_gamedata::Class| -> Option<u64> {
         let s = cl.slot_types?;
         s.iter().map(|t| count(c, *t) as u64).try_fold(1u64, |acc, n| (n > 0).then_some(acc * n))
-    };
-    let swatch = |c: Colour| {
-        let [r, g, b] = c.rgb();
-        Color32::from_rgb(r, g, b)
     };
     let heading = |y: f32, t: &str| jtext::draw(&painter, pos2(at.x, y), Align2::LEFT_TOP, t, &text(18.0), p.gold).bottom();
     // the class (the focused character's to start with, else Priest)
@@ -509,17 +500,17 @@ fn colour_section(
         }
     }
     y += classes.len().div_ceil(per_row) as f32 * (bh + gap) + 10.0;
-    // the colours it can fill a loadout of, the most loadouts first
-    let mut avail: Vec<(Colour, u64)> = Colour::ALL.into_iter().filter_map(|c| loadouts(c, cl).map(|n| (c, n))).collect();
-    avail.sort_by_key(|(c, n)| (std::cmp::Reverse(*n), *c));
-    let hy = heading(y, "COLOUR");
-    let none_of = Colour::ALL.len() - avail.len();
+    // the colour groups it can fill a loadout of, the most loadouts first: each a long bar of its colours
+    let mut avail: Vec<(usize, u64)> = (0..GROUPS.len()).filter_map(|g| loadouts(g, cl).map(|n| (g, n))).collect();
+    avail.sort_by_key(|(g, n)| (std::cmp::Reverse(*n), *g));
+    let hy = heading(y, "COLOURS");
+    let none_of = GROUPS.len() - avail.len();
     if none_of > 0 {
         jtext::draw(
             &painter,
-            pos2(at.x + 90.0, y + 3.0),
+            pos2(at.x + 100.0, y + 3.0),
             Align2::LEFT_TOP,
-            &format!("{none_of} colour{} without an item for every slot", if none_of == 1 { "" } else { "s" }),
+            &format!("{none_of} without an item for every slot",),
             &text(14.0),
             fixed::MUTED,
         );
@@ -536,50 +527,19 @@ fn colour_section(
         );
         return y - at.y;
     }
-    if !avail.iter().any(|(c, _)| c == colour) {
+    if !avail.iter().any(|(g, _)| g == colour) {
         *colour = avail[0].0;
     }
-    let (sw, sh) = (132.0, 52.0);
-    let per_row = ((w + gap) / (sw + gap)).floor().max(1.0) as usize;
-    for (i, (c, n)) in avail.iter().enumerate() {
-        let r = Rect::from_min_size(pos2(at.x + (i % per_row) as f32 * (sw + gap), y + (i / per_row) as f32 * (sh + gap)), vec2(sw, sh));
-        let on = c == colour;
-        let resp = ui.interact(r, ui.scope_id().with(("cupe-colour", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        painter.rect(
-            r,
-            0.0,
-            if on {
-                mix(p.gold, p.paper, 0.25)
-            } else if resp.hovered() {
-                p.header
-            } else {
-                p.sand
-            },
-            Stroke::new(if on { 2.5 } else { 1.0 }, if on { p.gold } else { Color32::BLACK }),
-            StrokeKind::Inside,
-        );
-        let sq = Rect::from_min_size(r.min + vec2(8.0, 8.0), vec2(28.0, 28.0));
-        painter.rect(
-            sq,
-            0.0,
-            swatch(*c),
-            Stroke::new(2.0, if *c == Colour::Black { fixed::MUTED } else { Color32::BLACK }),
-            StrokeKind::Inside,
-        );
-        jtext::draw(&painter, pos2(sq.right() + 8.0, r.top() + 10.0), Align2::LEFT_TOP, c.name(), &text(17.0), p.ink);
-        jtext::draw(
-            &painter,
-            pos2(sq.right() + 8.0, r.top() + 30.0),
-            Align2::LEFT_TOP,
-            &format!("{} loadouts", num(*n as i64)),
-            &text(13.0),
-            fixed::MUTED,
-        );
+    let bar_w = w.min(620.0);
+    for (i, (g, n)) in avail.iter().enumerate() {
+        let r = Rect::from_min_size(pos2(at.x, y + i as f32 * 42.0), vec2(bar_w, 36.0));
+        let resp = ui.interact(r, ui.scope_id().with(("cupe-group", *g)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        crate::mode_badge::group_bar(&painter, r, &GROUPS[*g], *g == *colour, resp.hovered(), &format!("{} loadouts", num(*n as i64)));
         if resp.clicked() {
-            *colour = *c;
+            *colour = *g;
         }
     }
-    y += avail.len().div_ceil(per_row) as f32 * (sh + gap) + 10.0;
+    y += avail.len() as f32 * 42.0 + 6.0;
     // its possible loadouts in the colour picked
     let slots = cl.slot_types.unwrap_or_default();
     let counts: Vec<usize> = slots.iter().map(|t| count(*colour, *t)).collect();
@@ -587,7 +547,7 @@ fn colour_section(
     let hy = heading(y, "POSSIBLE LOADOUTS");
     let sum = format!(
         "{} {}: {} = {} loadout{}",
-        colour.name(),
+        GROUPS[*colour].label,
         cl.name,
         counts.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(" × "),
         num(total as i64),
@@ -632,7 +592,7 @@ fn colour_section(
     y += wrapped(
         &painter,
         pos2(at.x, y),
-        "Each item's colour is the strongest colour in its picture (outline and shading left out; swords, daggers and katanas their blade's, shiny items their own).",
+        "An item fits a group with any of its colours (a rainbow needs red or orange, blue or cyan, yellow or orange and green). Each item's colours were reviewed by hand; shiny items have their own.",
         &text(14.0),
         w,
         fixed::MUTED,

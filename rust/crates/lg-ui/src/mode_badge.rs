@@ -1,6 +1,6 @@
 //! The little plate of a character's game mode (Java `ModeBadge`): the mode's name on a fade of its own colours. PPE
 //! orange into brown, UPE purple into gold, pure UPE purple, STPE gold, shiny UPE holographic with sparkles, divine PE
-//! gold with stars and light beams, C-UPE its colour fading light to dark with waves running across. A guild version shows its plain mode in the plate and a small gold shield right
+//! gold with stars and light beams, C-UPE its colour group blended from left to right with waves running across. A guild version shows its plain mode in the plate and a small gold shield right
 //! of it; a run without a pet a struck-out paw right of that. Drawn at a scale `k`.
 
 use crate::jtext;
@@ -41,19 +41,74 @@ struct Style {
     text: Color32,
     shadow: Option<Color32>,
     glow: Option<Color32>,
+    /// The fade runs from left to right (a C-UPE's colours), not from top to bottom.
+    across: bool,
+}
+
+fn rgb_of(c: lg_gamedata::colours::Colour) -> Color32 {
+    let [r, g, b] = c.rgb();
+    Color32::from_rgb(r, g, b)
+}
+
+/// A C-UPE colour group's blend at t (0..1, left to right).
+pub fn group_colour(g: &lg_gamedata::colours::Group, t: f32) -> Color32 {
+    let stops: Vec<Color32> = g.blend().into_iter().map(rgb_of).collect();
+    stop(&stops, t)
+}
+
+/// A C-UPE colour group as a long bar: its colours blended from left to right, its name on it; framed gold when
+/// picked, lighter when hovered.
+pub fn group_bar(painter: &Painter, r: egui::Rect, g: &lg_gamedata::colours::Group, picked: bool, hovered: bool, note: &str) {
+    let steps = 24;
+    let mut mesh = Mesh::default();
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let x = r.left() + r.width() * t;
+        let mut c = group_colour(g, t);
+        if hovered {
+            c = lerp(c, Color32::WHITE, 0.12);
+        }
+        mesh.colored_vertex(pos2(x, r.top()), lerp(c, Color32::WHITE, 0.18));
+        mesh.colored_vertex(pos2(x, r.bottom()), lerp(c, Color32::BLACK, 0.25));
+        if i > 0 {
+            let b = 2 * i as u32;
+            mesh.add_triangle(b - 2, b - 1, b);
+            mesh.add_triangle(b - 1, b + 1, b);
+        }
+    }
+    painter.add(Shape::mesh(mesh));
+    painter.rect_stroke(
+        r,
+        0.0,
+        Stroke::new(if picked { 3.0 } else { 1.0 }, if picked { rgb(0xE5B23A) } else { Color32::BLACK }),
+        egui::StrokeKind::Inside,
+    );
+    let (ink, shade) =
+        if g.light() { (rgb(0x2A2418), Color32::from_white_alpha(120)) } else { (Color32::WHITE, Color32::from_black_alpha(170)) };
+    let f = crate::widgets::text(18.0);
+    let at = pos2(r.left() + 12.0, r.center().y);
+    jtext::draw(painter, at + egui::vec2(1.0, 1.0), Align2::LEFT_CENTER, g.label, &f, shade);
+    jtext::draw(painter, at, Align2::LEFT_CENTER, g.label, &f, ink);
+    if !note.is_empty() {
+        let f = crate::widgets::text(15.0);
+        let at = pos2(r.right() - 12.0, r.center().y);
+        jtext::draw(painter, at + egui::vec2(1.0, 1.0), Align2::RIGHT_CENTER, note, &f, shade);
+        jtext::draw(painter, at, Align2::RIGHT_CENTER, note, &f, ink);
+    }
 }
 
 fn style(mode: &str) -> Style {
-    if let Some(c) = upe::colour(mode) {
-        let [r, g, b] = c.rgb();
-        let col = Color32::from_rgb(r, g, b);
-        let light = matches!(c, lg_gamedata::colours::Colour::White | lg_gamedata::colours::Colour::Yellow);
+    if let Some(g) = upe::colour(mode) {
+        let colors: Vec<Color32> = g.blend().into_iter().map(rgb_of).collect();
+        let light = g.light();
+        let mid = stop(&colors, 0.5);
         return Style {
-            colors: vec![lerp(col, Color32::WHITE, 0.35), col, lerp(col, Color32::BLACK, 0.45)],
-            edge: lerp(col, Color32::WHITE, 0.55),
+            edge: lerp(mid, Color32::WHITE, 0.55),
             text: if light { rgb(0x2A2418) } else { Color32::WHITE },
-            shadow: Some(if light { Color32::from_rgba_unmultiplied(255, 255, 255, 110) } else { lerp(col, Color32::BLACK, 0.75) }),
+            shadow: Some(if light { Color32::from_rgba_unmultiplied(255, 255, 255, 110) } else { Color32::from_black_alpha(170) }),
             glow: None,
+            colors,
+            across: true,
         };
     }
     let base = upe::base(mode);
@@ -63,6 +118,7 @@ fn style(mode: &str) -> Style {
         text,
         shadow,
         glow,
+        across: false,
     };
     let w = Color32::WHITE;
     match base {
@@ -77,6 +133,7 @@ fn style(mode: &str) -> Style {
             text: w,
             shadow: Some(rgb(0x4A2A6A)),
             glow: Some(rgb(0xBFF6FF)),
+            across: false,
         },
         upe::DIVINE_PE => {
             s(0xFFE68C, 0xC98A12, 0xFFF6CF, rgb(0x4A2E00), Some(Color32::from_rgba_unmultiplied(255, 255, 255, 90)), Some(rgb(0xF2C232)))
@@ -208,7 +265,28 @@ pub fn draw(painter: &Painter, at: Pos2, mode: &str, no_pet: bool, k: f32) {
     }
     let r = 5.0 * k;
     let outline = rounded(x, y, w, h, r);
-    fan(painter, pos2(x + w / 2.0, y + h / 2.0), &outline, |p| stop(&s.colors, (p.y - y) / h));
+    if s.across {
+        // across: a strip of columns (a fan from the middle would blend the ends into one another), each as tall as
+        // the rounded plate is there
+        let steps = ((w / k).ceil() as u32).max(2);
+        let mut mesh = Mesh::default();
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            let c = stop(&s.colors, t);
+            let dx = (w * t).min(w - w * t);
+            let inset = if dx < r { r - (r * r - (r - dx) * (r - dx)).max(0.0).sqrt() } else { 0.0 };
+            mesh.colored_vertex(pos2(x + w * t, y + inset), lerp(c, Color32::WHITE, 0.2));
+            mesh.colored_vertex(pos2(x + w * t, y + h - inset), lerp(c, Color32::BLACK, 0.3));
+            if i > 0 {
+                let b = 2 * i;
+                mesh.add_triangle(b - 2, b - 1, b);
+                mesh.add_triangle(b - 1, b + 1, b);
+            }
+        }
+        painter.add(Shape::mesh(mesh));
+    } else {
+        fan(painter, pos2(x + w / 2.0, y + h / 2.0), &outline, |p| stop(&s.colors, (p.y - y) / h));
+    }
     if upe::colour(mode).is_some() {
         waves(painter, x, y, w, h, k, &s);
     }
@@ -261,12 +339,13 @@ pub fn draw(painter: &Painter, at: Pos2, mode: &str, no_pet: bool, k: f32) {
 fn waves(painter: &Painter, x: f32, y: f32, w: f32, h: f32, k: f32, s: &Style) {
     let clip = egui::Rect::from_min_size(pos2(x + 2.0 * k, y + 1.5 * k), egui::vec2(w - 4.0 * k, h - 3.0 * k));
     let painter = painter.with_clip_rect(clip.intersect(painter.clip_rect()));
-    let (light, dark) = (s.colors[0], s.colors[2]);
+    let (light, dark) = (Color32::from_white_alpha(255), Color32::from_black_alpha(255));
+    let _ = s;
     // bands over its height, each a strip between two sine curves, light and dark in turn
     for (i, (centre, thick, col)) in
         [(0.14, 0.13, light), (0.36, 0.13, dark), (0.58, 0.13, light), (0.8, 0.13, dark)].into_iter().enumerate()
     {
-        let col = Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 150);
+        let col = Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 46);
         let wave = |px: f32, off: f32| {
             let phase = (px - x) / (9.0 * k) + i as f32 * 0.9;
             y + h * (centre + off) + phase.sin() * 3.0 * k

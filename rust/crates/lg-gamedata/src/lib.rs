@@ -13,6 +13,7 @@ pub mod abilities;
 pub mod ability_facts;
 pub mod amulets;
 pub mod char_stats;
+pub mod colour_table;
 pub mod colours;
 pub mod difficulty;
 pub mod dungeons;
@@ -156,7 +157,8 @@ pub struct GameData {
     pub items: items::Items,
     /// The amulets that save you (Java: `Amulets`).
     pub amulets: amulets::Amulets,
-    /// Each untiered item's colours, from its picture or set by hand (the C-UPE game mode: an item fits a run of any).
+    /// Each untiered item's colours, as reviewed (see `colour_table`) or, for items added since, from its picture (the
+    /// C-UPE game mode).
     pub ut_colours: HashMap<i32, Vec<colours::Colour>>,
     /// What went wrong while reading, for the log.
     pub problems: Vec<String>,
@@ -222,20 +224,26 @@ impl GameData {
             d.enchant_looks = enchants::looks(&s);
             d.problems.extend(problem);
         }
-        // the untiered items' colours, from their pictures
+        // the untiered items' colours: as reviewed, and from their pictures for items added since
+        for (id, cs) in colour_table::TABLE {
+            if d.items.items.contains_key(id) {
+                d.ut_colours.insert(*id, cs.to_vec());
+            }
+        }
         let mut sprites = sprites::Sprites::new(assets);
-        let uts: Vec<(i32, i32)> = d.items.items.values().filter(|i| colours::counts(i)).map(|i| (i.id, i.slot_type)).collect();
-        for (id, slot) in uts {
+        let new: Vec<(i32, i32)> = d
+            .items
+            .items
+            .values()
+            .filter(|i| colours::counts(i) && !d.ut_colours.contains_key(&i.id))
+            .map(|i| (i.id, i.slot_type))
+            .collect();
+        for (id, slot) in new {
             if let Some(im) = sprites.object(&d, id) {
                 let cs = colours::colours_of(&im, slot);
                 if !cs.is_empty() {
                     d.ut_colours.insert(id, cs);
                 }
-            }
-        }
-        for (id, c) in colours::BY_HAND {
-            if d.items.items.contains_key(id) {
-                d.ut_colours.insert(*id, c.to_vec());
             }
         }
         d

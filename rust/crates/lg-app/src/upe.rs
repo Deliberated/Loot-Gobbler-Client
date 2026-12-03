@@ -24,7 +24,8 @@ pub const PUPE: &str = "PUPE";
 pub const STPE: &str = "STPE";
 pub const SHINY_UPE: &str = "ShinyUPE";
 pub const DIVINE_PE: &str = "DivinePE";
-/// C-UPE: untiered items of one colour; saved with the colour picked, `CUPE:Red` (`gCUPE:Red` its guild version).
+/// C-UPE: untiered items of one colour group; saved with the group picked, `CUPE:PurplePink` (`gCUPE:PurplePink` its
+/// guild version).
 pub const CUPE: &str = "CUPE";
 pub const MODES: [&str; 12] =
     ["PPE", "gPPE", "UPE", "gUPE", "PUPE", "gPUPE", "STPE", "gSTPE", "ShinyUPE", "gShinyUPE", "DivinePE", "gDivinePE"];
@@ -47,17 +48,17 @@ pub fn kind(mode: &str) -> &str {
     b.split_once(':').map_or(b, |(k, _)| k)
 }
 
-/// A C-UPE's colour (None for other modes, or a C-UPE not given one yet).
-pub fn colour(mode: &str) -> Option<lg_gamedata::colours::Colour> {
+/// A C-UPE's colour group (None for other modes, or a C-UPE not given one yet).
+pub fn colour(mode: &str) -> Option<&'static lg_gamedata::colours::Group> {
     if kind(mode) != CUPE {
         return None;
     }
-    base(mode).split_once(':').and_then(|(_, c)| lg_gamedata::colours::Colour::by_name(c))
+    base(mode).split_once(':').and_then(|(_, c)| lg_gamedata::colours::Group::by_code(c))
 }
 
-/// The C-UPE of this colour, with or without its guild version.
-pub fn with_colour(guild_version: bool, c: lg_gamedata::colours::Colour) -> String {
-    format!("{}{CUPE}:{}", if guild_version { "g" } else { "" }, c.name())
+/// The C-UPE of this colour group, with or without its guild version.
+pub fn with_colour(guild_version: bool, g: &lg_gamedata::colours::Group) -> String {
+    format!("{}{CUPE}:{}", if guild_version { "g" } else { "" }, g.code)
 }
 
 /// A mode a run can be in: one of [`MODES`], or a C-UPE with its colour.
@@ -82,7 +83,7 @@ pub fn label(mode: &str) -> String {
 /// A run's mode in words: its name, a C-UPE's colour after it ("C-UPE · Red").
 pub fn named(mode: &str) -> String {
     match colour(mode) {
-        Some(c) => format!("{} · {}", label(mode), c.name()),
+        Some(g) => format!("{} · {}", label(mode), g.label),
         None => label(mode),
     }
 }
@@ -1573,9 +1574,9 @@ impl Upe {
             }
             // an item whose colour cannot be told keeps the benefit of the doubt
             if let (Some(want), Some(is)) = (colour(mode), items.0.ut_colours.get(&item))
-                && !is.contains(&want)
+                && !want.fits(is)
             {
-                return Some("not of the run's colour");
+                return Some("not of the run's colours");
             }
         }
         None
@@ -1850,14 +1851,15 @@ mod label_tests {
 
     #[test]
     fn a_c_upe_keeps_its_colour() {
-        use lg_gamedata::colours::Colour;
-        let m = super::with_colour(false, Colour::Red);
-        assert_eq!(m, "CUPE:Red");
-        assert!(super::known(&m) && super::known("gCUPE:Blue"));
+        use lg_gamedata::colours::GROUPS;
+        let m = super::with_colour(false, &GROUPS[0]);
+        assert_eq!(m, "CUPE:RedOrangeYellow");
+        assert!(super::known(&m) && super::known("gCUPE:PurplePink"));
         assert!(!super::known("CUPE") && !super::known("CUPE:Mauve"), "a C-UPE needs a colour it knows");
-        assert_eq!((super::label(&m), super::named(&m)), ("C-UPE".to_string(), "C-UPE · Red".to_string()));
-        assert_eq!(super::named("gCUPE:Blue"), "C-gUPE · Blue");
-        assert_eq!(super::with_guild(&m, true), "gCUPE:Red", "the guild version keeps the colour");
+        assert_eq!((super::label(&m), super::named(&m)), ("C-UPE".to_string(), "C-UPE · Red, Orange, Yellow".to_string()));
+        assert_eq!(super::named("gCUPE:Rainbow"), "C-gUPE · Rainbow");
+        assert_eq!(super::named("CUPE:Pink"), "C-UPE · Purple, Pink", "a single colour, as saved before the groups");
+        assert_eq!(super::with_guild(&m, true), "gCUPE:RedOrangeYellow", "the guild version keeps the colour");
         assert_eq!((super::category(&m), super::info(&m).code), ("UPE", "CUPE"));
         assert_eq!(super::colour("UPE"), None);
     }
@@ -1876,19 +1878,27 @@ mod label_tests {
         for it in [item(1, "UT"), item(2, "UT"), item(3, "ST"), item(4, "UT"), item(5, "T7_RING")] {
             d.items.insert(it);
         }
-        d.ut_colours.insert(1, vec![Colour::Red]);
+        d.ut_colours.insert(1, vec![Colour::Orange]);
         d.ut_colours.insert(2, vec![Colour::Blue]);
         d.ut_colours.insert(6, vec![Colour::Red, Colour::Purple]);
+        d.ut_colours.insert(7, vec![Colour::Orange, Colour::Cyan, Colour::Green]);
+        d.ut_colours.insert(8, vec![Colour::Red, Colour::Blue, Colour::Green]);
         d.items.insert(item(6, "UT"));
+        d.items.insert(item(7, "UT"));
+        d.items.insert(item(8, "UT"));
         let items = super::Items(&d);
-        let misfit = |id: i32| super::Upe::misfit(&items, "CUPE:Red", id, None);
-        assert_eq!(misfit(1), None, "a red UT ring");
+        let fit = |mode: &str, id: i32| super::Upe::misfit(&items, mode, id, None);
+        let misfit = |id: i32| fit("CUPE:RedOrangeYellow", id);
+        assert_eq!(misfit(1), None, "an orange UT ring in red, orange, yellow");
         assert!(misfit(2).is_some_and(|w| w.contains("colour")), "a blue one");
         assert!(misfit(3).is_some_and(|w| w.contains("ST")), "a set ring");
         assert_eq!(misfit(4), None, "a colour not told: the benefit of the doubt");
         assert!(misfit(5).is_some_and(|w| w.contains("tiered")), "a tiered ring");
-        assert_eq!(super::Upe::misfit(&items, "gCUPE:Blue", 2, None), None, "the guild version the same");
-        assert_eq!(misfit(6), None, "a ring of two colours fits a run of either");
-        assert_eq!(super::Upe::misfit(&items, "CUPE:Purple", 6, None), None);
+        assert_eq!(fit("gCUPE:BlueGreen", 2), None, "blue in blue or cyan, green: the guild version the same");
+        assert_eq!(fit("CUPE:BluePurple", 2), None, "and in blue, cyan, purple");
+        assert_eq!((misfit(6), fit("CUPE:PurplePink", 6)), (None, None), "a ring of two colours fits a run of either");
+        assert_eq!(fit("CUPE:Rainbow", 7), None, "orange (for red and yellow), cyan and green: a rainbow");
+        assert!(fit("CUPE:Rainbow", 8).is_some(), "no yellow or orange: not a rainbow");
+        assert!(fit("CUPE:Rainbow", 6).is_some());
     }
 }

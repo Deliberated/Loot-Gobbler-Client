@@ -207,7 +207,7 @@ fn main() {
             println!("icon {id}");
             continue;
         }
-        // "badges": every game mode's badge (the C-UPE in each colour), twice their size
+        // "badges": every game mode's badge (the C-UPE in each colour group), twice their size
         if tab == "badges" {
             let pal = lg_ui::theme::palette(None);
             let mut harness = egui_kittest::Harness::builder()
@@ -220,10 +220,10 @@ fn main() {
                     let painter = ui.painter().clone();
                     painter.rect_filled(ui.max_rect(), 0.0, pal.paper);
                     let mut modes: Vec<String> = lg_app::upe::MODES.iter().map(|m| m.to_string()).collect();
-                    for c in lg_gamedata::colours::Colour::ALL {
-                        modes.push(lg_app::upe::with_colour(false, c));
+                    for g in &lg_gamedata::colours::GROUPS {
+                        modes.push(lg_app::upe::with_colour(false, g));
                     }
-                    modes.push(lg_app::upe::with_colour(true, lg_gamedata::colours::Colour::Blue));
+                    modes.push(lg_app::upe::with_colour(true, &lg_gamedata::colours::GROUPS[3]));
                     for (i, m) in modes.iter().enumerate() {
                         let at = egui::pos2(30.0 + (i % 4) as f32 * 300.0, 30.0 + (i / 4) as f32 * 80.0);
                         lg_ui::mode_badge::draw(&painter, at, m, false, 2.0);
@@ -894,12 +894,14 @@ fn main() {
                             win.account.live = live.to_string();
                         }
                     }
-                    // "Game Modes:CUPE[:<colour>]": the Game Modes tab at the C-UPE variant (a colour picked)
+                    // "Game Modes:CUPE[:<group code>]": the Game Modes tab at the C-UPE variant (a colour group picked)
                     if let Some(rest) = tab.strip_prefix("Game Modes:CUPE") {
                         win.open("Game Modes");
                         win.game_modes.variant = lg_app::upe::CUPE.into();
-                        if let Some(c) = rest.strip_prefix(':').and_then(lg_gamedata::colours::Colour::by_name) {
-                            win.game_modes.colour = c;
+                        if let Some(code) = rest.strip_prefix(':')
+                            && let Some(g) = lg_gamedata::colours::GROUPS.iter().position(|g| g.code == code)
+                        {
+                            win.game_modes.colour = g;
                         }
                     }
                     // "pop:<ms>": the account bubble's opening, held at that many ms after the click

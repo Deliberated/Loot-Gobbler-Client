@@ -119,10 +119,64 @@ fn family(h: f32, v: f32) -> Fam {
     Fam::C(c)
 }
 
-/// Items whose picture misleads the reckoning, set by hand (item id, its colours).
-pub const BY_HAND: &[(i32, &[Colour])] = &[
-    (42289, &[Colour::Red]), // Scepter of the Transgressor
+/// What a C-UPE run is played in: a group of colours. An item fits it with any of the group's colours; Rainbow
+/// asks for each of its parts (red or orange, blue or cyan, yellow or orange, green) among the item's colours.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Group {
+    /// As saved in a run's mode (`CUPE:<code>`).
+    pub code: &'static str,
+    /// As shown.
+    pub label: &'static str,
+    /// Its colours: one of them fits (Rainbow: its parts, each needed).
+    pub parts: &'static [&'static [Colour]],
+    pub rainbow: bool,
+}
+
+use Colour as K;
+
+pub const GROUPS: [Group; 7] = [
+    Group { code: "RedOrangeYellow", label: "Red, Orange, Yellow", parts: &[&[K::Red, K::Orange, K::Yellow]], rainbow: false },
+    Group { code: "BlueGreen", label: "Blue or Cyan, Green", parts: &[&[K::Blue, K::Cyan, K::Green]], rainbow: false },
+    Group { code: "BluePurple", label: "Blue, Cyan, Purple", parts: &[&[K::Blue, K::Cyan, K::Purple]], rainbow: false },
+    Group { code: "PurplePink", label: "Purple, Pink", parts: &[&[K::Purple, K::Pink]], rainbow: false },
+    Group { code: "White", label: "White", parts: &[&[K::White]], rainbow: false },
+    Group { code: "Black", label: "Black", parts: &[&[K::Black]], rainbow: false },
+    Group {
+        code: "Rainbow",
+        label: "Rainbow",
+        parts: &[&[K::Red, K::Orange], &[K::Blue, K::Cyan], &[K::Yellow, K::Orange], &[K::Green]],
+        rainbow: true,
+    },
 ];
+
+impl Group {
+    /// The group saved as `code`; a single colour (as runs were saved before the groups) its first group.
+    pub fn by_code(code: &str) -> Option<&'static Group> {
+        GROUPS.iter().find(|g| g.code.eq_ignore_ascii_case(code)).or_else(|| {
+            let c = Colour::by_name(code)?;
+            GROUPS.iter().find(|g| !g.rainbow && g.parts[0].contains(&c))
+        })
+    }
+
+    /// Whether an item of these colours fits a run of this group.
+    pub fn fits(&self, colours: &[Colour]) -> bool {
+        if self.rainbow {
+            self.parts.iter().all(|p| p.iter().any(|c| colours.contains(c)))
+        } else {
+            self.parts[0].iter().any(|c| colours.contains(c))
+        }
+    }
+
+    /// The colours its bar and badge blend, in order.
+    pub fn blend(&self) -> Vec<Colour> {
+        if self.rainbow { vec![K::Red, K::Orange, K::Yellow, K::Green, K::Cyan, K::Blue, K::Purple] } else { self.parts[0].to_vec() }
+    }
+
+    /// Whether it is pale (dark text on it).
+    pub fn light(&self) -> bool {
+        self.code == "White"
+    }
+}
 
 /// How close a second colour must come to the first (its light against the winner's) to count too.
 pub const SECOND_AT: f32 = 0.6;
