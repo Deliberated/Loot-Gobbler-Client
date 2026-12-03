@@ -196,23 +196,21 @@ impl AccountBar {
         }
         let t = t * t * (3.0 - 2.0 * t);
         let screen = ctx.content_rect();
-        // the window behind dimmed a little; a click on it closes the bar
+        // the window behind dimmed a little (a click on it closes the bar) and the bar, in one layer: as two, the
+        // dimming clicked (closing the bar) was raised above the bar, which opened again greyed out
         let dim_area = Rect::from_min_max(pos2(screen.left(), below_title), pos2(screen.right(), bottom));
-        let dim =
-            egui::Area::new(egui::Id::unique("account-dim-area")).order(egui::Order::Foreground).fixed_pos(dim_area.min).show(ctx, |ui| {
-                ui.set_min_size(dim_area.size());
-                ui.painter().rect_filled(dim_area, 0.0, Color32::from_black_alpha((90.0 * t) as u8));
-                ui.interact(dim_area, ui.scope_id().with("dim"), Sense::click()).clicked()
-            });
-        if dim.inner {
-            self.open = false;
-        }
         let p = *c.p;
         let x = screen.left() - W * (1.0 - t);
         let bar = Rect::from_min_max(pos2(x, below_title), pos2(x + W, bottom));
-        egui::Area::new(egui::Id::unique("account-bar")).order(egui::Order::Foreground).fixed_pos(bar.min).show(ctx, |ui| {
-            ui.set_min_size(bar.size());
-            ui.set_max_size(bar.size());
+        egui::Area::new(egui::Id::unique("account-bar")).order(egui::Order::Foreground).fixed_pos(dim_area.min).show(ctx, |ui| {
+            ui.set_min_size(dim_area.size());
+            ui.painter().rect_filled(dim_area, 0.0, Color32::from_black_alpha((90.0 * t) as u8));
+            let dim = ui.interact(dim_area, ui.scope_id().with("dim"), Sense::click());
+            if dim.clicked() && dim.interact_pointer_pos().is_some_and(|at| !bar.contains(at)) {
+                self.open = false;
+            }
+            let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(bar));
+            let ui = &mut ui;
             let painter = ui.painter().clone();
             painter.rect_filled(bar, 0.0, p.sand);
             painter.rect_filled(Rect::from_min_max(pos2(bar.right() - 3.0, bar.top()), bar.max), 0.0, p.gold);
