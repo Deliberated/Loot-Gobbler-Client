@@ -342,9 +342,52 @@ fn finish(g: &Graph, lg: &layered::Layered, order: &[Vec<usize>], o: &Options) -
 fn finish_with(g: &Graph, lg: &layered::Layered, order: &[Vec<usize>], o: &Options, partial: &[bool]) -> Layout {
     let cy = coords::assign(g, lg, order, o.node_gap, partial);
     let pt = coords::ports(g, lg, order);
-    let r = route::route(g, lg, order, &cy, &pt, o);
+    let mut r = route::route(g, lg, order, &cy, &pt, o);
+    straighten(g, &r.rects, &mut r.edges);
     let hops = hops(g, &r.edges);
     Layout { nodes: (0..g.nodes.len()).map(|i| r.rects[i]).collect(), edges: r.edges, junctions: r.junctions, hops }
+}
+
+/// The most a line may step up or down on its way for [`straighten`] to make it one level line.
+const JOG: f64 = 12.0;
+/// How far from a box's top and bottom a straightened line may come in (clear of its rounded corners).
+const JOG_MARGIN: f64 = 8.0;
+
+/// A line with only little steps on its way (a few px up or down) made one level line at the height it leaves its
+/// source, coming into its target off the middle: where that is on the target, through no box, along no other line,
+/// it is its flow's only line, and it crosses no more lines than before.
+fn straighten(g: &Graph, rects: &[Rect], edges: &mut [Vec<Point>]) {
+    use rules::{crossing, level, overlap, segs, through};
+    for k in 0..edges.len() {
+        let pts = &edges[k];
+        let e = &g.edges[k];
+        if pts.len() < 3 || g.edges.iter().filter(|x| x.flow == e.flow).count() != 1 {
+            continue;
+        }
+        let (a, b) = (pts[0], pts[pts.len() - 1]);
+        let to = rects[e.to];
+        if a.x >= b.x || (b.x - to.x).abs() > 0.5 || pts.iter().any(|q| (q.y - a.y).abs() > JOG) {
+            continue;
+        }
+        if a.y < to.y + JOG_MARGIN || a.y > to.bottom() - JOG_MARGIN {
+            continue;
+        }
+        let line = vec![a, Point::new(b.x, a.y)];
+        let seg = (line[0], line[1]);
+        // the boxes (not the points long lines pass the layers at)
+        let boxed = rects.iter().take(g.nodes.len()).enumerate().any(|(i, r)| i != e.from && i != e.to && through(seg, *r));
+        let others = |l: &[Point]| -> usize {
+            (0..edges.len())
+                .filter(|&j| j != k && g.edges[j].flow != e.flow)
+                .map(|j| segs(&edges[j]).map(|t| segs(l).filter(|s| crossing(*s, t).is_some()).count()).sum::<usize>())
+                .sum()
+        };
+        let along = (0..edges.len()).any(|j| j != k && segs(&edges[j]).any(|t| level(t) && overlap(seg, t) > 0.0));
+        if boxed || along || others(&line) > others(&edges[k]) {
+            continue;
+        }
+        edges[k] = line;
+    }
 }
 
 /// The line hops: where lines of two different flows cross, the one running level there arches over the other (each

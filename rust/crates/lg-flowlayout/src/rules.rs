@@ -79,7 +79,7 @@ pub(crate) fn on(p: Point, s: Seg) -> bool {
         || (upright(s) && (p.x - s.0.x).abs() < EPS && p.y >= y0 - EPS && p.y <= y1 + EPS)
 }
 
-fn through(s: Seg, r: Rect) -> bool {
+pub(crate) fn through(s: Seg, r: Rect) -> bool {
     let (x0, x1, y0, y1) = (s.0.x.min(s.1.x), s.0.x.max(s.1.x), s.0.y.min(s.1.y), s.0.y.max(s.1.y));
     x1 > r.x + EPS && x0 < r.right() - EPS && y1 > r.y + EPS && y0 < r.bottom() - EPS
 }
