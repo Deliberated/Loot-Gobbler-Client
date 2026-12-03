@@ -219,7 +219,16 @@ fn the_loot_scope_switch_reaches_every_stop() {
     );
     h.run_steps(120);
     let _ = h.state_mut().take_asks();
-    for (x, want) in [(290.0, "seasonal"), (340.0, "both"), (315.0, "regular"), (290.0, "seasonal")] {
+    // beside the knob: that stop; on the knob: the next one (regular → both → seasonal → regular)
+    for (x, want) in [
+        (315.0, "both"),
+        (340.0, "seasonal"),
+        (290.0, "regular"),
+        (290.0, "seasonal"),
+        (340.0, "both"),
+        (315.0, "regular"),
+        (290.0, "seasonal"),
+    ] {
         click(&mut h, Pos2::new(x, 240.0));
         h.run_steps(30);
         let _ = h.state_mut().take_asks();

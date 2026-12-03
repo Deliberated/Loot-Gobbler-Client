@@ -681,10 +681,19 @@ fn switch(ui: &Ui, p: &Palette, right: egui::Pos2, stop: usize) -> Option<usize>
     );
     painter.circle_filled(pos2(kx - 3.0, r.center().y - 3.0), 4.0, Color32::from_rgb(0xEE, 0xEE, 0xF2));
     let _ = p;
-    if (resp.clicked() || resp.drag_stopped())
+    let nearest = |x: f32| stops.iter().enumerate().min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs())).map_or(stop, |(i, _)| i);
+    // dragged: the stop nearest where it was let go
+    if resp.drag_stopped()
+        && let Some(q) = ui.input(|i| i.pointer.latest_pos())
+    {
+        let n = nearest(q.x);
+        return (n != stop).then_some(n);
+    }
+    // clicked: on the knob, the next stop (around again after the last); beside it, the stop there
+    if resp.clicked()
         && let Some(q) = resp.interact_pointer_pos()
     {
-        let n = stops.iter().enumerate().min_by(|a, b| (a.1 - q.x).abs().total_cmp(&(b.1 - q.x).abs())).map_or(stop, |(i, _)| i);
+        let n = if (q.x - kx).abs() <= 11.0 { (stop.min(2) + 1) % 3 } else { nearest(q.x) };
         return (n != stop).then_some(n);
     }
     None
