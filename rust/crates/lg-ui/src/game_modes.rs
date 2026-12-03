@@ -489,9 +489,22 @@ fn colour_section(
             pools.entry((mine, it.slot_type)).or_default().push(*id);
         }
     }
+    // along the gradient: from its start (the hue less the distance) to its end, by the item's colour nearest the hue
+    let along = |id: i32| -> f32 {
+        let (Some(cs), hues) = (data.ut_colours.get(&id), data.ut_hues.get(&id)) else { return 0.0 };
+        cs.iter()
+            .filter_map(|c| hues.and_then(|m| m.iter().find(|(k, _)| k == c).map(|(_, h)| *h)).or(c.hue()))
+            .map(|h| (h - own.0 + 540.0).rem_euclid(360.0) - 180.0)
+            .min_by(|a, b| a.abs().total_cmp(&b.abs()))
+            .unwrap_or(0.0)
+    };
+    let in_range = (0.0..=360.0).contains(&own.0);
     for (k, v) in pools.iter_mut() {
         if k.0 == mine {
             v.sort_unstable();
+            if in_range {
+                v.sort_by(|a, b| along(*a).total_cmp(&along(*b)));
+            }
         }
     }
     let classes: Vec<&lg_gamedata::Class> = data.classes.iter().filter(|c| c.slot_types.is_some()).collect();
@@ -684,7 +697,7 @@ fn colour_section(
     crate::mode_badge::draw(&painter, pos2(wheel.right() + 12.0, wheel.top()), &upe::with_own(false, own.0, own.1), false, k);
     y = wheel.bottom() + 10.0;
     // how close an item's colour must come: a short track
-    let lab = format!("How close: within {}°", own.1.round());
+    let lab = format!("Gradient: {}°", own.1.round());
     jtext::draw(&painter, pos2(at.x, y + 12.0), Align2::LEFT_CENTER, &lab, &text(16.0), p.ink);
     let track = Rect::from_min_size(pos2(at.x + 190.0, y + 6.0), vec2(220.0, 12.0));
     let tr = ui.interact(track.expand2(vec2(8.0, 8.0)), ui.scope_id().with("cupe-own-within"), Sense::click_and_drag());
