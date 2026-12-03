@@ -20,12 +20,17 @@ const SINGLES: usize = 4;
 const MULTIS: usize = 2;
 const AMULET: i32 = 23624;
 const GRAVESTONE: i32 = 1282;
-/// The game's default gravestones, by the character's maxed stats: Level 20 (none maxed), then 1/8 to 8/8.
-const GRAVE_20: i32 = 1829;
 
-/// How a death shows on its tile, for the mockup (0: not shown yet; 1 on the portal, 2 beside the name, 3 large at the
-/// right).
-pub static GRAVE_STYLE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// The gravestone shown where you died (the app's own picture, as on the Characters tab).
+fn grave_icon(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let id = egui::Id::unique("battles-gravestone");
+    if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return Some(t);
+    }
+    let t = crate::characters::png_texture(ctx, "gravestone", include_bytes!("../../../assets/icons/gravestone.png"))?;
+    ctx.data_mut(|d| d.insert_temp(id, t.clone()));
+    Some(t)
+}
 const EXALT_DUNGEON: f64 = 7.0;
 const STAT_POTION: [i32; 8] = [0xae9, 0xaea, 0xa1f, 0xa20, 0xa21, 0xa4c, 0xa34, 0xa35];
 /// The potion of each stat in the exaltation data's order (dex, spd, vit, wis, def, att, mana, life).
@@ -604,7 +609,7 @@ fn tile(
             "Dungeon difficulty",
         );
     }
-    let not_done = !current && dungeon_visits::completed(v, &app.dps_history) == Some(false);
+    let not_done = !current && v.died_at < 0 && dungeon_visits::completed(v, &app.dps_history) == Some(false);
     if not_done {
         rx -= 10.0;
         let red = Color32::from_rgb(0xD8, 0x5A, 0x4A);
@@ -616,56 +621,22 @@ fn tile(
         jtext::draw_bold(painter, br.center(), Align2::CENTER_CENTER, "NOT COMPLETED", &ff, red);
         widgets::tip(ui, br, ("open", v.start), "You left before its boss was killed");
     }
-    // a death: the gravestone the game gave the character (by its maxed stats), in the mockup's way
-    let style = GRAVE_STYLE.load(std::sync::atomic::Ordering::Relaxed);
-    if v.died_at >= 0 && style > 0 {
-        let maxed = v.character(&app.characters).and_then(|id| app.characters.get(id)).map_or(0, |c| c.stats_maxed.clamp(0, 8));
+    // a death: "DIED" in red after the name, the gravestone to its right
+    if v.died_at >= 0 {
         let killer = v.killed_by.as_deref().unwrap_or("something");
         let tip = format!("Died here after {}, killed by {killer}", duration(i64::from(v.died_at)));
         let red = Color32::from_rgb(0xD8, 0x5A, 0x4A);
-        match style {
-            1 => {
-                // on the portal: the portal darkened, the gravestone at its lower right
-                painter.rect_filled(Rect::from_min_size(pos2(x, y), vec2(ICON, ICON)), 0.0, Color32::from_black_alpha(120));
-                let gr = Rect::from_min_size(pos2(x + ICON - 34.0, y + ICON - 36.0), vec2(36.0, 36.0));
-                if let Some(t) = icons.object(ui.ctx(), data, GRAVE_20 + maxed, 36) {
-                    painter.image(t.id(), gr, uv(), Color32::WHITE);
-                }
-                widgets::tip(ui, gr, ("grave", v.start), &tip);
-            }
-            2 => {
-                // beside the name: "DIED 3:12" in red, the gravestone before it
-                let ff = text(13.0);
-                let label = format!("DIED {}", duration(i64::from(v.died_at)));
-                let tw = jtext::bold_width(painter, &label, &ff) + 14.0;
-                let h = jtext::height(painter, &ff) + 4.0;
-                let bx = name.right() + 34.0;
-                let br = Rect::from_min_size(pos2(bx, name.center().y - h / 2.0), vec2(tw, h));
-                painter.rect(br, 0.0, Color32::from_black_alpha(90), Stroke::new(1.0, red), StrokeKind::Inside);
-                jtext::draw_bold(painter, br.center(), Align2::CENTER_CENTER, &label, &ff, red);
-                let gr = Rect::from_min_size(pos2(name.right() + 8.0, name.center().y - 12.0), vec2(22.0, 22.0));
-                if let Some(t) = icons.object(ui.ctx(), data, GRAVE_20 + maxed, 22) {
-                    painter.image(t.id(), gr, uv(), Color32::WHITE);
-                }
-                widgets::tip(ui, gr.union(br), ("grave", v.start), &tip);
-            }
-            _ => {
-                // large at the right, the time under it
-                let gr = Rect::from_min_size(pos2(r.right() - 58.0, r.center().y - 34.0), vec2(44.0, 44.0));
-                if let Some(t) = icons.object(ui.ctx(), data, GRAVE_20 + maxed, 44) {
-                    painter.image(t.id(), gr, uv(), Color32::WHITE);
-                }
-                jtext::draw_bold(
-                    painter,
-                    pos2(gr.center().x, gr.bottom() + 1.0),
-                    Align2::CENTER_TOP,
-                    &duration(i64::from(v.died_at)),
-                    &text(13.0),
-                    red,
-                );
-                widgets::tip(ui, gr, ("grave", v.start), &tip);
-            }
+        let ff = text(13.0);
+        let tw = jtext::bold_width(painter, "DIED", &ff) + 14.0;
+        let h = jtext::height(painter, &ff) + 4.0;
+        let br = Rect::from_min_size(pos2(name.right() + 10.0, name.center().y - h / 2.0), vec2(tw, h));
+        painter.rect(br, 0.0, Color32::from_black_alpha(90), Stroke::new(1.0, red), StrokeKind::Inside);
+        jtext::draw_bold(painter, br.center(), Align2::CENTER_CENTER, "DIED", &ff, red);
+        let gr = Rect::from_min_size(pos2(br.right() + 5.0, name.center().y - 15.0), vec2(28.0, 28.0));
+        if let Some(t) = grave_icon(ui.ctx()) {
+            painter.image(t.id(), gr, uv(), Color32::WHITE);
         }
+        widgets::tip(ui, br.union(gr), ("died", v.start), &tip);
     }
     // Java `mates`: the guildmates who fought with you, in their look then, rows of two at the top right
     let shown = if current { app.dps_history.live.as_ref() } else { run };
@@ -1597,7 +1568,7 @@ fn death(ui: &mut Ui, p: &Palette, icons: &mut crate::icons::Icons, data: &lg_ga
 }
 
 /// ui-shot `mock:grave`: a dungeon tile with everything it can show and each popup's place (outlined, numbered, its
-/// text listed), then a death on it three ways.
+/// text listed), then a death on it.
 pub fn grave_mock(ui: &mut Ui, p: &Palette, icons: &mut crate::icons::Icons, app: &lg_app::App) {
     let painter = ui.painter().clone();
     let full = ui.max_rect();
@@ -1619,13 +1590,12 @@ pub fn grave_mock(ui: &mut Ui, p: &Palette, icons: &mut crate::icons::Icons, app
     let ex = |stat: i32, before: i32, after: i32| Exalt { class_type: 784, stat, before, after };
     v.exalts = vec![ex(0, 10, 11), ex(3, 5, 6), ex(5, 2, 3), ex(7, 1, 4), ex(4, 3, 5)];
     v.amulet_saves = vec![60_000];
-    v.died_at = 192_000;
+    v.died_at = -1;
     v.killed_by = Some("Marble Colossus".into());
     let head = |at: egui::Pos2, t: &str| jtext::draw(&painter, at, Align2::LEFT_TOP, t, &crate::theme::head(18.0), p.gold);
     // 1: the tile as it is, its popups outlined
     head(pos2(full.left() + 20.0, full.top() + 16.0), "A DUNGEON TILE TODAY: EVERY POPUP");
     let r = Rect::from_min_size(pos2(full.left() + 20.0, full.top() + 48.0), vec2(w, h));
-    GRAVE_STYLE.store(0, std::sync::atomic::Ordering::Relaxed);
     widgets::record_tips(true);
     tile(ui, p, icons, app, &v, false, false, r);
     let tips = widgets::record_tips(false);
@@ -1670,16 +1640,11 @@ pub fn grave_mock(ui: &mut Ui, p: &Palette, icons: &mut crate::icons::Icons, app
         &text(14.0),
         fixed::MUTED,
     );
-    // 2: a death, three ways
+    // 2: a death on it
     let top = r.bottom().max(ly + 30.0) + 40.0;
-    head(pos2(full.left() + 20.0, top), "A DEATH ON IT: THREE WAYS (HOVER: \"DIED HERE AFTER 3:12, KILLED BY ...\")");
-    let names = ["1  On the portal", "2  Beside the name", "3  Large, at the right"];
-    for (k, name) in names.iter().enumerate() {
-        let x = full.left() + 20.0 + k as f32 * (w + 30.0);
-        jtext::draw(&painter, pos2(x, top + 34.0), Align2::LEFT_TOP, name, &text(17.0), p.ink);
-        let rr = Rect::from_min_size(pos2(x, top + 60.0), vec2(w, h));
-        GRAVE_STYLE.store(k as u8 + 1, std::sync::atomic::Ordering::Relaxed);
-        tile(ui, p, icons, app, &v, false, false, rr);
-    }
-    GRAVE_STYLE.store(0, std::sync::atomic::Ordering::Relaxed);
+    head(pos2(full.left() + 20.0, top), "A DEATH ON IT (HOVER: \"DIED HERE AFTER 3:12, KILLED BY ...\")");
+    let rr = Rect::from_min_size(pos2(full.left() + 20.0, top + 34.0), vec2(w, h));
+    let mut died = v.clone();
+    died.died_at = 192_000;
+    tile(ui, p, icons, app, &died, false, false, rr);
 }

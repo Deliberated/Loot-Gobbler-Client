@@ -97,7 +97,7 @@ impl Default for CharactersView {
     }
 }
 
-fn png_texture(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<egui::TextureHandle> {
+pub(crate) fn png_texture(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<egui::TextureHandle> {
     let dec = png_decode(bytes)?;
     Some(ctx.load_texture(
         name,
