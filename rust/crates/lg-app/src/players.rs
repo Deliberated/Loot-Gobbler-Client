@@ -114,6 +114,25 @@ impl crate::App {
         }
     }
 
+    /// An account's records loaded to be looked at (the window shows them while these keep the one played): from
+    /// its folder, with nothing live (no world, no server). None without the app's folder.
+    pub fn view_of(&self, name: &str, now: i64) -> Option<crate::App> {
+        let root = self.players.root.clone()?;
+        let players =
+            Players { root: Some(root.clone()), main: self.players.main.clone(), active: self.players.of(name), ..Default::default() };
+        let dir = players.folder(&root);
+        let world = lg_world::World::new(self.world.data().clone());
+        let data = crate::files::holds_data(&dir).then_some(dir.as_path());
+        let mut v = crate::App::importing(world, now, data);
+        v.players = players;
+        Some(v)
+    }
+
+    /// The account these records are (the main player's name, or the other one's).
+    pub fn account(&self) -> String {
+        self.players.active.clone().unwrap_or_else(|| self.players.main.clone())
+    }
+
     /// The records of another player (None: the main player's) switched in, those kept so far saved first.
     fn switch_player(&mut self, who: Option<String>, now: i64) {
         let Some(root) = self.players.root.clone() else { return };
@@ -194,6 +213,34 @@ mod tests {
         assert_eq!((app.profile.ign.as_str(), app.profile.paint), ("Main", Some(2)));
         app.switch_player(Some("Alt".into()), 8);
         assert_eq!(app.profile.ign, "Alt");
+        std::fs::remove_dir_all(&own).unwrap();
+    }
+
+    #[test]
+    fn another_account_is_viewed_while_the_one_played_keeps_its_records() {
+        let own = std::env::temp_dir().join(format!("lg-viewing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&own);
+        std::fs::create_dir_all(&own).unwrap();
+        let world = || lg_world::World::new(lg_gamedata::GameData::default());
+        let mut app = crate::App::start(world(), 0, &own, None).unwrap();
+        app.profile.update(Some("Main"), None, None, 1);
+        app.save_changed(&own).unwrap();
+        let mut app = crate::App::start(world(), 0, &own, None).unwrap();
+        app.switch_player(Some("Alt".into()), 2);
+        app.profile.update(Some("Alt"), None, None, 3);
+        app.profile.set_paint(4, 3);
+        app.save_changed(&own).unwrap();
+        // playing Alt, Main's records viewed: their own, and a change to them saved in Main's folder only
+        let mut main = app.view_of("main", 5).unwrap();
+        assert_eq!((main.account().as_str(), main.profile.ign.as_str(), main.profile.paint), ("Main", "Main", None));
+        main.profile.set_paint(1, 6);
+        main.save_changed(&own).unwrap();
+        assert_eq!((app.account().as_str(), app.profile.paint), ("Alt", Some(4)), "the one played untouched");
+        assert!(std::fs::read_to_string(own.join("profile.json")).unwrap().contains("Main"));
+        let alt = app.view_of("Alt", 7).unwrap();
+        assert_eq!(alt.profile.paint, Some(4));
+        app.switch_player(None, 8);
+        assert_eq!(app.profile.paint, Some(1), "the viewed change kept");
         std::fs::remove_dir_all(&own).unwrap();
     }
 }

@@ -169,6 +169,8 @@ pub fn shown_char<'a>(app: &'a lg_app::App, props: &lg_app::properties::Properti
 #[derive(Default)]
 pub struct AccountBar {
     pub open: bool,
+    /// The account the sniffer records (the one played), whichever is shown.
+    pub live: String,
     section: Option<usize>,
     setting: Option<usize>,
     picking: bool,
@@ -497,45 +499,57 @@ impl AccountBar {
         let painter = ui.painter().clone();
         let app = c.app;
         let mut y = at.y + 8.0;
-        let active = app.players.active.clone().unwrap_or_else(|| accounts(app, c.props).first().cloned().unwrap_or_default());
+        // the account shown (its records in the window) and the one played (the sniffer's)
+        let shown = app.players.active.clone().unwrap_or_else(|| accounts(app, c.props).first().cloned().unwrap_or_default());
+        let live = if self.live.is_empty() { shown.clone() } else { self.live.clone() };
         for name in accounts(app, c.props) {
             let r = Rect::from_min_size(pos2(at.x + 8.0, y), vec2(w - 16.0, 44.0));
-            let on = name.eq_ignore_ascii_case(&active);
-            let resp = ui.interact(r, ui.scope_id().with(("account-row", &name)), Sense::hover());
+            let on = name.eq_ignore_ascii_case(&shown);
+            let played = name.eq_ignore_ascii_case(&live);
+            let resp = ui.interact(r, ui.scope_id().with(("account-row", &name)), if on { Sense::hover() } else { Sense::click() });
+            let resp = if on { resp } else { resp.on_hover_cursor(egui::CursorIcon::PointingHand) };
+            if resp.clicked() {
+                c.asks.push(crate::window::Ask::ViewAccount(name.clone()));
+            }
+            let hovered = resp.hovered() && !on;
             painter.rect(
                 r,
                 0.0,
-                if on { p.header } else { p.sand },
+                if on || hovered { p.header } else { p.sand },
                 Stroke::new(if on { 2.0 } else { 1.0 }, if on { p.gold } else { Color32::BLACK }),
                 StrokeKind::Inside,
             );
-            painter.circle_filled(pos2(r.left() + 18.0, r.center().y), 6.0, if on { fixed::GREEN } else { fixed::MUTED });
+            painter.circle_filled(pos2(r.left() + 18.0, r.center().y), 6.0, if played { fixed::GREEN } else { fixed::MUTED });
             jtext::draw(
                 &painter,
                 pos2(r.left() + 34.0, r.center().y),
                 Align2::LEFT_CENTER,
                 &name,
                 &crate::theme::head(20.0),
-                if on { p.ink } else { fixed::MUTED },
+                if on || hovered { p.ink } else { fixed::MUTED },
             );
-            if on && sniffing {
-                let f = text(15.0);
-                let tw = jtext::width(&painter, "SNIFFING", &f) + 12.0;
-                let br = Rect::from_min_size(pos2(r.right() - 12.0 - tw, r.center().y - 10.0), vec2(tw, 20.0));
-                let cyan = Color32::from_rgb(0x3F, 0xC4, 0xD6);
-                painter.rect_stroke(br, 3.0, Stroke::new(1.2, cyan), StrokeKind::Inside);
-                jtext::draw_bold(&painter, br.center(), Align2::CENTER_CENTER, "SNIFFING", &f, cyan);
-            } else if !on {
-                jtext::draw(
-                    &painter,
-                    pos2(r.right() - 12.0, r.center().y),
-                    Align2::RIGHT_CENTER,
-                    "viewing it: coming next",
-                    &text(15.0),
-                    fixed::MUTED,
-                );
+            // badges from the right: SNIFFING on the one played, VIEWING on another shown
+            let f = text(15.0);
+            let mut right = r.right() - 12.0;
+            let mut badge = |label: &str, colour: Color32| {
+                let tw = jtext::width(&painter, label, &f) + 12.0;
+                let br = Rect::from_min_size(pos2(right - tw, r.center().y - 10.0), vec2(tw, 20.0));
+                painter.rect_stroke(br, 3.0, Stroke::new(1.2, colour), StrokeKind::Inside);
+                jtext::draw_bold(&painter, br.center(), Align2::CENTER_CENTER, label, &f, colour);
+                right = br.left() - 6.0;
+            };
+            if played && sniffing {
+                badge("SNIFFING", Color32::from_rgb(0x3F, 0xC4, 0xD6));
             }
-            let _ = resp.on_hover_text(if on { "The account the sniffer records" } else { "Viewing another account's records comes next" });
+            if on && !played {
+                badge("VIEWING", p.gold);
+            }
+            let _ = resp.on_hover_text(match (on, played) {
+                (true, true) => "Shown, and the account the sniffer records".to_string(),
+                (true, false) => format!("Shown; the sniffer keeps recording {live}"),
+                (false, true) => "Click: back to the account you play".to_string(),
+                (false, false) => format!("Click: show {name}'s records"),
+            });
             y += 52.0;
         }
         y += crate::widgets::wrapped(

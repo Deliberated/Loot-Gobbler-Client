@@ -54,6 +54,8 @@ pub enum Ask {
     Server(ServerAsk),
     /// Characters: REFRESH (the whole character list from the game servers).
     RefreshCharacters,
+    /// The account bar: an account's records shown in the window (the one played: back to the live records).
+    ViewAccount(String),
     /// The Quests page's Refresh: the battle pass missions asked from the game again.
     RefreshMissions,
     /// Info > Logs: a log file saved elsewhere (its path).

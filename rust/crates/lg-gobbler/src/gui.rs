@@ -25,6 +25,9 @@ pub fn viewport(props: &lg_app::properties::Properties) -> egui::ViewportBuilder
 
 pub struct Gui {
     app: lg_app::App,
+    /// Another account's records the window shows (the account bar's pick); `app` keeps the one played, fed by the
+    /// sniffer. None: the window shows `app`.
+    viewed: Option<lg_app::App>,
     own: PathBuf,
     window: lg_ui::window::Window,
     feeder: Feeder,
@@ -69,6 +72,7 @@ impl Gui {
         let start = props.get("sniffer") == Some("T");
         let mut g = Gui {
             app,
+            viewed: None,
             own,
             window: lg_ui::window::Window::new(&assets, props),
             feeder: feeder(),
@@ -743,6 +747,34 @@ impl Gui {
     }
 }
 
+impl Gui {
+    /// The records the window shows: another account's when one is viewed, else the live ones.
+    fn shown_mut(&mut self) -> &mut lg_app::App {
+        self.viewed.as_mut().unwrap_or(&mut self.app)
+    }
+
+    /// The viewed account's records written (what was changed in them while shown).
+    fn save_viewed(&mut self) {
+        if let Some(v) = &mut self.viewed
+            && let Err(e) = v.save_changed(&self.own)
+        {
+            lg_app::applog::err(&format!("cannot save {}'s records: {e}", v.account()));
+        }
+    }
+
+    /// The account bar's pick: that account's records shown (the one played: the live records again).
+    fn view_account(&mut self, name: &str) {
+        self.save_viewed();
+        self.viewed = None;
+        if name.trim().eq_ignore_ascii_case(self.app.account().trim()) {
+            lg_app::applog::line("app", &format!("showing the account played again: {name}"));
+            return;
+        }
+        self.viewed = self.app.view_of(name, now_ms());
+        lg_app::applog::line("app", &format!("viewing {name}'s records; the sniffer keeps recording {}", self.app.account()));
+    }
+}
+
 impl eframe::App for Gui {
     /// Closing: the sync's last upload, then the files.
     fn on_exit(&mut self) {
@@ -755,6 +787,7 @@ impl eframe::App for Gui {
         if let Err(e) = self.app.save_changed(&self.own) {
             lg_app::applog::err(&format!("cannot save into {}: {e}", self.own.display()));
         }
+        self.save_viewed();
         if self.restart_on_exit {
             let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
             if let Err(e) = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(&args).spawn()) {
@@ -786,7 +819,19 @@ impl eframe::App for Gui {
             }
         }
         self.window.shell.sniffing = self.capture.is_some();
-        self.window.shell.playing = if self.app.env.testing() {
+        // the account viewed is now the one played: its records are the live ones again
+        if self.viewed.as_ref().is_some_and(|v| v.players.active == self.app.players.active) {
+            self.save_viewed();
+            self.viewed = None;
+        }
+        self.window.account.live = self.app.account();
+        self.window.shell.playing = if let Some(v) = &self.viewed {
+            let name = v.account();
+            Some((
+                format!("VIEWING {}", name.to_uppercase()),
+                format!("{name}'s records are shown; the sniffer keeps recording {}", self.app.account()),
+            ))
+        } else if self.app.env.testing() {
             Some(("TESTING SERVER".into(), "On the testing game: nothing is tracked there".into()))
         } else {
             self.app.players.active.as_ref().map(|n| {
@@ -826,10 +871,13 @@ impl eframe::App for Gui {
         {
             lg_app::applog::err(&format!("cannot save into {}: {e}", self.own.display()));
         }
+        if !self.handing_over {
+            self.save_viewed();
+        }
         let t_save = t1.elapsed();
         let t1 = std::time::Instant::now();
         let mut all = ui.new_child(egui::UiBuilder::new().max_rect(ui.ctx().content_rect()));
-        self.window.show(&mut all, &self.app, now_ms());
+        self.window.show(&mut all, self.viewed.as_ref().unwrap_or(&self.app), now_ms());
         let t_view = t1.elapsed();
         // the Server tab took these in
         self.app.server.clear_password = false;
@@ -864,19 +912,23 @@ impl eframe::App for Gui {
             match ask {
                 lg_ui::window::Ask::Set(k, v) => self.set(&k, &v),
                 lg_ui::window::Ask::ClearChat => self.app.chat.clear(),
-                lg_ui::window::Ask::HideVisit(start) => self.app.dungeon_visits.remove(start),
-                lg_ui::window::Ask::ClearVisits => self.app.dungeon_visits.clear(),
-                lg_ui::window::Ask::HideRun(start) => self.app.dps_history.remove(start),
-                lg_ui::window::Ask::ClearRuns => self.app.dps_history.clear(),
-                lg_ui::window::Ask::ClearCollection => self.app.collection.clear(),
-                lg_ui::window::Ask::ToggleChar(id, favorite) => self.app.characters.toggle(id, favorite, now_ms()),
-                lg_ui::window::Ask::BalloonColour(c) => self.app.profile.set_balloon(c, now_ms()),
-                lg_ui::window::Ask::BalloonTether(s) => self.app.profile.set_tether(s, now_ms()),
-                lg_ui::window::Ask::WagonPaint(k) => self.app.profile.set_paint(k, now_ms()),
-                lg_ui::window::Ask::WagonWheels(k) => self.app.profile.set_wheels(k, now_ms()),
-                lg_ui::window::Ask::UpeMark { char_id, on, mode, no_pet } => self.app.upe_mark(char_id, on, mode.as_deref(), no_pet),
-                lg_ui::window::Ask::UpeMode(char_id, mode) => self.app.upe_mode(char_id, &mode),
-                lg_ui::window::Ask::UpeNoPet(char_id, no_pet) => self.app.upe_no_pet(char_id, no_pet),
+                // what changes records: those shown (another account's, when one is viewed)
+                lg_ui::window::Ask::HideVisit(start) => self.shown_mut().dungeon_visits.remove(start),
+                lg_ui::window::Ask::ClearVisits => self.shown_mut().dungeon_visits.clear(),
+                lg_ui::window::Ask::HideRun(start) => self.shown_mut().dps_history.remove(start),
+                lg_ui::window::Ask::ClearRuns => self.shown_mut().dps_history.clear(),
+                lg_ui::window::Ask::ClearCollection => self.shown_mut().collection.clear(),
+                lg_ui::window::Ask::ToggleChar(id, favorite) => self.shown_mut().characters.toggle(id, favorite, now_ms()),
+                lg_ui::window::Ask::BalloonColour(c) => self.shown_mut().profile.set_balloon(c, now_ms()),
+                lg_ui::window::Ask::BalloonTether(s) => self.shown_mut().profile.set_tether(s, now_ms()),
+                lg_ui::window::Ask::WagonPaint(k) => self.shown_mut().profile.set_paint(k, now_ms()),
+                lg_ui::window::Ask::WagonWheels(k) => self.shown_mut().profile.set_wheels(k, now_ms()),
+                lg_ui::window::Ask::UpeMark { char_id, on, mode, no_pet } => {
+                    self.shown_mut().upe_mark(char_id, on, mode.as_deref(), no_pet)
+                }
+                lg_ui::window::Ask::UpeMode(char_id, mode) => self.shown_mut().upe_mode(char_id, &mode),
+                lg_ui::window::Ask::UpeNoPet(char_id, no_pet) => self.shown_mut().upe_no_pet(char_id, no_pet),
+                lg_ui::window::Ask::ViewAccount(name) => self.view_account(&name),
                 lg_ui::window::Ask::Choose { key, title, folder } => self.choose(key, title, folder),
                 lg_ui::window::Ask::Server(s) => self.server_ask(s),
                 lg_ui::window::Ask::ExportLog(path) => self.export_log(path),

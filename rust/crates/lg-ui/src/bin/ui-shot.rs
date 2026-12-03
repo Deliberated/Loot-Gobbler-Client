@@ -105,6 +105,10 @@ fn main() {
     let assets = data.as_ref().map(|d| d.join("assets")).unwrap_or_default();
     let world = lg_world::World::new(lg_gamedata::GameData::load(&assets));
     let mut app = lg_app::App::importing(world, now, data.as_deref());
+    // the folder as the main player's (its other accounts' records in players/, for the account bar)
+    if let Some(d) = &data {
+        app.players_from(d);
+    }
     // the folder's settings, then any from UI_SHOT_PROPS ("key=value" lines, e.g. "focus=run:12")
     let props = lg_app::properties::Properties::in_memory(&format!(
         "{}\n{}",
@@ -851,13 +855,17 @@ fn main() {
                             win.inventory.st_row = row;
                         }
                     }
-                    // "account:<box>:<setting>:<seasons>": the account bar open over the Profile, a box open (loot, accounts,
-                    // settings; - none), in Settings a section (its index; - none), the season list open (1)
+                    // "account:<box>:<setting>:<seasons>[:<played>]": the account bar open over the Profile, a box open (loot,
+                    // accounts, settings; - none), in Settings a section (its index; - none), the season list open (1), and
+                    // the account played if another than the one shown (the one shown then viewed)
                     if let Some(rest) = tab.strip_prefix("account:") {
                         let parts: Vec<&str> = rest.split(':').collect();
                         let num = |i: usize| parts.get(i).and_then(|v| v.parse::<usize>().ok());
                         win.open("Profile");
                         win.account.preview(num(0), num(1), parts.get(2) == Some(&"1"));
+                        if let Some(live) = parts.get(3) {
+                            win.account.live = live.to_string();
+                        }
                     }
                     // "Inventory:keys:<item id>": the Keys page with that key clicked
                     if let Some(k) = tab.strip_prefix("Inventory:keys:").and_then(|k| k.parse::<i32>().ok()) {
