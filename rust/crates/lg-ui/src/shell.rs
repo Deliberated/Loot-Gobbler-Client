@@ -97,6 +97,14 @@ pub struct Shell {
     pub account_icon: Option<egui::TextureId>,
     pub account_open: bool,
     pub clicked_account: bool,
+    /// The bubble popping as the bar opens (when it was clicked; the bar asked for once it pops), and blowing up
+    /// again once it closed (when).
+    pop_at: Option<f64>,
+    pop_asked: bool,
+    inflate_at: Option<f64>,
+    was_open: bool,
+    /// Pictures (ui-shot): the pop held at this many seconds after the click (the bar never asked for).
+    pub pop_preview: Option<f32>,
 }
 
 /// One focus in the row under the line: a run's character.
@@ -150,6 +158,11 @@ impl Default for Shell {
             account_icon: None,
             account_open: false,
             clicked_account: false,
+            pop_at: None,
+            pop_asked: false,
+            inflate_at: None,
+            was_open: false,
+            pop_preview: None,
         }
     }
 }
@@ -378,37 +391,73 @@ impl Shell {
             .interact(slot, ui.scope_id().with("account-icon"), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text("Your account: the character shown, the loot shown, your accounts, the settings");
-        if acc.hovered() || self.account_open {
-            painter.rect_filled(slot, 0.0, p.header);
-        }
+        // hovered (or its bar open): a round mist swelling out from behind the frame, not a lit square
+        let lit = ui.ctx().animate_bool_with_time(ui.scope_id().with("account-lit"), acc.hovered() || self.account_open, 0.18);
         // the character in a round gold frame filling the slot's height, standing on the line (which runs on under it
         // as under the tabs)
         let c = pos2(slot.center().x, slot.bottom() - 23.0);
         // all of it kept in the slot (a hair of the frame showed above it, over the account bar)
         let painter = painter.with_clip_rect(slot.intersect(painter.clip_rect()));
-        painter.circle_stroke(c, 21.5, Stroke::new(2.0, if acc.hovered() { p.gold_hover } else { p.gold }));
-        // a golden mist over the frame, behind the character
-        crate::widgets::golden_mist(&painter, c, 20.0);
-        if let Some(t) = self.account_icon {
-            // drawn as a disc inside the frame (a skin filling its square loses only its corners)
-            let (size, inner) = (40.0, 21.0);
-            let mut mesh = egui::Mesh::with_texture(t);
-            let uv = |q: Pos2| pos2(0.5 + (q.x - c.x) / size, 0.5 + (q.y - c.y) / size);
-            mesh.colored_vertex(c, Color32::WHITE);
-            mesh.vertices[0].uv = uv(c);
-            const STEPS: u32 = 48;
-            for k in 0..=STEPS {
-                let a = k as f32 / STEPS as f32 * std::f32::consts::TAU;
-                let q = c + vec2(a.cos(), a.sin()) * inner;
-                mesh.vertices.push(egui::epaint::Vertex { pos: q, uv: uv(q), color: Color32::WHITE });
-                if k > 0 {
-                    mesh.add_triangle(0, k, k + 1);
-                }
-            }
-            painter.add(mesh);
+        if lit > 0.0 {
+            let t = lit * lit * (3.0 - 2.0 * lit);
+            crate::widgets::golden_mist_faded(&painter, c, 14.0 + 6.0 * t, t);
         }
+        // opening: the bubble is dented from the left, pops (gold drops fly off, the character fades) and the bar
+        // slides in; closed again, it blows up anew
+        let now = ui.input(|i| i.time);
         if acc.clicked() {
-            self.clicked_account = true;
+            if self.account_open {
+                self.clicked_account = true;
+            } else if self.pop_at.is_none() {
+                self.pop_at = Some(now);
+                self.pop_asked = false;
+            }
+        }
+        if self.was_open && !self.account_open {
+            self.inflate_at = Some(now + f64::from(crate::account::SLIDE_S) * 0.6);
+        }
+        self.was_open = self.account_open;
+        let ring = if acc.hovered() { p.gold_hover } else { p.gold };
+        let mut moving = false;
+        if let Some(held) = self.pop_preview {
+            self.pop_at = Some(now - f64::from(held));
+            self.pop_asked = true;
+        }
+        if let Some(t0) = self.pop_at {
+            let e = (now - t0) as f32;
+            if e >= POP_DENT && !self.pop_asked {
+                self.clicked_account = true;
+                self.pop_asked = true;
+            }
+            if e < POP_DENT {
+                let u = e / POP_DENT;
+                let u = u * u * (3.0 - 2.0 * u);
+                bubble(&painter, self.account_icon, c, 1.0, 16.0 * u, 1.0 + 0.1 * u, 1.0, Some(ring));
+            } else if e < POP_DENT + POP_BURST {
+                popped(&painter, self.account_icon, c, (e - POP_DENT) / POP_BURST);
+            } else {
+                self.pop_at = None;
+            }
+            moving = true;
+        } else if self.account_open {
+            // under the bar: nothing (it blows up again once the bar is gone)
+        } else if let Some(t0) = self.inflate_at {
+            let u = ((now - t0) as f32 / INFLATE).clamp(0.0, 1.0);
+            // out past its size a little and back (ease out back)
+            let k = u - 1.0;
+            let scale = (1.0 + 2.7 * k * k * k + 1.7 * k * k).max(0.0);
+            if u > 0.0 {
+                bubble(&painter, self.account_icon, c, scale, 0.0, 1.0, 1.0, Some(ring));
+            }
+            if u >= 1.0 {
+                self.inflate_at = None;
+            }
+            moving = true;
+        } else {
+            bubble(&painter, self.account_icon, c, 1.0, 0.0, 1.0, 1.0, Some(ring));
+        }
+        if moving {
+            ui.ctx().request_repaint();
         }
         crate::guide::mark(ui, "account.icon", slot);
         let font = theme::head(17.0);
@@ -1110,4 +1159,81 @@ fn menu_row(ui: &mut Ui, p: &Palette, w: f32, label: &str, on: bool, sub: bool, 
 fn menu_separator(ui: &mut Ui, p: &Palette, w: f32) {
     let (r, _) = ui.allocate_exact_size(vec2(w, 11.0), Sense::hover());
     ui.painter().line_segment([pos2(r.left(), r.center().y), pos2(r.right(), r.center().y)], Stroke::new(1.0, p.line));
+}
+
+/// The bubble's dent before it pops, the pop's spread and fade, the blowing up after the bar closed (s).
+const POP_DENT: f32 = 0.14;
+const POP_BURST: f32 = 0.16;
+const INFLATE: f32 = 0.26;
+
+/// The account bubble: its frame (when `ring`), the golden mist in it and the character inside, at a `scale`, dented
+/// in from the left by `dent` px and stretched up and down by `sy`; the character's light `alpha`.
+#[allow(clippy::too_many_arguments)]
+fn bubble(
+    painter: &egui::Painter,
+    icon: Option<egui::TextureId>,
+    c: Pos2,
+    scale: f32,
+    dent: f32,
+    sy: f32,
+    alpha: f32,
+    ring: Option<Color32>,
+) {
+    const N: usize = 72;
+    let shift = dent / 6.0;
+    let outline = |r: f32| -> Vec<Pos2> {
+        (0..N)
+            .map(|k| {
+                let a = k as f32 / N as f32 * std::f32::consts::TAU;
+                let (cs, sn) = (a.cos(), a.sin());
+                pos2(c.x + shift + r * cs + dent * (-cs).max(0.0).powi(3), c.y + r * sy * sn)
+            })
+            .collect()
+    };
+    if let Some(col) = ring {
+        painter.add(egui::Shape::closed_line(outline(21.5 * scale), Stroke::new(2.0, col)));
+    }
+    crate::widgets::golden_mist_faded(painter, c + vec2(dent / 4.0, 0.0), 20.0 * scale, alpha.min(1.0));
+    if let Some(t) = icon {
+        // the character clipped to the inside (a skin filling its square loses only its corners): a fan from the middle
+        let size = 40.0 * scale;
+        let uv = |q: Pos2| pos2(0.5 + (q.x - c.x) / size, 0.5 + (q.y - c.y) / size);
+        let tint = Color32::WHITE.gamma_multiply(alpha.clamp(0.0, 1.0));
+        let mut mesh = egui::Mesh::with_texture(t);
+        let mid = c + vec2(shift, 0.0);
+        mesh.vertices.push(egui::epaint::Vertex { pos: mid, uv: uv(mid), color: tint });
+        let pts = outline(21.0 * scale);
+        for (k, q) in pts.iter().enumerate() {
+            mesh.vertices.push(egui::epaint::Vertex { pos: *q, uv: uv(*q), color: tint });
+            let next = if k + 1 == N { 1 } else { k as u32 + 2 };
+            mesh.add_triangle(0, k as u32 + 1, next);
+        }
+        painter.add(mesh);
+    }
+}
+
+/// The bubble popped, `u` of the way (0 the pop, 1 gone): gold drops flying off to the right and up and down,
+/// sparkles at first, a flash of mist dying away, the character swelling a little as it fades.
+fn popped(painter: &egui::Painter, icon: Option<egui::TextureId>, c: Pos2, u: f32) {
+    let out = 1.0 - (1.0 - u) * (1.0 - u);
+    crate::widgets::golden_mist_faded(painter, c + vec2(3.0 + 3.0 * out, 0.0), 20.0 + 3.0 * out, 0.8 * (1.0 - u) * (1.0 - u));
+    bubble(painter, icon, c, 1.05 + 0.07 * out, 0.0, 1.0, 0.6 * (1.0 - u), None);
+    const DROPS: usize = 9;
+    let gold = Color32::from_rgb(0xE5, 0xB2, 0x3A);
+    for k in 0..DROPS {
+        let a = (k as f32 / (DROPS - 1) as f32 - 0.5) * std::f32::consts::PI * 1.1;
+        let q = c + vec2(a.cos(), a.sin()) * (20.0 + 8.0 * out);
+        let size = 2.2 - 1.2 * out;
+        let fade = 1.0 - 0.7 * u;
+        painter.circle_filled(q, size, gold.gamma_multiply(fade));
+        painter.circle_filled(q + vec2(-size * 0.35, -size * 0.35), size * 0.4, Color32::from_rgb(255, 240, 200).gamma_multiply(fade));
+    }
+    if u < 0.4 {
+        let spark = Color32::from_rgb(255, 245, 210).gamma_multiply(1.0 - u / 0.4);
+        for (at, s) in [(vec2(12.0, -14.0), 5.0), (vec2(16.0, 10.0), 4.0)] {
+            let q = c + at;
+            painter.line_segment([q - vec2(s, 0.0), q + vec2(s, 0.0)], Stroke::new(1.0, spark));
+            painter.line_segment([q - vec2(0.0, s), q + vec2(0.0, s)], Stroke::new(1.0, spark));
+        }
+    }
 }

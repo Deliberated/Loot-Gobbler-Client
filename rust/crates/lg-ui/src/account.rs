@@ -40,7 +40,7 @@ pub fn own<'a>(app: &lg_app::App, props: &'a lg_app::properties::Properties, key
 const SCOPES: [(&str, &str); 3] = [("seasonal", "Seasonal"), ("regular", "Regular"), ("both", "Both")];
 /// The bar's width and how long it takes to slide (and a box to open).
 pub const W: f32 = 380.0;
-const SLIDE_S: f32 = 0.22;
+pub const SLIDE_S: f32 = 0.22;
 const OPEN_S: f32 = 0.22;
 const HEAD_H: f32 = 34.0;
 const SUB_HEAD_H: f32 = 30.0;

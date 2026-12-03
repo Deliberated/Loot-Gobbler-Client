@@ -1258,8 +1258,13 @@ pub fn swoosh(ctx: &egui::Context, p: &Palette, page: egui::Rect, _side: f32, t:
 /// A golden mist around `c` (as the quests' done bars glow): stacked discs, bright out to about `mid` px from the
 /// middle and fading over the next ones. Clip the painter to keep it in a box.
 pub fn golden_mist(painter: &egui::Painter, c: egui::Pos2, mid: f32) {
+    golden_mist_faded(painter, c, mid, 1.0);
+}
+
+/// [`golden_mist`] at a share of its light (0 none, 1 full: fading it in and out).
+pub fn golden_mist_faded(painter: &egui::Painter, c: egui::Pos2, mid: f32, share: f32) {
     let soft = (mid / 4.0).max(5.0);
-    let light = |d: f32| 0.75 / (1.0 + ((d - mid) / soft * 1.702).exp());
+    let light = |d: f32| 0.75 * share / (1.0 + ((d - mid) / soft * 1.702).exp());
     let reach = (mid + soft * 2.5).ceil() as i32;
     for r in (1..=reach).rev() {
         let a = if r == reach { light(reach as f32) } else { light(r as f32) - light(r as f32 + 1.0) };

@@ -867,6 +867,11 @@ fn main() {
                             win.account.live = live.to_string();
                         }
                     }
+                    // "pop:<ms>": the account bubble's opening, held at that many ms after the click
+                    if let Some(ms) = tab.strip_prefix("pop:").and_then(|m| m.parse::<f32>().ok()) {
+                        win.open("Profile");
+                        win.shell.pop_preview = Some(ms / 1000.0);
+                    }
                     // "Inventory:keys:<item id>": the Keys page with that key clicked
                     if let Some(k) = tab.strip_prefix("Inventory:keys:").and_then(|k| k.parse::<i32>().ok()) {
                         win.open("Inventory:keys");
