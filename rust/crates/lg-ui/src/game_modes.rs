@@ -702,15 +702,9 @@ fn colour_section(
     let q = pos2(hue_r.right() - 10.0, wheel.center().y);
     jtext::draw(&painter, q + vec2(1.0, 1.0), Align2::RIGHT_CENTER, &note, &text(15.0), Color32::from_black_alpha(170));
     jtext::draw(&painter, q, Align2::RIGHT_CENTER, &note, &text(15.0), Color32::WHITE);
-    // the colour picked, alone in a box right of the wheel
-    let swatch = Rect::from_min_size(pos2(wheel.right() + 10.0, wheel.top()), vec2(wheel.height(), wheel.height()));
-    painter.rect(
-        swatch,
-        0.0,
-        hue_colour(own.0),
-        Stroke::new(if on { 3.0 } else { 1.0 }, if on { p.gold } else { Color32::BLACK }),
-        StrokeKind::Inside,
-    );
+    // the badge a run in this colour would wear, right of the wheel
+    let k = wheel.height() / crate::mode_badge::H;
+    crate::mode_badge::draw(&painter, pos2(wheel.right() + 12.0, wheel.top()), &upe::with_own(false, own.0, own.1), false, k);
     y = wheel.bottom() + 10.0;
     // how close an item's colour must come: a short track
     let lab = format!("How close: within {}°", own.1.round());
