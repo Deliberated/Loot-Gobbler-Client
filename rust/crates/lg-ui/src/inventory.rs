@@ -1896,9 +1896,9 @@ impl InventoryView {
                                     .interact(cr, ui.scope_id().with(("key-card", *id, *label)), Sense::click())
                                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                                     .on_hover_text(if mystery_keys(data, *id).is_some() {
-                                        format!("{}: click for the keys it can give", name(*id))
+                                        format!("{}: click for where they are and the keys it can give", name(*id))
                                     } else {
-                                        format!("{}: click for what it opens", name(*id))
+                                        format!("{}: click for where they are", name(*id))
                                     });
                                 let on = selected == Some(*id) && selected_seasonal == (label.starts_with("Seasonal"));
                                 if on || resp.hovered() {
@@ -1911,13 +1911,11 @@ impl InventoryView {
                                 }
                             }
                             y += ch + GAP;
-                            // a mystery key clicked: a bar under its row with the keys it can give, opening and
-                            // closing smoothly (the most open one of the row)
+                            // a pop clicked: a bar under its row with its places, seasonal and regular (as a set's
+                            // bar), and for a mystery key the keys it can give; opening and closing smoothly (the
+                            // most open one of the row)
                             let mut bar: Option<(usize, i32, f32)> = None;
                             for (k, (id, _)) in row.iter().enumerate() {
-                                if mystery_keys(data, *id).is_none() {
-                                    continue;
-                                }
                                 let open = selected == Some(*id) && selected_seasonal == (label.starts_with("Seasonal"));
                                 let t = ui.ctx().animate_bool_with_time(ui.scope_id().with(("key-bar", *id, *label)), open, 0.22);
                                 if t > 0.0 && bar.is_none_or(|b| t > b.2) {
@@ -1926,15 +1924,24 @@ impl InventoryView {
                             }
                             if let Some((k, id, t)) = bar {
                                 let t = t * t * (3.0 - 2.0 * t);
-                                let full_h =
-                                    key_bar(ui, &p, icons, app, &held_n, id, Rect::from_min_size(pos2(x, y), vec2(full, 0.0)), false);
+                                // every copy, both sides
+                                let all = copies.get(&id).cloned().unwrap_or_default();
+                                let at = Rect::from_min_size(pos2(x, y), vec2(full, 0.0));
+                                let places_h = pop_places(ui, &p, icons, app, id, &all, at, false);
+                                let mystery = mystery_keys(data, id).is_some();
+                                let keys_h = if mystery { key_bar(ui, &p, icons, app, &held_n, id, at, false) } else { 0.0 };
+                                let full_h = places_h + keys_h;
                                 let br = Rect::from_min_size(pos2(x, y), vec2(full, (full_h * t).round()));
                                 // joined to its card as a set's bar is: gold around both, the card's colour flowing down
                                 let card = Rect::from_min_size(pos2(x + k as f32 * (cw + GAP), y - GAP - ch), vec2(cw, ch));
                                 bar_frame(&painter, &p, card, card, br, t, p.header);
                                 let mut clipped = ui.new_child(egui::UiBuilder::new().max_rect(br));
                                 clipped.set_clip_rect(br.shrink(2.0).intersect(ui.clip_rect()));
-                                key_bar(&clipped, &p, icons, app, &held_n, id, br, true);
+                                pop_places(&clipped, &p, icons, app, id, &all, Rect::from_min_size(br.min, vec2(full, places_h)), true);
+                                if mystery {
+                                    let kr = Rect::from_min_size(br.min + vec2(0.0, places_h), vec2(full, keys_h));
+                                    key_bar(&clipped, &p, icons, app, &held_n, id, kr, true);
+                                }
                                 y += br.height() + GAP * t;
                                 if t < 1.0 {
                                     ui.ctx().request_repaint();
@@ -3556,7 +3563,7 @@ fn key_details(ui: &Ui, p: &Palette, icons: &mut crate::icons::Icons, app: &lg_a
     // a dungeon key: its dungeon
     let Some(dungeon) = data.key_dungeons.get(&id) else {
         line(&mut y, &item.name, &f18, p.gold, lh + 4.0);
-        line(&mut y, "No dungeon known for this key.", &f16, fixed::MUTED, lh16);
+        line(&mut y, "No dungeon known for it.", &f16, fixed::MUTED, lh16);
         return y - at.y;
     };
     if let Some(t) = data.dungeons.portal_by_name.get(dungeon).and_then(|pid| icons.object(ui.ctx(), data, *pid, 40)) {
@@ -3732,6 +3739,73 @@ fn place_look(
     }
     let name = data.items.item(item).map_or(format!("Item {item}"), |i| i.name.clone());
     widgets::tip(ui, r, id, &format!("{name}\n{}", place_of(app, h)));
+}
+
+/// A pop's places under its card, as a set's bar shows a piece's copies: SEASONAL and REGULAR side by side, a row per
+/// place (the item, the character or chest it is with, how many there and where in words). Its height; drawn only
+/// when `draw`.
+#[allow(clippy::too_many_arguments)]
+fn pop_places(
+    ui: &Ui,
+    p: &Palette,
+    icons: &mut crate::icons::Icons,
+    app: &lg_app::App,
+    id: i32,
+    held: &[lg_app::loadout::Held],
+    r: Rect,
+    draw: bool,
+) -> f32 {
+    let painter = ui.painter();
+    let (f16, fs) = (text(16.0), small());
+    let lh = jtext::height(painter, &f16);
+    let col_w = ((r.width() - 30.0) / 2.0).floor();
+    let mut bottom = r.top() + 14.0;
+    for (k, seasonal) in [true, false].into_iter().enumerate() {
+        let cx = r.left() + 15.0 + k as f32 * col_w;
+        let mut y = r.top() + 14.0;
+        if draw {
+            let label = if seasonal { "SEASONAL" } else { "REGULAR" };
+            jtext::draw(painter, pos2(cx + col_w / 2.0, y), Align2::CENTER_TOP, label, &fs, fixed::MUTED);
+        }
+        y += jtext::height(painter, &fs) + 8.0;
+        // the same places together: "8x Vault · Gift chest"
+        let mut places: Vec<(String, &lg_app::loadout::Held, usize)> = Vec::new();
+        for h in held.iter().filter(|h| (h.seasonal == Some(true)) == seasonal) {
+            let pl = place_of(app, h);
+            match places.iter_mut().find(|x| x.0 == pl) {
+                Some(e) => e.2 += 1,
+                None => places.push((pl, h, 1)),
+            }
+        }
+        if places.is_empty() {
+            if draw {
+                jtext::draw(painter, pos2(cx, y), Align2::LEFT_TOP, "none", &f16, fixed::MUTED);
+            }
+            y += lh + 4.0;
+        }
+        for (n, (pl, h, count)) in places.iter().enumerate() {
+            if draw {
+                let ir = Rect::from_min_size(pos2(cx, y), vec2(ICON_B, ICON_B));
+                if let Some(t) = icons.object(ui.ctx(), app.world.data(), id, (ICON_B - 8.0) as u32) {
+                    painter.image(t.id(), ir.shrink(4.0), uv(), Color32::WHITE);
+                }
+                let pr = Rect::from_min_size(pos2(ir.right() + 6.0, y), vec2(ICON_B, ICON_B));
+                place_look(ui, painter, icons, app, h, id, pr, ("pop-place", id, seasonal, n));
+                let t = if *count > 1 { format!("{count}x {pl}") } else { pl.clone() };
+                let room = (col_w - (pr.right() - cx) - 24.0).max(20.0);
+                let t = widgets::fit(painter, &t, &f16, room);
+                jtext::draw(painter, pos2(pr.right() + 10.0, y + ICON_B / 2.0), Align2::LEFT_CENTER, &t, &f16, p.ink);
+            }
+            y += ICON_B + BAR_ROW_GAP;
+        }
+        bottom = bottom.max(y);
+    }
+    if draw {
+        // the divider between the two sides, as in a set's bar
+        let dx = r.left() + 15.0 + col_w - 1.0;
+        painter.rect_filled(Rect::from_min_max(pos2(dx, r.top() + 12.0), pos2(dx + 2.0, bottom - 6.0)), 0.0, p.gold.gamma_multiply(0.6));
+    }
+    bottom - r.top() + 6.0
 }
 
 /// A bar opened under a card (a set's, a key's) drawn as one with it: the bar, gold frames around both (3 px), a joint
