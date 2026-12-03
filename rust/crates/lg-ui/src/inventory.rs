@@ -1738,13 +1738,8 @@ impl InventoryView {
             })
         };
         let living: HashMap<i32, bool> = app.characters.living().iter().map(|l| (l.char_id, l.seasonal)).collect();
-        let mut copies = app.holdings.copies_of(&living, is_key);
-        if self.upe_char != 0 {
-            for v in copies.values_mut() {
-                v.retain(|h| h.char_id == self.upe_char);
-            }
-            copies.retain(|_, v| !v.is_empty());
-        }
+        // all of them, whichever character is in focus
+        let copies = app.holdings.copies_of(&living, is_key);
         let name = |id: i32| data.items.item(id).map_or(format!("Item {id}"), |i| i.name.clone());
         // per side: each key with that side's copies (a place whose side is not known counts as regular)
         let side_of = |seasonal: bool| {
@@ -1756,7 +1751,37 @@ impl InventoryView {
             keys.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(name(a.0).cmp(&name(b.0))));
             keys
         };
-        let groups = [("Seasonal", side_of(true)), ("Regular", side_of(false))];
+        // a row each: the incantations, the runes, the vials (both sides), then the keys by side
+        let kind = |id: i32| {
+            let n = name(id).to_lowercase();
+            if n.ends_with("incantation") {
+                0
+            } else if n.ends_with(" rune") {
+                1
+            } else if n.starts_with("vial of") {
+                2
+            } else {
+                3
+            }
+        };
+        let of_kind = |k: usize, side: Option<bool>| -> Vec<(i32, Vec<lg_app::loadout::Held>)> {
+            match side {
+                Some(seasonal) => side_of(seasonal).into_iter().filter(|(id, _)| kind(*id) == k).collect(),
+                None => {
+                    let mut all: Vec<(i32, Vec<lg_app::loadout::Held>)> =
+                        copies.iter().filter(|(id, _)| kind(**id) == k).map(|(id, h)| (*id, h.clone())).collect();
+                    all.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(name(a.0).cmp(&name(b.0))));
+                    all
+                }
+            }
+        };
+        let groups = [
+            ("Incantations", of_kind(0, None)),
+            ("Runes", of_kind(1, None)),
+            ("Vials", of_kind(2, None)),
+            ("Seasonal keys", of_kind(3, Some(true))),
+            ("Regular keys", of_kind(3, Some(false))),
+        ];
         let selected = self.key_selected;
         let selected_seasonal = self.key_seasonal;
         let mut pick: Option<Option<i32>> = None;
@@ -1768,11 +1793,7 @@ impl InventoryView {
         let (main, side) = widgets::side_split(ui, c.p, c.props, "keys", body, 280.0, 220.0, 200.0, Some((base, CARD_MIN_WIDTH + GAP)));
         let cols = (((main.width() - base + 0.001) / (CARD_MIN_WIDTH + GAP)).floor()).max(1.0) as usize;
         let icons = &mut *c.icons;
-        let title = if self.upe_char != 0 {
-            app.characters.get(self.upe_char).map_or("Pops".to_string(), |ch| format!("Pops · {}", ch.class_name))
-        } else {
-            "Pops".to_string()
-        };
+        let title = "Pops".to_string();
         widgets::section(
             ui,
             &p,
@@ -1879,12 +1900,12 @@ impl InventoryView {
                                     } else {
                                         format!("{}: click for what it opens", name(*id))
                                     });
-                                let on = selected == Some(*id) && selected_seasonal == (*label == "Seasonal");
+                                let on = selected == Some(*id) && selected_seasonal == (label.starts_with("Seasonal"));
                                 if on || resp.hovered() {
                                     painter.rect_stroke(cr, 0.0, Stroke::new(2.0, p.gold), StrokeKind::Inside);
                                 }
                                 if resp.clicked() {
-                                    let here = *label == "Seasonal";
+                                    let here = label.starts_with("Seasonal");
                                     pick = Some(if on { None } else { Some(*id) });
                                     pick_seasonal = here;
                                 }
@@ -1897,7 +1918,7 @@ impl InventoryView {
                                 if mystery_keys(data, *id).is_none() {
                                     continue;
                                 }
-                                let open = selected == Some(*id) && selected_seasonal == (*label == "Seasonal");
+                                let open = selected == Some(*id) && selected_seasonal == (label.starts_with("Seasonal"));
                                 let t = ui.ctx().animate_bool_with_time(ui.scope_id().with(("key-bar", *id, *label)), open, 0.22);
                                 if t > 0.0 && bar.is_none_or(|b| t > b.2) {
                                     bar = Some((k, *id, t));
@@ -1933,12 +1954,8 @@ impl InventoryView {
         let painter = ui.painter().clone();
         let lh = jtext::height(&painter, &text(18.0));
         let head = widgets::section_head_height(&painter);
-        let rows: Vec<(String, usize)> = groups
-            .iter()
-            .flat_map(|(label, keys)| {
-                [(format!("{label} pops"), keys.iter().map(|(_, h)| h.len()).sum()), (format!("{label} kinds"), keys.len())]
-            })
-            .collect();
+        let rows: Vec<(String, usize)> =
+            groups.iter().flat_map(|(label, keys)| [(label.to_string(), keys.iter().map(|(_, h)| h.len()).sum::<usize>())]).collect();
         let sum = Rect::from_min_size(side.min, vec2(side.width(), head + 2.0 + 16.0 + rows.len() as f32 * (lh + 2.0)));
         widgets::section(
             ui,
