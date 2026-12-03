@@ -903,6 +903,11 @@ fn main() {
                         {
                             win.game_modes.colour = g;
                         }
+                        // ":own:<hue>": a colour of your own
+                        if let Some(h) = rest.strip_prefix(":own:").and_then(|h| h.parse::<f32>().ok()) {
+                            win.game_modes.colour = lg_gamedata::colours::GROUPS.len();
+                            win.game_modes.own_hue = h;
+                        }
                     }
                     // "pop:<ms>": the account bubble's opening, held at that many ms after the click
                     if let Some(ms) = tab.strip_prefix("pop:").and_then(|m| m.parse::<f32>().ok()) {

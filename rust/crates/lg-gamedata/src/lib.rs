@@ -160,6 +160,8 @@ pub struct GameData {
     /// Each untiered item's colours, as reviewed (see `colour_table`) or, for items added since, from its picture (the
     /// C-UPE game mode).
     pub ut_colours: HashMap<i32, Vec<colours::Colour>>,
+    /// Each untiered item's hues (per colour among its pixels, degrees), for picking items near a colour of your own.
+    pub ut_hues: HashMap<i32, Vec<(colours::Colour, f32)>>,
     /// What went wrong while reading, for the log.
     pub problems: Vec<String>,
 }
@@ -231,6 +233,12 @@ impl GameData {
             }
         }
         let mut sprites = sprites::Sprites::new(assets);
+        let all: Vec<(i32, i32)> = d.items.items.values().filter(|i| colours::counts(i)).map(|i| (i.id, i.slot_type)).collect();
+        for (id, slot) in all {
+            if let Some(im) = sprites.object(&d, id) {
+                d.ut_hues.insert(id, colours::hues(&im, slot));
+            }
+        }
         let new: Vec<(i32, i32)> = d
             .items
             .items

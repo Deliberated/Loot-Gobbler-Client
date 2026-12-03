@@ -232,6 +232,78 @@ pub fn of(img: &Image, slot_type: i32) -> Option<Colour> {
     judge(img, slot_type).map(|j| j.colour)
 }
 
+impl Colour {
+    /// Where the colour stands on the colour wheel (degrees; None for white and black).
+    pub fn hue(self) -> Option<f32> {
+        Some(match self {
+            Colour::Red => 0.0,
+            Colour::Orange => 26.0,
+            Colour::Yellow => 55.0,
+            Colour::Green => 115.0,
+            Colour::Cyan => 180.0,
+            Colour::Blue => 228.0,
+            Colour::Purple => 272.0,
+            Colour::Pink => 318.0,
+            Colour::White | Colour::Black => return None,
+        })
+    }
+}
+
+/// Whether an item of these colours (as reviewed) and hues (as measured) is near a colour of your own: one of its
+/// colours within `within` degrees of `hue` (a colour without measured pixels at its usual place on the wheel).
+pub fn near_hue(colours: &[Colour], hues: &[(Colour, f32)], hue: f32, within: f32) -> bool {
+    colours.iter().any(|c| {
+        let at = hues.iter().find(|(k, _)| k == c).map(|(_, h)| *h).or(c.hue());
+        at.is_some_and(|h| hue_gap(h, hue) <= within)
+    })
+}
+
+/// How far apart two hues are around the wheel (0..180 degrees).
+pub fn hue_gap(a: f32, b: f32) -> f32 {
+    let d = (a - b).rem_euclid(360.0);
+    d.min(360.0 - d)
+}
+
+/// The hues an item shows: for each colour among its pixels (as [`judge`] counts them, brown as orange), the average
+/// hue of those pixels, if it is a fair share (a fifth of the strongest colour's) of them.
+pub fn hues(img: &Image, slot_type: i32) -> Vec<(Colour, f32)> {
+    let blade = [SLOT_SWORD, SLOT_DAGGER, SLOT_KATANA].contains(&slot_type);
+    let (w, h) = (img.w as usize, img.h as usize);
+    // per colour: weight, and the weighted sum of the hue as a point on the circle
+    let mut acc: Vec<(Colour, f32, f32, f32)> = Vec::new();
+    for (i, px) in img.rgba.as_chunks::<4>().0.iter().enumerate() {
+        if px[3] < 128 {
+            continue;
+        }
+        let (hh, s, v) = hsv(px[0], px[1], px[2]);
+        if v < 0.2 || s < 0.4 || (v < 0.35 && s < 0.55) {
+            continue;
+        }
+        if blade && w > 1 && h > 1 {
+            let (x, y) = (i % w, i / w);
+            if ((x + (h - 1 - y)) as f32 / (w + h - 2) as f32) < 0.5 {
+                continue;
+            }
+        }
+        let c = match family(hh, v) {
+            Fam::C(c) => c,
+            Fam::Brown | Fam::Grey => Colour::Orange,
+        };
+        let wgt = 0.4 + s * s * v;
+        let a = hh * std::f32::consts::TAU;
+        match acc.iter_mut().find(|x| x.0 == c) {
+            Some(x) => {
+                x.1 += wgt;
+                x.2 += wgt * a.cos();
+                x.3 += wgt * a.sin();
+            }
+            None => acc.push((c, wgt, wgt * a.cos(), wgt * a.sin())),
+        }
+    }
+    let top = acc.iter().map(|x| x.1).fold(0.0, f32::max);
+    acc.into_iter().filter(|x| x.1 >= top * 0.2).map(|(c, _, cx, sy)| (c, sy.atan2(cx).to_degrees().rem_euclid(360.0))).collect()
+}
+
 /// [`of`] with how sure it is.
 pub fn judge(img: &Image, slot_type: i32) -> Option<Judged> {
     let blade = [SLOT_SWORD, SLOT_DAGGER, SLOT_KATANA].contains(&slot_type);
