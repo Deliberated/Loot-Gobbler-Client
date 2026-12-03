@@ -203,3 +203,36 @@ fn tips_show_alone() {
     }
     assert!(h.query_by_label("Alone tip").is_some(), "the tip does not show");
 }
+
+#[test]
+fn the_loot_scope_switch_reaches_every_stop() {
+    let app = Box::leak(Box::new(lg_app::App::new(lg_world::World::new(lg_gamedata::GameData::default()), 0)));
+    let mut win = Window::new(std::path::Path::new("/nonexistent"), lg_app::properties::Properties::in_memory("lootScope=regular\n"));
+    win.open("Profile");
+    win.account.preview(Some(0), None, false);
+    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1500.0, 1000.0)).with_pixels_per_point(1.0).build_ui_state(
+        |ui, win: &mut Window| {
+            let mut all = ui.new_child(egui::UiBuilder::new().max_rect(ui.ctx().content_rect()));
+            win.show(&mut all, app, 0);
+        },
+        win,
+    );
+    h.run_steps(120);
+    let _ = h.state_mut().take_asks();
+    for (x, want) in [(290.0, "seasonal"), (340.0, "both"), (315.0, "regular"), (290.0, "seasonal")] {
+        click(&mut h, Pos2::new(x, 240.0));
+        h.run_steps(30);
+        let _ = h.state_mut().take_asks();
+        assert_eq!(h.state().props.get("lootScope"), Some(want), "clicked at {x}");
+    }
+    // closed (a click beside it) and opened again: the switch still takes clicks
+    click(&mut h, Pos2::new(900.0, 600.0));
+    h.run_steps(60);
+    assert!(!h.state().account.open);
+    h.state_mut().account.open = true;
+    h.run_steps(60);
+    click(&mut h, Pos2::new(340.0, 240.0));
+    h.run_steps(30);
+    let _ = h.state_mut().take_asks();
+    assert_eq!(h.state().props.get("lootScope"), Some("both"), "after opening again");
+}

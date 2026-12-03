@@ -659,7 +659,7 @@ impl Window {
         // the account icon: the character the account bar shows
         self.shell.account_icon = crate::account::shown_char(app, &self.props, now).and_then(|ch| {
             let skin = if ch.skin > 0 { ch.skin } else { ch.class_type };
-            self.icons.skin(ui.ctx(), data, skin, ch.tex1, ch.tex2, 60).map(|t| t.id())
+            self.icons.skin(ui.ctx(), data, skin, ch.tex1, ch.tex2, 40).map(|t| t.id())
         });
         self.shell.account_open = self.account.open;
         // the seasons the missions show, kept (the account bar's season list)

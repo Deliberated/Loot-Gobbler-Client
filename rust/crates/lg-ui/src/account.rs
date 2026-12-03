@@ -19,8 +19,25 @@ pub const CHAR_KEY: &str = "accountChar";
 /// The seasons seen in the missions, kept: "number|end (unix s)|name~name|start (ms, 0 unknown)" per season, ";"
 /// between them.
 pub const SEASONS_KEY: &str = "seasonsSeen";
+/// The bar's boxes left open: "loot", "accounts", "settings", "," between them (none saved yet: LOOT open).
+pub const BOXES_KEY: &str = "accountBoxes";
+const BOXES: [&str; 3] = ["loot", "accounts", "settings"];
 
-const SCOPES: [(&str, &str); 3] = [("seasonal", "Seasonal"), ("regular", "Non-seasonal"), ("both", "Both")];
+/// An account's own copy of a loot setting (scope, season, character): `<key>.<account>`; the plain key (from before
+/// accounts had their own) is the fallback. Without a name yet: the plain key.
+pub fn own_key(app: &lg_app::App, key: &str) -> String {
+    match app.account().trim().to_lowercase() {
+        a if a.is_empty() => key.to_string(),
+        a => format!("{key}.{a}"),
+    }
+}
+
+/// A loot setting of the account shown (see [`own_key`]).
+pub fn own<'a>(app: &lg_app::App, props: &'a lg_app::properties::Properties, key: &str) -> Option<&'a str> {
+    props.get(&own_key(app, key)).or_else(|| props.get(key))
+}
+
+const SCOPES: [(&str, &str); 3] = [("seasonal", "Seasonal"), ("regular", "Regular"), ("both", "Both")];
 /// The bar's width and how long it takes to slide (and a box to open).
 pub const W: f32 = 380.0;
 const SLIDE_S: f32 = 0.22;
@@ -126,13 +143,13 @@ pub fn to_keep(app: &lg_app::App, props: &lg_app::properties::Properties) -> Opt
 /// lets everything through). A season runs from the end of the one before it (or the start the server gives the
 /// season running) to its own end; with neither known, from the beginning.
 pub fn loot_filter(app: &lg_app::App, props: &lg_app::properties::Properties) -> (lg_app::collection::LootFilter, String) {
-    let seasonal = match props.get(SCOPE_KEY) {
+    let seasonal = match own(app, props, SCOPE_KEY) {
         Some("seasonal") => Some(true),
         Some("regular") => Some(false),
         _ => None,
     };
     let list = seasons(app, props);
-    let pick = match props.get(SEASON_KEY).unwrap_or("all") {
+    let pick = match own(app, props, SEASON_KEY).unwrap_or("all") {
         "all" => None,
         "latest" => (!list.is_empty()).then_some(0),
         n => list.iter().position(|s| s.number.to_string() == n),
@@ -147,7 +164,7 @@ pub fn loot_filter(app: &lg_app::App, props: &lg_app::properties::Properties) ->
     }
     match seasonal {
         Some(true) => words.push("seasonal".into()),
-        Some(false) => words.push("non-seasonal".into()),
+        Some(false) => words.push("regular".into()),
         None => {}
     }
     (lg_app::collection::LootFilter { seasonal, from, to }, words.join(" · "))
@@ -155,8 +172,7 @@ pub fn loot_filter(app: &lg_app::App, props: &lg_app::properties::Properties) ->
 
 /// The character the bar shows: the one picked, else the one played most (alive), else any alive.
 pub fn shown_char<'a>(app: &'a lg_app::App, props: &lg_app::properties::Properties, now: i64) -> Option<&'a lg_app::characters::Char> {
-    props
-        .get(CHAR_KEY)
+    own(app, props, CHAR_KEY)
         .and_then(|v| v.trim().parse::<i32>().ok())
         .and_then(|id| app.characters.get(id))
         .filter(|c| c.alive)
@@ -164,7 +180,7 @@ pub fn shown_char<'a>(app: &'a lg_app::App, props: &lg_app::properties::Properti
         .or_else(|| app.characters.all().find(|c| c.alive))
 }
 
-/// The bar's state: open, the box open at the top (0 loot, 1 accounts, 2 settings), the settings section open in
+/// The bar's state: open, a box forced open for a picture (0 loot, 1 accounts, 2 settings; None: as saved), the settings section open in
 /// Settings, the character picker and the season list open; each box's last height (to open to).
 #[derive(Default)]
 pub struct AccountBar {
@@ -315,7 +331,7 @@ impl AccountBar {
                     pp.image(t.id(), r.shrink(4.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
                 }
                 if hit.clicked() {
-                    c.asks.push(crate::window::Ask::Set(CHAR_KEY.into(), lc.char_id.to_string()));
+                    c.asks.push(crate::window::Ask::Set(own_key(c.app, CHAR_KEY), lc.char_id.to_string()));
                     self.picking = false;
                 }
             }
@@ -324,15 +340,28 @@ impl AccountBar {
             }
             y += h + 8.0;
         }
-        // the boxes, at most one open
+        // the boxes
         let names = ["LOOT", "ACCOUNTS", "SETTINGS"];
         for (k, title) in names.iter().enumerate() {
             let note = if k == 1 { accounts(app, c.props).len().to_string() } else { String::new() };
-            let open = self.section == Some(k);
+            // each box opens and closes on its own, as left (kept in the settings)
+            let open = match self.section {
+                Some(s) => s == k,
+                None => c.props.get(BOXES_KEY).unwrap_or("loot").split(',').any(|b| b == BOXES[k]),
+            };
             let (clicked, body_top, t) = self.head(ui, &p, pos2(x, y), bw, title, &note, open, true);
             if clicked {
-                self.section = if open { None } else { Some(k) };
-                self.seasons_open = false;
+                self.section = None;
+                let now: Vec<&str> = BOXES
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, b)| if *i == k { !open } else { c.props.get(BOXES_KEY).unwrap_or("loot").split(',').any(|x| x == **b) })
+                    .map(|(_, b)| *b)
+                    .collect();
+                c.asks.push(crate::window::Ask::Set(BOXES_KEY.into(), now.join(",")));
+                if k == 0 {
+                    self.seasons_open = false;
+                }
             }
             let key = title.to_string();
             let full = self.heights.get(&key).copied().unwrap_or(0.0);
@@ -398,15 +427,15 @@ impl AccountBar {
         let painter = ui.painter().clone();
         let f = text(20.0);
         let mut y = at.y + 22.0;
-        let scope = c.props.get(SCOPE_KEY).and_then(|v| SCOPES.iter().position(|s| s.0 == v)).unwrap_or(2);
+        let scope = own(c.app, c.props, SCOPE_KEY).and_then(|v| SCOPES.iter().position(|s| s.0 == v)).unwrap_or(2);
         jtext::draw(&painter, pos2(at.x + 12.0, y), Align2::LEFT_CENTER, &format!("Scope: {}", SCOPES[scope].1), &f, p.ink);
         if let Some(n) = switch(ui, &p, pos2(at.x + w - 12.0, y), scope) {
-            c.asks.push(crate::window::Ask::Set(SCOPE_KEY.into(), SCOPES[n].0.into()));
+            c.asks.push(crate::window::Ask::Set(own_key(c.app, SCOPE_KEY), SCOPES[n].0.into()));
         }
         y += 42.0;
         // the season: All, the newest (latest: it follows a new season), the others
         let seasons = seasons(c.app, c.props);
-        let saved = c.props.get(SEASON_KEY).unwrap_or("all");
+        let saved = own(c.app, c.props, SEASON_KEY).unwrap_or("all");
         let label = |s: &Season, latest: bool| format!("Season {}{}", s.number, if latest { " (latest)" } else { "" });
         let shown = match saved {
             "latest" => seasons.first().map_or("All".to_string(), |s| label(s, true)),
@@ -474,7 +503,7 @@ impl AccountBar {
                     jtext::draw(&lp, pos2(rr.right() - 8.0, rr.center().y), Align2::RIGHT_CENTER, &n, &text(14.0), fixed::MUTED);
                 }
                 if hit.clicked() {
-                    c.asks.push(crate::window::Ask::Set(SEASON_KEY.into(), value.clone()));
+                    c.asks.push(crate::window::Ask::Set(own_key(c.app, SEASON_KEY), value.clone()));
                     self.seasons_open = false;
                 }
                 ry += 32.0;
@@ -641,7 +670,9 @@ fn switch(ui: &Ui, p: &Palette, right: egui::Pos2, stop: usize) -> Option<usize>
     for s in stops {
         painter.circle_filled(pos2(s, r.center().y), 2.0, Color32::from_rgb(0x6E, 0x5C, 0x28));
     }
-    let kx = ui.ctx().animate_value_with_time(ui.scope_id().with("scope-knob"), stops[stop.min(2)], 0.15);
+    // the stop glided to, not a place on screen: the bar sliding in moves the track, and the knob with it
+    let at = ui.ctx().animate_value_with_time(ui.scope_id().with("scope-knob"), stop.min(2) as f32, 0.15);
+    let kx = stops[0] + (stops[2] - stops[0]) * at / 2.0;
     painter.circle(
         pos2(kx, r.center().y),
         10.0,
