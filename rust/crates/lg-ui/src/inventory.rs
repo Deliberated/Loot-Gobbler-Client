@@ -2552,9 +2552,18 @@ impl InventoryView {
                             && selected
                             && let Some(shiny) = st_row
                         {
-                            let ry = if shiny { ty + TILE + 6.0 } else { ty };
-                            let row = Rect::from_min_size(pos2(tx, ry), vec2(4.0 * TILE + 3.0 * 6.0, TILE)).expand(3.0);
-                            painter.rect_stroke(row, 3.0, Stroke::new(2.5, if shiny { SHINY } else { p.gold_hover }), StrokeKind::Outside);
+                            // highlighted as the ST page does its piece: a strong frame, the other version dimmed
+                            let row_of = |sh: bool| {
+                                let ry = if sh { ty + TILE + 6.0 } else { ty };
+                                Rect::from_min_size(pos2(tx, ry), vec2(4.0 * TILE + 3.0 * 6.0, TILE))
+                            };
+                            painter.rect_filled(row_of(!shiny).expand(2.0), 0.0, Color32::from_black_alpha(150));
+                            painter.rect_stroke(
+                                row_of(shiny).expand(3.0),
+                                0.0,
+                                Stroke::new(3.0, if shiny { SHINY } else { p.gold_hover }),
+                                StrokeKind::Outside,
+                            );
                         }
                         let token = token_of(s);
                         // the set: its name, its bonus, and the token the forge crafts its pieces from
