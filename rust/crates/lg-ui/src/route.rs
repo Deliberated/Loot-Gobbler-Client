@@ -188,8 +188,11 @@ fn bundle_box(
     i: usize,
     n: &lg_app::quest_graph::Node,
     now: bool,
+    only: Option<&[String]>,
 ) {
     let edge = if now { p.gold } else { p.line };
+    // a fame bonus hovered: the dungeons that do not count for it darkened
+    let off = |d: &str| only.is_some_and(|o| !o.contains(&lg_app::fame_bonus::plain(d)));
     let runs_f = crate::theme::head(15.0);
     let small = text(13.0);
     let rating = |d: &str| data.difficulty.get(d).copied();
@@ -208,8 +211,16 @@ fn bundle_box(
             for (k, (d, runs)) in list.iter().enumerate() {
                 let (col, row) = ((k % PER_ROW) as f32, (k / PER_ROW) as f32);
                 let c = pos2(r.left() + 8.0 + CELL * (col + 0.5), r.top() + 8.0 + PORTAL / 2.0 + row * TRAY_ROW);
-                portal_at(ui, painter, data, icons, d, c, PORTAL, Color32::WHITE);
-                jtext::draw(painter, pos2(c.x, c.y + PORTAL / 2.0 + 13.0), Align2::CENTER_CENTER, &format!("×{runs}"), &runs_f, p.gold);
+                let dark = off(d);
+                portal_at(ui, painter, data, icons, d, c, PORTAL, if dark { Color32::from_gray(60) } else { Color32::WHITE });
+                jtext::draw(
+                    painter,
+                    pos2(c.x, c.y + PORTAL / 2.0 + 13.0),
+                    Align2::CENTER_CENTER,
+                    &format!("×{runs}"),
+                    &runs_f,
+                    if dark { fixed::MUTED.gamma_multiply(0.5) } else { p.gold },
+                );
                 let cell = Rect::from_center_size(c, vec2(CELL, PORTAL));
                 widgets::tip(ui, cell, ("route-portal", i, k), &format!("{d}{}\n{}", diff_text(d), tip_name));
             }
@@ -236,8 +247,15 @@ fn bundle_box(
                 let resp = ui
                     .interact(cell, ui.scope_id().with(("route-pick", i, k)), Sense::click())
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
-                let tint = if taken || resp.hovered() { Color32::WHITE } else { Color32::from_gray(115) };
-                if picked.contains(d) {
+                let dark = off(d);
+                let tint = if dark {
+                    Color32::from_gray(60)
+                } else if taken || resp.hovered() {
+                    Color32::WHITE
+                } else {
+                    Color32::from_gray(115)
+                };
+                if picked.contains(d) && !dark {
                     painter.rect_stroke(cell.expand(1.0), 5.0, Stroke::new(1.5, p.gold), StrokeKind::Inside);
                 }
                 portal_at(ui, painter, data, icons, d, c, PORTAL, tint);
@@ -1029,6 +1047,12 @@ fn flow_new(
         (Some(gi), None) if v >= first_goal => v == first_goal + gi,
         (Some(gi), None) => reaches[v].contains(&g.goals[gi].0),
     };
+    // a fame bonus hovered: its set's dungeons (the others in the boxes leading to it are darkened)
+    let bonus_only: Option<Vec<String>> = hovered.filter(|_| now_hovered.is_none()).and_then(|gi| {
+        let name = g.goals[gi].0.strip_prefix("bonus:")?;
+        let set = lg_app::fame_bonus::SETS.iter().find(|s| s.name == name)?;
+        Some(set.dungeons.iter().map(|(d, _)| lg_app::fame_bonus::plain(d)).collect())
+    });
     let lit_edge = |k: usize| {
         if now_hovered.is_some() { ahead_edges[k] } else { lit_node(fg.edges[k].from) && lit_node(fg.edges[k].to) }
     };
@@ -1088,7 +1112,21 @@ fn flow_new(
     jtext::draw(&painter, pos2(origin.x, area.top()), Align2::LEFT_TOP, "NOW", &crate::theme::head(14.0), fixed::GREEN);
     let mut untrack = None;
     for (i, n) in g.nodes.iter().enumerate() {
-        bundle_box(ui, &painter, p, data, icons, pool, choices_value, rect_of(layout.nodes[i]), i, n, base[n.level] + n.sub as u32 == 0);
+        let only = if lit_node(i) { bonus_only.as_deref() } else { None };
+        bundle_box(
+            ui,
+            &painter,
+            p,
+            data,
+            icons,
+            pool,
+            choices_value,
+            rect_of(layout.nodes[i]),
+            i,
+            n,
+            base[n.level] + n.sub as u32 == 0,
+            only,
+        );
         if !lit_node(i) {
             veil(rect_of(layout.nodes[i]));
         }
