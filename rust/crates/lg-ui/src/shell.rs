@@ -385,8 +385,8 @@ impl Shell {
         // as under the tabs)
         let c = pos2(slot.center().x, slot.bottom() - 23.0);
         painter.circle_stroke(c, 22.0, Stroke::new(2.0, if acc.hovered() { p.gold_hover } else { p.gold }));
-        // a golden mist over the frame, behind the character (as the quests' done bars glow): stacked discs, at d px
-        // from the middle the light of `light(d)`; kept in the icon's own square (not over the line under it)
+        // the frame at the back; a golden mist over it (as the quests' done bars glow), then the character: stacked
+        // discs, at d px from the middle the light of `light(d)`; kept in the icon's own square (not over the line)
         let light = |d: f32| 0.75 / (1.0 + ((d - 20.0) / 5.0 * 1.702).exp());
         let mist = painter.with_clip_rect(slot.intersect(painter.clip_rect()));
         const REACH: i32 = 32;
@@ -395,22 +395,13 @@ impl Shell {
             mist.circle_filled(c, r as f32, Color32::from_rgba_unmultiplied(255, 200, 40, (a * 255.0).round() as u8));
         }
         if let Some(t) = self.account_icon {
-            // drawn as a disc inside the frame (a skin filling its square loses only its corners)
-            let (size, inner) = (40.0, 21.0);
-            let mut mesh = egui::Mesh::with_texture(t);
-            let uv = |q: Pos2| pos2(0.5 + (q.x - c.x) / size, 0.5 + (q.y - c.y) / size);
-            mesh.colored_vertex(c, Color32::WHITE);
-            mesh.vertices[0].uv = uv(c);
-            const STEPS: u32 = 48;
-            for k in 0..=STEPS {
-                let a = k as f32 / STEPS as f32 * std::f32::consts::TAU;
-                let q = c + vec2(a.cos(), a.sin()) * inner;
-                mesh.vertices.push(egui::epaint::Vertex { pos: q, uv: uv(q), color: Color32::WHITE });
-                if k > 0 {
-                    mesh.add_triangle(0, k, k + 1);
-                }
-            }
-            painter.add(mesh);
+            // over the frame and the mist, whole
+            painter.image(
+                t,
+                Rect::from_center_size(c, vec2(40.0, 40.0)),
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
         }
         if acc.clicked() {
             self.clicked_account = true;
