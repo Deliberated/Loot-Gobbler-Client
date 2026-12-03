@@ -400,7 +400,8 @@ fn day_summary(
         match icon {
             Some((t, size, ench)) => {
                 if let Some(t) = t {
-                    let ir = Rect::from_min_size(pos2(cx - size / 2.0, y + (top_h - size) / 2.0), vec2(size, size));
+                    // standing on its number, as low as the captions beside it
+                    let ir = Rect::from_min_size(pos2(cx - size / 2.0, y + top_h - size + 2.0), vec2(size, size));
                     painter.image(t.id(), ir, uv(), Color32::WHITE);
                     enchant_badge(painter, rarity, ir.right_bottom() - vec2(1.0, 1.0), ench, 6.0);
                 }
