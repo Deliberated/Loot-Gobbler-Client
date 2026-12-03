@@ -43,9 +43,9 @@ pub const W: f32 = 380.0;
 pub const SLIDE_S: f32 = 0.22;
 /// Opening: the bar's edge first presses slowly into the account bubble (`PRESS_S`, up to `PRESS_TO` px from the
 /// window's left), then, the bubble popped, slides the rest of the way (`BAR_OPEN_S` in all).
-pub const PRESS_S: f32 = 0.14;
+pub const PRESS_S: f32 = 0.20;
 pub const PRESS_TO: f32 = 24.0;
-pub const BAR_OPEN_S: f32 = 0.30;
+pub const BAR_OPEN_S: f32 = 0.48;
 
 /// Where the opening bar's right edge is, `e` s after the click (px from the window's left).
 pub fn press_edge(e: f32) -> f32 {
@@ -54,7 +54,7 @@ pub fn press_edge(e: f32) -> f32 {
         PRESS_TO * u * u * (3.0 - 2.0 * u)
     } else {
         let v = ((e - PRESS_S) / (BAR_OPEN_S - PRESS_S)).clamp(0.0, 1.0);
-        PRESS_TO + (W - PRESS_TO) * (1.0 - (1.0 - v).powi(3))
+        PRESS_TO + (W - PRESS_TO) * v * v * (3.0 - 2.0 * v)
     }
 }
 const OPEN_S: f32 = 0.22;
