@@ -200,20 +200,16 @@ fn arrow(painter: &egui::Painter, at: egui::Pos2, up: bool) {
     painter.add(egui::Shape::closed_line(pts, Stroke::new(1.0, dark)));
 }
 
+/// The settings' sections, in their order (the Settings tab shows them all, the account bar one at a time).
+pub const SECTIONS: [&str; 8] =
+    ["Sound & Pings", "Startup Sound", "Item Sounds", "Ping Lists", "Loot Filter", "Theme", "Logging", "Newcomer's Guide"];
+
 pub fn show(ui: &mut Ui, c: &mut Ctx) {
     let p = *c.p;
     let props = c.props;
     let data = c.app.world.data();
     let icons = &mut *c.icons;
     let asks = &mut *c.asks;
-    // a setting saved, and the sound it is about played, as Java does on every click (it plays the new choice)
-    let set = |asks: &mut Vec<crate::window::Ask>, k: &str, v: &str| {
-        asks.push(crate::window::Ask::Set(k.to_string(), v.to_string()));
-        if let Some(sound) = preview(k, v) {
-            asks.push(crate::window::Ask::Play(sound));
-        }
-    };
-    let f = text(18.0);
     let all = ui.max_rect();
     let zones = std::cell::RefCell::new(Vec::<Zone>::new());
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(all));
@@ -222,455 +218,462 @@ pub fn show(ui: &mut Ui, c: &mut Ctx) {
         let x0 = top.x + 8.0;
         let w = ui.available_width() - 16.0;
         let mut y = top.y + 8.0;
-        let fh = jtext::height(ui.painter(), &f);
-        let ctx = ui.ctx().clone();
-        let row_h = 36.0 + 8.0;
-        // a row of text: FlowLayout's 6 px in and 4 above and below
-        let hint = |painter: &egui::Painter, x: f32, y: f32, t: &str| {
-            jtext::draw(painter, pos2(x + 6.0, y + 4.0), Align2::LEFT_TOP, t, &f, p.ink);
-            fh + 8.0
-        };
-        let grid_rows = |painter: &egui::Painter,
-                         x: f32,
-                         y: f32,
-                         w: f32,
-                         items: &[(String, bool, Option<i32>, &str)],
-                         icons: &mut crate::icons::Icons|
-         -> f32 {
-            let cw = ((w - 12.0 - 2.0 * 24.0) / 3.0).floor();
-            let ch = 26.0;
-            for (i, (label, on, bag, key)) in items.iter().enumerate() {
-                let cx = x + 6.0 + (i % 3) as f32 * (cw + 24.0);
-                let cy = y + 4.0 + (i / 3) as f32 * (ch + 4.0) + ch / 2.0;
-                zones.borrow_mut().push(Zone::Set(
-                    Rect::from_min_size(pos2(cx, cy - ch / 2.0), vec2(cw, ch)),
-                    key.to_string(),
-                    (!on).to_string(),
-                ));
-                match bag {
-                    None => {
-                        check(painter, &p, cx, cy, label, *on);
-                    }
-                    Some(id) => {
-                        let r = check(painter, &p, cx + 2.0, cy, "", *on);
-                        let ix = r.right() + 2.0 + 6.0;
-                        if let Some(t) = icons.object(&ctx, data, *id, 22) {
-                            painter.image(
-                                t.id(),
-                                Rect::from_min_size(pos2(ix, cy - 11.0), vec2(22.0, 22.0)),
-                                crate::detail::uv(),
-                                Color32::WHITE,
-                            );
-                        }
-                        jtext::draw(painter, pos2(ix + 22.0 + 6.0, cy), Align2::LEFT_CENTER, label, &f, p.ink);
+        for name in SECTIONS {
+            let y0 = y;
+            y += widgets::section_box(
+                ui,
+                &p,
+                pos2(x0, y),
+                w,
+                name,
+                fixed::GOLD,
+                |_, _| {},
+                |ui, r| body(ui, &p, props, data, icons, name, r, &zones),
+            );
+            if name == "Item Sounds" {
+                crate::guide::mark(ui, "settings.itemSounds", Rect::from_min_size(pos2(x0, y0), vec2(w, y - y0)));
+            }
+        }
+        ui.allocate_exact_size(vec2(w + 16.0, y - top.y), egui::Sense::hover());
+        answer(ui, asks, zones.take());
+    });
+}
+
+/// One section's contents (the account bar's settings): drawn from `r`'s top left within its width; its height.
+pub fn section_body(ui: &mut Ui, c: &mut Ctx, name: &str, r: Rect) -> f32 {
+    let p = *c.p;
+    let zones = std::cell::RefCell::new(Vec::<Zone>::new());
+    let h = body(ui, &p, c.props, c.app.world.data(), c.icons, name, r, &zones);
+    answer(ui, c.asks, zones.take());
+    h
+}
+
+/// The clicks on what was painted: settings saved (and the sound a setting is about played, as Java does on every
+/// click), sounds played, things asked.
+fn answer(ui: &Ui, asks: &mut Vec<crate::window::Ask>, zones: Vec<Zone>) {
+    let set = |asks: &mut Vec<crate::window::Ask>, k: &str, v: &str| {
+        asks.push(crate::window::Ask::Set(k.to_string(), v.to_string()));
+        if let Some(sound) = preview(k, v) {
+            asks.push(crate::window::Ask::Play(sound));
+        }
+    };
+    for (k, z) in zones.into_iter().enumerate() {
+        match z {
+            Zone::Now(key, value) => set(asks, &key, &value),
+            Zone::Play(what) => asks.push(crate::window::Ask::Play(what)),
+            Zone::Ask(a) => asks.push(a),
+            Zone::Set(rect, key, value) => {
+                if ui.interact(rect, ui.scope_id().with(("set", k)), egui::Sense::click()).clicked() {
+                    set(asks, &key, &value);
+                }
+            }
+            Zone::SetAll(rect, sets) => {
+                if ui.interact(rect, ui.scope_id().with(("set", k)), egui::Sense::click()).clicked() {
+                    for (key, value) in sets {
+                        set(asks, &key, &value);
                     }
                 }
             }
-            let rows = items.len().div_ceil(3) as f32;
-            4.0 + rows * ch + (rows - 1.0) * 4.0 + 8.0
-        };
-        // Sound & Pings
-        y += widgets::section_box(
-            ui,
-            &p,
-            pos2(x0, y),
-            w,
-            "Sound & Pings",
-            fixed::GOLD,
-            |_, _| {},
-            |ui, r| {
-                let painter = ui.painter().clone();
-                let x = r.left() + 1.0;
-                let mut ty = r.top();
-                let cy = ty + 4.0 + 15.0;
-                let lr = jtext::draw(&painter, pos2(x + 6.0, cy), Align2::LEFT_CENTER, "Volume", &f, p.ink);
-                let vol = props.get("soundVolume").and_then(|v| v.parse::<i32>().ok()).unwrap_or(DEFAULT_VOLUME);
-                let sx = lr.right() + 6.0 + 24.0 + 6.0;
-                slider(&painter, &p, sx, cy, 300.0, vol as f32 / 100.0);
-                zones.borrow_mut().push(Zone::Slider(
-                    Rect::from_min_size(pos2(sx, cy - 15.0), vec2(300.0, 30.0)),
-                    "soundVolume".into(),
-                    sx + 15.0,
-                    sx + 285.0,
-                    0,
-                    100,
-                ));
-                ty += 30.0 + 8.0;
-                let toggles = [
-                    ("PM ping", "chatPing", false),
-                    ("Party ping", "chatPingParty", false),
-                    ("Guild ping", "chatPingGuild", false),
-                    ("White bag", "whiteBagSound", true),
-                    ("Orange bag", "orangeBagSound", true),
-                    ("Red bag", "redBagSound", false),
-                    ("Gold bag", "goldBagSound", false),
-                    ("Egg bag", "eggBagSound", false),
-                    ("Blue bag", "blueBagSound", false),
-                    ("Trade", "tradePing", false),
-                ];
-                let items: Vec<(String, bool, Option<i32>, &str)> =
-                    toggles.iter().map(|(l, k, d)| (l.to_string(), bool_prop(props, k, *d), None, *k)).collect();
-                ty += grid_rows(&painter, x, ty, r.width() + 2.0, &items, icons);
-                ty - r.top() + 2.0
-            },
-        );
-        // Startup Sound
-        y += widgets::section_box(
-            ui,
-            &p,
-            pos2(x0, y),
-            w,
-            "Startup Sound",
-            fixed::GOLD,
-            |_, _| {},
-            |ui, r| {
-                let painter = ui.painter().clone();
-                let x = r.left() + 1.0;
-                let mut ty = r.top();
-                ty += hint(&painter, x, ty, "Played once when Loot Gobbler opens.");
-                let saved = props.get("startupSound").filter(|s| STARTUP_IDS.contains(s)).unwrap_or("goldbag");
-                let sel = STARTUP_IDS.iter().position(|s| *s == saved).unwrap_or(5);
-                if let Some(i) = widgets::segmented(ui, &p, pos2(x + 6.0, ty + 4.0), 36.0, &STARTUP_LABELS, sel, true, &[]) {
-                    zones.borrow_mut().push(Zone::Now("startupSound".into(), STARTUP_IDS[i].into()));
+            Zone::Slider(rect, key, from, to, min, max) => {
+                let resp = ui.interact(rect, ui.scope_id().with(("slider", &key)), egui::Sense::click_and_drag());
+                if (resp.clicked() || resp.drag_stopped())
+                    && let Some(pos) = resp.interact_pointer_pos()
+                {
+                    let f = ((pos.x - from) / (to - from)).clamp(0.0, 1.0);
+                    let v = min + (f * (max - min) as f32).round() as i32;
+                    set(asks, &key, &v.to_string());
                 }
+            }
+        }
+    }
+}
+
+/// Toggle buttons as rows that fit `w` (one row when they do): the clicked one, and the rows' height.
+fn segmented_rows(ui: &Ui, p: &Palette, at: egui::Pos2, w: f32, labels: &[&str], sel: usize) -> (Option<usize>, f32) {
+    let painter = ui.painter();
+    let mut rows: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut start = 0;
+    for i in 1..=labels.len() {
+        if i == labels.len() || widgets::segmented_width(painter, &labels[start..=i], true) > w {
+            rows.push(start..i);
+            start = i;
+        }
+    }
+    let mut clicked = None;
+    for (k, row) in rows.iter().enumerate() {
+        let y = at.y + k as f32 * (36.0 + 6.0);
+        let local = if row.contains(&sel) { sel - row.start } else { usize::MAX };
+        if let Some(i) = widgets::segmented(ui, p, pos2(at.x, y), 36.0, &labels[row.clone()], local, true, &[]) {
+            clicked = Some(row.start + i);
+        }
+    }
+    (clicked, rows.len() as f32 * (36.0 + 6.0) - 6.0)
+}
+
+/// A section's contents from `r`'s top left, within its width (a narrow one, as the account bar's, stacks and wraps
+/// what the tab's wide one puts side by side); its height. The clicks are found as `zones`, answered after.
+#[allow(clippy::too_many_arguments)]
+fn body(
+    ui: &mut Ui,
+    p: &Palette,
+    props: &Properties,
+    data: &lg_gamedata::GameData,
+    icons: &mut crate::icons::Icons,
+    name: &str,
+    r: Rect,
+    zones: &std::cell::RefCell<Vec<Zone>>,
+) -> f32 {
+    let p = *p;
+    let f = text(18.0);
+    let painter = ui.painter().clone();
+    let ctx = ui.ctx().clone();
+    let row_h = 36.0 + 8.0;
+    let x = r.left() + 1.0;
+    let right = r.right() + 1.0;
+    // the width the tab's layout always had (its content and the 1 px beside it)
+    let w = r.width() + 2.0;
+    // a hint: FlowLayout's 6 px in and 4 above and below, wrapped where the room ends
+    let hint =
+        |painter: &egui::Painter, x: f32, y: f32, t: &str| widgets::wrapped(painter, pos2(x + 6.0, y + 2.0), t, &f, w - 12.0, p.ink) + 4.0;
+    // check boxes in up to three columns (as many as fit)
+    let grid_rows = |painter: &egui::Painter,
+                     x: f32,
+                     y: f32,
+                     w: f32,
+                     items: &[(String, bool, Option<i32>, &str)],
+                     icons: &mut crate::icons::Icons|
+     -> f32 {
+        let cols = (((w - 12.0) + 24.0) / (190.0 + 24.0)).floor().clamp(1.0, 3.0) as usize;
+        let cw = ((w - 12.0 - (cols as f32 - 1.0) * 24.0) / cols as f32).floor();
+        let ch = 26.0;
+        for (i, (label, on, bag, key)) in items.iter().enumerate() {
+            let cx = x + 6.0 + (i % cols) as f32 * (cw + 24.0);
+            let cy = y + 4.0 + (i / cols) as f32 * (ch + 4.0) + ch / 2.0;
+            zones.borrow_mut().push(Zone::Set(
+                Rect::from_min_size(pos2(cx, cy - ch / 2.0), vec2(cw, ch)),
+                key.to_string(),
+                (!on).to_string(),
+            ));
+            match bag {
+                None => {
+                    check(painter, &p, cx, cy, label, *on);
+                }
+                Some(id) => {
+                    let r = check(painter, &p, cx + 2.0, cy, "", *on);
+                    let ix = r.right() + 2.0 + 6.0;
+                    if let Some(t) = icons.object(&ctx, data, *id, 22) {
+                        painter.image(
+                            t.id(),
+                            Rect::from_min_size(pos2(ix, cy - 11.0), vec2(22.0, 22.0)),
+                            crate::detail::uv(),
+                            Color32::WHITE,
+                        );
+                    }
+                    jtext::draw(painter, pos2(ix + 22.0 + 6.0, cy), Align2::LEFT_CENTER, label, &f, p.ink);
+                }
+            }
+        }
+        let rows = items.len().div_ceil(cols) as f32;
+        4.0 + rows * ch + (rows - 1.0) * 4.0 + 8.0
+    };
+    let mut ty = r.top();
+    match name {
+        "Sound & Pings" => {
+            let cy = ty + 4.0 + 15.0;
+            let lr = jtext::draw(&painter, pos2(x + 6.0, cy), Align2::LEFT_CENTER, "Volume", &f, p.ink);
+            let vol = props.get("soundVolume").and_then(|v| v.parse::<i32>().ok()).unwrap_or(DEFAULT_VOLUME);
+            let sx = lr.right() + 6.0 + 24.0 + 6.0;
+            let sw = (right - 6.0 - sx).min(300.0);
+            slider(&painter, &p, sx, cy, sw, vol as f32 / 100.0);
+            zones.borrow_mut().push(Zone::Slider(
+                Rect::from_min_size(pos2(sx, cy - 15.0), vec2(sw, 30.0)),
+                "soundVolume".into(),
+                sx + 15.0,
+                sx + sw - 15.0,
+                0,
+                100,
+            ));
+            ty += 30.0 + 8.0;
+            let toggles = [
+                ("PM ping", "chatPing", false),
+                ("Party ping", "chatPingParty", false),
+                ("Guild ping", "chatPingGuild", false),
+                ("White bag", "whiteBagSound", true),
+                ("Orange bag", "orangeBagSound", true),
+                ("Red bag", "redBagSound", false),
+                ("Gold bag", "goldBagSound", false),
+                ("Egg bag", "eggBagSound", false),
+                ("Blue bag", "blueBagSound", false),
+                ("Trade", "tradePing", false),
+            ];
+            let items: Vec<(String, bool, Option<i32>, &str)> =
+                toggles.iter().map(|(l, k, d)| (l.to_string(), bool_prop(props, k, *d), None, *k)).collect();
+            ty += grid_rows(&painter, x, ty, w, &items, icons);
+        }
+        "Startup Sound" => {
+            ty += hint(&painter, x, ty, "Played once when Loot Gobbler opens.");
+            let saved = props.get("startupSound").filter(|s| STARTUP_IDS.contains(s)).unwrap_or("goldbag");
+            let sel = STARTUP_IDS.iter().position(|s| *s == saved).unwrap_or(5);
+            let play_w = 108.0 + 20.0;
+            let one_row = widgets::segmented_width(&painter, &STARTUP_LABELS, true) + play_w <= w - 12.0;
+            let room = if one_row { w - 12.0 } else { w - 12.0 - 0.0 };
+            let (clicked, h) = segmented_rows(ui, &p, pos2(x + 6.0, ty + 4.0), room, &STARTUP_LABELS, sel);
+            if let Some(i) = clicked {
+                zones.borrow_mut().push(Zone::Now("startupSound".into(), STARTUP_IDS[i].into()));
+            }
+            if one_row {
                 let sw = widgets::segmented_width(&painter, &STARTUP_LABELS, true);
                 if button(ui, &p, x + 6.0 + sw + 6.0 + 8.0 + 6.0, ty + 4.0 + 18.0, "Play").1 {
                     zones.borrow_mut().push(Zone::Play(format!("startup:{saved}")));
                 }
                 ty += row_h;
-                ty - r.top() + 2.0
-            },
-        );
-        // Item Sounds
-        let y0 = y;
-        y += widgets::section_box(
-            ui,
-            &p,
-            pos2(x0, y),
-            w,
-            "Item Sounds",
-            fixed::GOLD,
-            |_, _| {},
-            |ui, r| {
-                let painter = ui.painter().clone();
-                let x = r.left() + 1.0;
-                let right = r.right() + 1.0;
-                let mut ty = r.top();
-                for (k, (s, when, up)) in ITEM_SOUNDS.iter().enumerate() {
-                    if k > 0 {
-                        ty += 14.0;
-                    }
-                    // the name, its items and the arrow; its volume at the right
-                    let head_h = 30.0 + 8.0;
-                    let cy = ty + head_h / 2.0;
-                    let tf = text(20.0);
-                    let nr = jtext::draw_bold(&painter, pos2(x + 6.0, cy), Align2::LEFT_CENTER, s.item, &tf, fixed::GOLD);
-                    let mut ix = nr.right() + 6.0;
-                    let items: Vec<i32> = match s.key {
-                        "amuletSoundFile" | "amuletReadySoundFile" => vec![data.amulets.restoration],
-                        "refinerySoundFile" => vec![REFINERY],
-                        "alienSoundFile" => vec![ALIEN_GENERATOR],
-                        _ => MATRICES.to_vec(),
-                    };
-                    for id in items.into_iter().filter(|id| *id >= 0) {
-                        if let Some(t) = icons.fitted(ui.ctx(), data, id, 40, 24) {
-                            painter.image(
-                                t.id(),
-                                Rect::from_min_size(pos2(ix, cy - 12.0), vec2(24.0, 24.0)),
-                                crate::detail::uv(),
-                                Color32::WHITE,
-                            );
-                        }
-                        if let Some(n) = data.object_name(id) {
-                            widgets::tip(ui, Rect::from_min_size(pos2(ix, cy - 12.0), vec2(24.0, 24.0)), ("sound-item", k, id), n);
-                        }
-                        ix += 24.0 + 2.0;
-                    }
-                    if let Some(up) = up {
-                        arrow(&painter, pos2(ix + 2.0, cy - 9.0), *up);
-                        let t = if *up { "Recharged" } else { "Broken" };
-                        widgets::tip(ui, Rect::from_min_size(pos2(ix + 2.0, cy - 9.0), vec2(14.0, 18.0)), ("sound-arrow", k), t);
-                    }
-                    let vol = s.volume(props);
-                    let lt = format!("{vol}%");
-                    let lw = jtext::width(&painter, "100%", &f) + 4.0;
-                    let lx = right - 6.0 - lw;
-                    jtext::draw(&painter, pos2(lx, cy), Align2::LEFT_CENTER, &lt, &f, p.ink);
-                    let sx = lx - 6.0 - 150.0;
-                    slider(&painter, &p, sx, cy, 150.0, vol as f32 / 100.0);
-                    widgets::tip(
-                        ui,
-                        Rect::from_min_size(pos2(sx, cy - 15.0), vec2(150.0, 30.0)),
-                        ("sound-volume", k),
-                        "Volume of this sound",
-                    );
-                    zones.borrow_mut().push(Zone::Slider(
-                        Rect::from_min_size(pos2(sx, cy - 15.0), vec2(150.0, 30.0)),
-                        format!("{}Volume", s.key),
-                        sx + 15.0,
-                        sx + 135.0,
-                        0,
-                        100,
-                    ));
-                    jtext::draw(&painter, pos2(sx - 6.0, cy), Align2::RIGHT_CENTER, "Volume", &f, p.ink);
-                    ty += head_h;
-                    ty += hint(&painter, x, ty, when);
-                    // the bundled sounds, what is chosen, Play, Choose..., Default, Off
-                    let cy = ty + row_h / 2.0;
-                    let mut bx = x + 6.0;
-                    if s.builtins.len() > 1 {
-                        let cw = s.builtins.iter().map(|b| jtext::width(&painter, b, &f)).fold(0.0, f32::max) + 62.0;
-                        let shown = match (s.setting(props) == "off", s.builtin(props)) {
-                            (false, Some(b)) => s.builtins[b],
-                            _ => "",
-                        };
-                        let cr = combo(&painter, &p, bx, cy, cw, shown);
-                        bx = cr.right() + 6.0 + 8.0 + 6.0;
-                    }
-                    let cur = s.current(props);
-                    let cr = jtext::draw(&painter, pos2(bx, cy), Align2::LEFT_CENTER, &cur, &f, p.ink);
-                    let file = s.setting(props);
-                    if file.contains('/') || file.contains('\\') {
-                        widgets::tip(ui, cr, ("sound-file", k), file);
-                    }
-                    bx = cr.right() + 6.0 + 12.0 + 6.0;
-                    for b in ["Play", "Choose...", "Default", "Off"] {
-                        let (br, clicked) = button(ui, &p, bx, cy, b);
-                        if clicked && b == "Choose..." {
-                            zones.borrow_mut().push(Zone::Ask(crate::window::Ask::Choose {
-                                key: s.key.into(),
-                                title: format!("Sound for the {}", s.item),
-                                folder: false,
-                            }));
-                        } else if clicked && b == "Play" {
-                            zones.borrow_mut().push(Zone::Play(format!("item:{}", s.key)));
-                        } else if clicked && b == "Default" {
-                            zones.borrow_mut().push(Zone::Now(s.key.into(), String::new()));
-                        } else if clicked && b == "Off" {
-                            zones.borrow_mut().push(Zone::Now(s.key.into(), "off".into()));
-                        }
-                        bx = br.right() + 6.0;
-                    }
-                    ty += row_h;
-                }
-                ty - r.top() + 2.0
-            },
-        );
-        crate::guide::mark(ui, "settings.itemSounds", Rect::from_min_size(pos2(x0, y0), vec2(w, y - y0)));
-        // Ping Lists
-        y += widgets::section_box(
-            ui,
-            &p,
-            pos2(x0, y),
-            w,
-            "Ping Lists",
-            fixed::GOLD,
-            |_, _| {},
-            |ui, r| {
-                let painter = ui.painter().clone();
-                let x = r.left() + 1.0;
-                let mut ty = r.top();
-                ty += hint(&painter, x, ty, "Play a sound when chat, items, enchants, entities or dungeons match your lists.");
-                let gw = r.width() + 2.0 - 12.0;
-                let cw = ((gw - 16.0) / 3.0).floor();
-                for (i, b) in
-                    ["Chat pings...", "Item pings...", "Enchant pings...", "Entity pings...", "Dungeon pings...", "Ping sounds..."]
-                        .iter()
-                        .enumerate()
-                {
-                    let bx = x + 6.0 + (i % 3) as f32 * (cw + 8.0);
-                    let by = ty + 4.0 + (i / 3) as f32 * (36.0 + 6.0);
-                    if crate::inventory::button(ui, &p, Rect::from_min_size(pos2(bx, by), vec2(cw, 36.0)), b, false, b) {
-                        zones.borrow_mut().push(Zone::Ask(crate::window::Ask::OpenDialog(i)));
-                    }
-                }
-                ty += 4.0 + 2.0 * 36.0 + 6.0 + 4.0;
-                ty - r.top() + 2.0
-            },
-        );
-        // Loot Filter
-        y += widgets::section_box(
-            ui,
-            &p,
-            pos2(x0, y),
-            w,
-            "Loot Filter",
-            fixed::GOLD,
-            |_, _| {},
-            |ui, r| {
-                let painter = ui.painter().clone();
-                let x = r.left() + 1.0;
-                let mut ty = r.top();
-                ty += hint(&painter, x, ty, "Which loot-bag colours appear in the logger.");
-                let bags = [
-                    ("White bags", 1292, "filterWhiteBag", true),
-                    ("Orange bags", 1295, "filterOrangeBag", true),
-                    ("Red bags", 1708, "filterRedBag", true),
-                    ("Gold bags", 1294, "filterGoldBag", true),
-                    ("Egg bags", 1288, "filterEggBag", false),
-                    ("Blue bags", 1291, "filterBlueBag", false),
-                    ("Teal bags", 1289, "filterTealBag", true),
-                    ("Purple bags", 1287, "filterPurpleBag", false),
-                    ("Pink bags", 1286, "filterPinkBag", false),
-                    ("Brown bags", 1280, "filterBrownBag", false),
-                ];
-                let items: Vec<(String, bool, Option<i32>, &str)> =
-                    bags.iter().map(|(l, id, k, d)| (l.to_string(), bool_prop(props, k, *d), Some(*id), *k)).collect();
-                ty += grid_rows(&painter, x, ty, r.width() + 2.0, &items, icons);
-                ty - r.top() + 2.0
-            },
-        );
-        // Theme
-        y += widgets::section_box(
-            ui,
-            &p,
-            pos2(x0, y),
-            w,
-            "Theme",
-            fixed::GOLD,
-            |_, _| {},
-            |ui, r| {
-                let saved = props.get("theme");
-                let key = crate::theme::THEMES.iter().find(|t| Some(t.0) == saved).map_or("treasureHoard", |t| t.0);
-                let labels: Vec<&str> = crate::theme::THEMES.iter().map(|t| t.1).collect();
-                let sel = crate::theme::THEMES.iter().position(|t| t.0 == key).unwrap_or(2);
-                if let Some(i) = widgets::segmented(ui, &p, pos2(r.left() + 1.0, r.top()), 36.0, &labels, sel, true, &[]) {
-                    zones.borrow_mut().push(Zone::Now("theme".into(), crate::theme::THEMES[i].0.into()));
-                }
-                36.0 + 2.0
-            },
-        );
-        // Logging
-        y += widgets::section_box(
-            ui,
-            &p,
-            pos2(x0, y),
-            w,
-            "Logging",
-            fixed::GOLD,
-            |_, _| {},
-            |ui, r| {
-                let painter = ui.painter().clone();
-                let x = r.left() + 1.0;
-                let mut ty = r.top();
-                ty += hint(
-                    &painter,
-                    x,
-                    ty,
-                    "Writes what the app reports, errors included, to one file per day. View and export them under Info > Logs.",
-                );
-                let on = props.get("logging") == Some("true");
-                let cr = check(&painter, &p, x + 6.0, ty + 4.0 + 13.0, "Write log files", on);
-                zones.borrow_mut().push(Zone::Set(cr, "logging".into(), (!on).to_string()));
-                ty += 26.0 + 8.0;
-                let cy = ty + row_h / 2.0;
-                let dir = props
-                    .get("logDir")
-                    .map(str::to_string)
-                    .unwrap_or_else(|| std::env::current_dir().unwrap_or_default().join("logs").display().to_string());
-                let lr = jtext::draw(&painter, pos2(x + 6.0, cy), Align2::LEFT_CENTER, "Folder", &f, p.ink);
-                let dr = jtext::draw(&painter, pos2(lr.right() + 6.0 + 12.0 + 6.0, cy), Align2::LEFT_CENTER, &dir, &f, p.ink);
-                let (b, change) = button(ui, &p, dr.right() + 6.0 + 8.0 + 6.0, cy, "Change...");
-                if change {
-                    zones.borrow_mut().push(Zone::Ask(crate::window::Ask::Choose {
-                        key: "logDir".into(),
-                        title: "Folder for log files".into(),
-                        folder: true,
-                    }));
-                }
-                if button(ui, &p, b.right() + 6.0, cy, "Default").1 {
-                    zones
-                        .borrow_mut()
-                        .push(Zone::Now("logDir".into(), std::env::current_dir().unwrap_or_default().join("logs").display().to_string()));
+            } else {
+                ty += 4.0 + h + 8.0;
+                if button(ui, &p, x + 6.0, ty + 18.0, "Play").1 {
+                    zones.borrow_mut().push(Zone::Play(format!("startup:{saved}")));
                 }
                 ty += row_h;
-                let cy = ty + (32.0 + 8.0) / 2.0;
-                let keep = props.get("logKeepDays").and_then(|v| v.parse::<i32>().ok()).map_or(14, |v| v.max(0));
-                let lr = jtext::draw(&painter, pos2(x + 6.0, cy), Align2::LEFT_CENTER, "Keep logs for", &f, p.ink);
-                let sr = Rect::from_min_size(pos2(lr.right() + 6.0 + 12.0 + 6.0, cy - 15.0), vec2(100.0, 30.0));
-                painter.rect(sr, 0.0, p.paper, Stroke::new(1.0, p.line), StrokeKind::Inside);
-                jtext::draw(&painter, pos2(sr.right() - 26.0 - 6.0, cy), Align2::RIGHT_CENTER, &keep.to_string(), &f, p.ink);
-                let ar = Rect::from_min_max(pos2(sr.right() - 24.0, sr.top()), sr.max);
-                painter.rect_stroke(ar, 0.0, Stroke::new(1.0, p.line), StrokeKind::Inside);
-                let (ax, ay) = (ar.center().x, ar.center().y);
-                painter.add(egui::Shape::line(
-                    vec![pos2(ax - 4.0, ay - 2.0), pos2(ax, ay - 6.0), pos2(ax + 4.0, ay - 2.0)],
-                    Stroke::new(1.2, p.ink_soft),
-                ));
-                painter.add(egui::Shape::line(
-                    vec![pos2(ax - 4.0, ay + 2.0), pos2(ax, ay + 6.0), pos2(ax + 4.0, ay + 2.0)],
-                    Stroke::new(1.2, p.ink_soft),
-                ));
-                let hr =
-                    jtext::draw(&painter, pos2(sr.right() + 6.0, cy), Align2::LEFT_CENTER, "days   (0 = keep all logs)", &f, fixed::MUTED);
-                // the spinner's arrows: one day more or less (0 to 3650, Java's)
-                let up_r = Rect::from_min_max(ar.min, pos2(ar.right(), ar.center().y));
-                let down_r = Rect::from_min_max(pos2(ar.left(), ar.center().y), ar.max);
-                zones.borrow_mut().push(Zone::Set(up_r, "logKeepDays".into(), (keep + 1).min(3650).to_string()));
-                zones.borrow_mut().push(Zone::Set(down_r, "logKeepDays".into(), (keep - 1).max(0).to_string()));
-                let keep_tip = "Older log files are deleted when the app starts and at midnight. Default: 14 days.";
-                widgets::tip(ui, Rect::from_min_max(lr.min, hr.max), "keep-logs", keep_tip);
-                ty += 32.0 + 8.0;
-                ty - r.top() + 2.0
-            },
-        );
-        // Newcomer's Guide
-        y += widgets::section_box(
-            ui,
-            &p,
-            pos2(x0, y),
-            w,
-            "Newcomer's Guide",
-            fixed::GOLD,
-            |_, _| {},
-            |ui, r| {
-                let painter = ui.painter().clone();
-                let x = r.left() + 1.0;
-                let mut ty = r.top();
-                ty += hint(&painter, x, ty, "The tour through Loot Gobbler. Info > Newcomer's Guide starts the quick tour at any time.");
-                let next = props.get("guideDoneVersion") != Some("2");
-                let cr = check(&painter, &p, x + 6.0, ty + 4.0 + 13.0, "Show the whole guide on the next start, as if never seen", next);
-                widgets::tip(ui, cr, "guide-next", "Switches off by itself once the guide was finished or skipped");
-                // Java `setOnNextStart`: on, it starts from the beginning
-                let mut sets = vec![("guideDoneVersion".to_string(), if next { "2".to_string() } else { String::new() })];
-                if !next {
-                    sets.push(("guideActive".into(), "false".into()));
-                    sets.push(("guideStep".into(), "0".into()));
-                }
-                zones.borrow_mut().push(Zone::SetAll(cr, sets));
-                ty += 26.0 + 8.0;
-                ty - r.top() + 2.0
-            },
-        );
-        ui.allocate_exact_size(vec2(w + 16.0, y - top.y), egui::Sense::hover());
-        for (k, z) in zones.take().into_iter().enumerate() {
-            match z {
-                Zone::Now(key, value) => set(asks, &key, &value),
-                Zone::Play(what) => asks.push(crate::window::Ask::Play(what)),
-                Zone::Ask(a) => asks.push(a),
-                Zone::Set(rect, key, value) => {
-                    if ui.interact(rect, ui.scope_id().with(("set", k)), egui::Sense::click()).clicked() {
-                        set(asks, &key, &value);
-                    }
-                }
-                Zone::SetAll(rect, sets) => {
-                    if ui.interact(rect, ui.scope_id().with(("set", k)), egui::Sense::click()).clicked() {
-                        for (key, value) in sets {
-                            set(asks, &key, &value);
-                        }
-                    }
-                }
-                Zone::Slider(rect, key, from, to, min, max) => {
-                    let resp = ui.interact(rect, ui.scope_id().with(("slider", &key)), egui::Sense::click_and_drag());
-                    if (resp.clicked() || resp.drag_stopped())
-                        && let Some(pos) = resp.interact_pointer_pos()
-                    {
-                        let f = ((pos.x - from) / (to - from)).clamp(0.0, 1.0);
-                        let v = min + (f * (max - min) as f32).round() as i32;
-                        set(asks, &key, &v.to_string());
-                    }
-                }
             }
         }
-    });
+        "Item Sounds" => {
+            // narrow: the volume on a line of its own, the buttons on as many lines as they need
+            let narrow = w < 640.0;
+            for (k, (s, when, up)) in ITEM_SOUNDS.iter().enumerate() {
+                if k > 0 {
+                    ty += 14.0;
+                }
+                let head_h = 30.0 + 8.0;
+                let cy = ty + head_h / 2.0;
+                let tf = text(20.0);
+                let nr = jtext::draw_bold(&painter, pos2(x + 6.0, cy), Align2::LEFT_CENTER, s.item, &tf, fixed::GOLD);
+                let mut ix = nr.right() + 6.0;
+                let items: Vec<i32> = match s.key {
+                    "amuletSoundFile" | "amuletReadySoundFile" => vec![data.amulets.restoration],
+                    "refinerySoundFile" => vec![REFINERY],
+                    "alienSoundFile" => vec![ALIEN_GENERATOR],
+                    _ => MATRICES.to_vec(),
+                };
+                for id in items.into_iter().filter(|id| *id >= 0) {
+                    if let Some(t) = icons.fitted(ui.ctx(), data, id, 40, 24) {
+                        painter.image(
+                            t.id(),
+                            Rect::from_min_size(pos2(ix, cy - 12.0), vec2(24.0, 24.0)),
+                            crate::detail::uv(),
+                            Color32::WHITE,
+                        );
+                    }
+                    if let Some(n) = data.object_name(id) {
+                        widgets::tip(ui, Rect::from_min_size(pos2(ix, cy - 12.0), vec2(24.0, 24.0)), ("sound-item", k, id), n);
+                    }
+                    ix += 24.0 + 2.0;
+                }
+                if let Some(up) = up {
+                    arrow(&painter, pos2(ix + 2.0, cy - 9.0), *up);
+                    let t = if *up { "Recharged" } else { "Broken" };
+                    widgets::tip(ui, Rect::from_min_size(pos2(ix + 2.0, cy - 9.0), vec2(14.0, 18.0)), ("sound-arrow", k), t);
+                }
+                // the volume: at the right of the name (wide), or on its own line under it (narrow)
+                let vol = s.volume(props);
+                let lt = format!("{vol}%");
+                let lw = jtext::width(&painter, "100%", &f) + 4.0;
+                let vy = if narrow { ty + head_h + 16.0 } else { cy };
+                let lx = right - 6.0 - lw;
+                jtext::draw(&painter, pos2(lx, vy), Align2::LEFT_CENTER, &lt, &f, p.ink);
+                let sx = lx - 6.0 - 150.0;
+                slider(&painter, &p, sx, vy, 150.0, vol as f32 / 100.0);
+                let sr = Rect::from_min_size(pos2(sx, vy - 15.0), vec2(150.0, 30.0));
+                widgets::tip(ui, sr, ("sound-volume", k), "Volume of this sound");
+                zones.borrow_mut().push(Zone::Slider(sr, format!("{}Volume", s.key), sx + 15.0, sx + 135.0, 0, 100));
+                if narrow {
+                    jtext::draw(&painter, pos2(x + 6.0, vy), Align2::LEFT_CENTER, "Volume", &f, p.ink);
+                    ty += head_h + 32.0 + 4.0;
+                } else {
+                    jtext::draw(&painter, pos2(sx - 6.0, cy), Align2::RIGHT_CENTER, "Volume", &f, p.ink);
+                    ty += head_h;
+                }
+                ty += hint(&painter, x, ty, when);
+                // the bundled sounds, what is chosen, Play, Choose..., Default, Off (onto the next line where they
+                // do not fit)
+                let mut cy = ty + row_h / 2.0;
+                let mut bx = x + 6.0;
+                if s.builtins.len() > 1 {
+                    let cw = s.builtins.iter().map(|b| jtext::width(&painter, b, &f)).fold(0.0, f32::max) + 62.0;
+                    let shown = match (s.setting(props) == "off", s.builtin(props)) {
+                        (false, Some(b)) => s.builtins[b],
+                        _ => "",
+                    };
+                    let cr = combo(&painter, &p, bx, cy, cw, shown);
+                    bx = cr.right() + 6.0 + 8.0 + 6.0;
+                }
+                let cur = s.current(props);
+                let cur = widgets::fit(&painter, &cur, &f, (right - 6.0 - bx).max(40.0));
+                let cr = jtext::draw(&painter, pos2(bx, cy), Align2::LEFT_CENTER, &cur, &f, p.ink);
+                let file = s.setting(props);
+                if file.contains('/') || file.contains('\\') {
+                    widgets::tip(ui, cr, ("sound-file", k), file);
+                }
+                bx = cr.right() + 6.0 + 12.0 + 6.0;
+                for b in ["Play", "Choose...", "Default", "Off"] {
+                    let bw = (jtext::width(&painter, &b.to_uppercase(), &small()) + 32.0).max(108.0);
+                    if bx + bw > right - 6.0 {
+                        ty += row_h;
+                        cy += row_h;
+                        bx = x + 6.0;
+                    }
+                    let (br, clicked) = button(ui, &p, bx, cy, b);
+                    if clicked && b == "Choose..." {
+                        zones.borrow_mut().push(Zone::Ask(crate::window::Ask::Choose {
+                            key: s.key.into(),
+                            title: format!("Sound for the {}", s.item),
+                            folder: false,
+                        }));
+                    } else if clicked && b == "Play" {
+                        zones.borrow_mut().push(Zone::Play(format!("item:{}", s.key)));
+                    } else if clicked && b == "Default" {
+                        zones.borrow_mut().push(Zone::Now(s.key.into(), String::new()));
+                    } else if clicked && b == "Off" {
+                        zones.borrow_mut().push(Zone::Now(s.key.into(), "off".into()));
+                    }
+                    bx = br.right() + 6.0;
+                }
+                ty += row_h;
+            }
+        }
+        "Ping Lists" => {
+            ty += hint(&painter, x, ty, "Play a sound when chat, items, enchants, entities or dungeons match your lists.");
+            let gw = w - 12.0;
+            let cols = ((gw + 8.0) / (170.0 + 8.0)).floor().clamp(1.0, 3.0) as usize;
+            let cw = ((gw - (cols as f32 - 1.0) * 8.0) / cols as f32).floor();
+            let names = ["Chat pings...", "Item pings...", "Enchant pings...", "Entity pings...", "Dungeon pings...", "Ping sounds..."];
+            for (i, b) in names.iter().enumerate() {
+                let bx = x + 6.0 + (i % cols) as f32 * (cw + 8.0);
+                let by = ty + 4.0 + (i / cols) as f32 * (36.0 + 6.0);
+                if crate::inventory::button(ui, &p, Rect::from_min_size(pos2(bx, by), vec2(cw, 36.0)), b, false, b) {
+                    zones.borrow_mut().push(Zone::Ask(crate::window::Ask::OpenDialog(i)));
+                }
+            }
+            let rows = names.len().div_ceil(cols) as f32;
+            ty += 4.0 + rows * 36.0 + (rows - 1.0) * 6.0 + 4.0;
+        }
+        "Loot Filter" => {
+            ty += hint(&painter, x, ty, "Which loot-bag colours appear in the logger.");
+            let bags = [
+                ("White bags", 1292, "filterWhiteBag", true),
+                ("Orange bags", 1295, "filterOrangeBag", true),
+                ("Red bags", 1708, "filterRedBag", true),
+                ("Gold bags", 1294, "filterGoldBag", true),
+                ("Egg bags", 1288, "filterEggBag", false),
+                ("Blue bags", 1291, "filterBlueBag", false),
+                ("Teal bags", 1289, "filterTealBag", true),
+                ("Purple bags", 1287, "filterPurpleBag", false),
+                ("Pink bags", 1286, "filterPinkBag", false),
+                ("Brown bags", 1280, "filterBrownBag", false),
+            ];
+            let items: Vec<(String, bool, Option<i32>, &str)> =
+                bags.iter().map(|(l, id, k, d)| (l.to_string(), bool_prop(props, k, *d), Some(*id), *k)).collect();
+            ty += grid_rows(&painter, x, ty, w, &items, icons);
+        }
+        "Theme" => {
+            let saved = props.get("theme");
+            let key = crate::theme::THEMES.iter().find(|t| Some(t.0) == saved).map_or("treasureHoard", |t| t.0);
+            let labels: Vec<&str> = crate::theme::THEMES.iter().map(|t| t.1).collect();
+            let sel = crate::theme::THEMES.iter().position(|t| t.0 == key).unwrap_or(2);
+            let (clicked, h) = segmented_rows(ui, &p, pos2(x, ty), w, &labels, sel);
+            if let Some(i) = clicked {
+                zones.borrow_mut().push(Zone::Now("theme".into(), crate::theme::THEMES[i].0.into()));
+            }
+            ty += h;
+        }
+        "Logging" => {
+            ty += hint(
+                &painter,
+                x,
+                ty,
+                "Writes what the app reports, errors included, to one file per day. View and export them under Info > Logs.",
+            );
+            let on = props.get("logging") == Some("true");
+            let cr = check(&painter, &p, x + 6.0, ty + 4.0 + 13.0, "Write log files", on);
+            zones.borrow_mut().push(Zone::Set(cr, "logging".into(), (!on).to_string()));
+            ty += 26.0 + 8.0;
+            let cy = ty + row_h / 2.0;
+            let dir = props
+                .get("logDir")
+                .map(str::to_string)
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_default().join("logs").display().to_string());
+            let lr = jtext::draw(&painter, pos2(x + 6.0, cy), Align2::LEFT_CENTER, "Folder", &f, p.ink);
+            // the buttons after the folder, or on the next line where they do not fit
+            let buttons_w = 2.0 * 108.0 + 6.0;
+            let dx = lr.right() + 6.0 + 12.0 + 6.0;
+            let together = dx + jtext::width(&painter, &dir, &f) + 20.0 + buttons_w <= right - 6.0;
+            let shown = if together { dir.clone() } else { widgets::fit(&painter, &dir, &f, right - 6.0 - dx) };
+            let dr = jtext::draw(&painter, pos2(dx, cy), Align2::LEFT_CENTER, &shown, &f, p.ink);
+            if shown != dir {
+                widgets::tip(ui, dr, "log-dir", &dir);
+            }
+            let (bx, by) = if together { (dr.right() + 6.0 + 8.0 + 6.0, cy) } else { (x + 6.0, cy + row_h) };
+            let (b, change) = button(ui, &p, bx, by, "Change...");
+            if change {
+                zones.borrow_mut().push(Zone::Ask(crate::window::Ask::Choose {
+                    key: "logDir".into(),
+                    title: "Folder for log files".into(),
+                    folder: true,
+                }));
+            }
+            if button(ui, &p, b.right() + 6.0, by, "Default").1 {
+                zones
+                    .borrow_mut()
+                    .push(Zone::Now("logDir".into(), std::env::current_dir().unwrap_or_default().join("logs").display().to_string()));
+            }
+            ty += row_h + if together { 0.0 } else { row_h };
+            let cy = ty + (32.0 + 8.0) / 2.0;
+            let keep = props.get("logKeepDays").and_then(|v| v.parse::<i32>().ok()).map_or(14, |v| v.max(0));
+            let lr = jtext::draw(&painter, pos2(x + 6.0, cy), Align2::LEFT_CENTER, "Keep logs for", &f, p.ink);
+            let sr = Rect::from_min_size(pos2(lr.right() + 6.0 + 12.0 + 6.0, cy - 15.0), vec2(100.0, 30.0));
+            painter.rect(sr, 0.0, p.paper, Stroke::new(1.0, p.line), StrokeKind::Inside);
+            jtext::draw(&painter, pos2(sr.right() - 26.0 - 6.0, cy), Align2::RIGHT_CENTER, &keep.to_string(), &f, p.ink);
+            let ar = Rect::from_min_max(pos2(sr.right() - 24.0, sr.top()), sr.max);
+            painter.rect_stroke(ar, 0.0, Stroke::new(1.0, p.line), StrokeKind::Inside);
+            let (ax, ay) = (ar.center().x, ar.center().y);
+            painter.add(egui::Shape::line(
+                vec![pos2(ax - 4.0, ay - 2.0), pos2(ax, ay - 6.0), pos2(ax + 4.0, ay - 2.0)],
+                Stroke::new(1.2, p.ink_soft),
+            ));
+            painter.add(egui::Shape::line(
+                vec![pos2(ax - 4.0, ay + 2.0), pos2(ax, ay + 6.0), pos2(ax + 4.0, ay + 2.0)],
+                Stroke::new(1.2, p.ink_soft),
+            ));
+            let days = widgets::fit(&painter, "days   (0 = keep all logs)", &f, (right - 6.0 - sr.right() - 6.0).max(30.0));
+            let hr = jtext::draw(&painter, pos2(sr.right() + 6.0, cy), Align2::LEFT_CENTER, &days, &f, fixed::MUTED);
+            // the spinner's arrows: one day more or less (0 to 3650, Java's)
+            let up_r = Rect::from_min_max(ar.min, pos2(ar.right(), ar.center().y));
+            let down_r = Rect::from_min_max(pos2(ar.left(), ar.center().y), ar.max);
+            zones.borrow_mut().push(Zone::Set(up_r, "logKeepDays".into(), (keep + 1).min(3650).to_string()));
+            zones.borrow_mut().push(Zone::Set(down_r, "logKeepDays".into(), (keep - 1).max(0).to_string()));
+            let keep_tip = "Older log files are deleted when the app starts and at midnight (0 = keep all logs). Default: 14 days.";
+            widgets::tip(ui, Rect::from_min_max(lr.min, hr.max), "keep-logs", keep_tip);
+            ty += 32.0 + 8.0;
+        }
+        "Newcomer's Guide" => {
+            ty += hint(&painter, x, ty, "The tour through Loot Gobbler. Info > Newcomer's Guide starts the quick tour at any time.");
+            let next = props.get("guideDoneVersion") != Some("2");
+            let label = widgets::fit(&painter, "Show the whole guide on the next start, as if never seen", &f, right - 6.0 - x - 40.0);
+            let cr = check(&painter, &p, x + 6.0, ty + 4.0 + 13.0, &label, next);
+            widgets::tip(
+                ui,
+                cr,
+                "guide-next",
+                "Show the whole guide on the next start, as if never seen. Switches off by itself once the guide was finished or skipped",
+            );
+            // Java `setOnNextStart`: on, it starts from the beginning
+            let mut sets = vec![("guideDoneVersion".to_string(), if next { "2".to_string() } else { String::new() })];
+            if !next {
+                sets.push(("guideActive".into(), "false".into()));
+                sets.push(("guideStep".into(), "0".into()));
+            }
+            zones.borrow_mut().push(Zone::SetAll(cr, sets));
+            ty += 26.0 + 8.0;
+        }
+        _ => {}
+    }
+    ty - r.top() + 2.0
 }
