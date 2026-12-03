@@ -1,35 +1,54 @@
-v0.0.11: Quest route and fame bonuses
+v0.1.0: Account bar and C-UPE
 
-**Tracking missions:** 
-- Click a mission under Quests to track it, together with every mission it needs first; click it again to stop
-- Each tracked mission keeps its own colour, framed in dashes of it; arrows in that colour run left of the list from every mission it needs first into the ones that need it
-- A full line where one mission is needed, dashed lines where either of two will do; the way with fewer runs left is taken
-- The bars you filled already glow softly
-- Tracked missions out of view are marked beside the scroll bar, with how many are above or below (click to scroll there)
-- New "Mark current" button above the missions: tracks every mission you can do right now; click it again to get your own selection back
+**Account bar:** 
+- Click your character left of the tabs: your account bar opens
+- Your name and the fame of all your living characters at the top; click the picture to show another character
+- Loot, Accounts and Settings as boxes, each opening on its own and remembered
+- "Say Thanks!" at the bottom
+
+**Loot scope and seasons:** 
+- Show Seasonal, Regular or Both loot, from all seasons, the latest or an earlier one
+- The Inventory's collection and the Battles' dungeons follow it
+- Each account keeps its own
+
+**Accounts:** 
+- Every account played on this computer is listed; click one to look at its records (profile, inventory, battles)
+- The sniffer keeps recording the account you play while you look at another
+
+**C-UPE, a new game mode:** 
+- Colored UPE: the loadout holds only UT items of your colour, from your own drops
+- Pick your colour on a colour circle: the hue around it, lighter towards the middle, darker towards the rim; Gradient and Lightness set how close an item must be
+- Dots show where your class can fill a whole loadout; dragging near one snaps onto it
+- A run keeps exactly the items that fit when it starts; its badge blends your colours
+- Every item's colours were reviewed by hand
+
+**Game modes:** 
+- The variants are now P-UPE, ST-PE, S-UPE and D-PE, the guild version marked at the UPE or PE (P-gUPE, ST-gPE...)
+
+**Inventory:** 
+- Keys is now Pops: incantations, runes and vials besides the keys, whatever the focus, your pets' saddlebags included
+- Click a pop: where its copies are, seasonal and regular side by side
+- Themed sets: the version picked stands out, the other one darkened
 
 **Quest route:** 
-- The Overview shows the way to everything you track: how many dungeons you need, in boxes of dungeons flowing from left to right into your rewards, in the order the missions open
-- A dungeon that counts for several missions is run only as often as the one needing the most asks
-- Where any one of several dungeons will do, one box holds them: hover the portals to see every option and click the ones to focus on
-- Missions asking for any dungeon of a difficulty show the one you run most as a stack; hover it to see every dungeon of that difficulty
-- Each reward has its own box with what it gives; click it to open its mission or fame bonus, or the ✕ to stop tracking it
-- New layout to try ("New layout (preview)" in the route's box): straight lines with 90° corners, arches where lines cross, lines into the same reward meeting at a dot; hover a reward to grey out everything that does not lead to it
-
-**Fame bonuses:** 
-- New Fame Bonuses page under Profile: every dungeon collection bonus with your character's progress, dungeons done greyed out
-- Your favourites on top, click one to see its progress; or Pick a Character
-- Track a bonus to put its missing dungeons on the quest route
-
-**Fix:** 
-- Dungeon counts from the game are read correctly again (the game changed how it sends them; runs like Tomb of the Ancients were not counted)
-- Starting the sniffer in the holiday Nexus no longer takes it for Santa's Workshop
-
-**Battle passes:** 
-- A new battle pass's picture downloads by itself as soon as its missions load
+- The new layout only, with straighter lines
+- Hover a dungeon you can do now: only what it leads to stays lit; hover a fame bonus: the dungeons that don't count for it darken
+- Fame bonus dungeons a later mission runs can be done now too; no freeze when the route changes
 
 **Battles:** 
-- With a character in focus, the Dungeons page lists only the dungeons that character did
+- Where you died: the portal darkened, a gravestone on it and DIED below
+- With a character in focus, the other characters' dungeons are darkened instead of hidden
 
-**Themed sets:** 
-- The Chief Ninja wears a mask down to its eyes, in its armor's colour and shadows (its shiny look too)
+**Profile:** 
+- "Gain x Fame": the fame bonus you are furthest along on
+
+**Loot caravan:** 
+- The whole caravan at the start, with a kerb, pavement and bushes rolling under the road; the chest of stones a little taller
+
+**Fixes:** 
+- The amulet sound no longer plays when switching accounts
+- An item already collected is recorded for every character carrying it
+- Fame bonuses count a cleared dungeon at once
+- Dungeon counts: Spider Den and Spectral Penitentiary no longer swapped
+- The suggested loadout updates when your gear changes
+- DPS: SNIFFED and OBSERVED shown in the damage column

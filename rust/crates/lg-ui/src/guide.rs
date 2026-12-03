@@ -988,7 +988,7 @@ pub fn tours() -> Vec<Tour> {
             ),
         ],
     }, Tour {
-        id: "v0.0.12",
+        id: "v0.1.0",
         steps: vec![
             step(
                 "Your account",
