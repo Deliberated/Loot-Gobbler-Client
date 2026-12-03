@@ -1182,7 +1182,7 @@ fn add_rewards(r: &mut GoalReward, m: &lg_app::missions::Mission, key: &str) {
 }
 
 /// "+7.5%, +3,000 Fame": the share of the base fame and the fame on top (its thousands written with commas).
-fn parse_bonus(t: &str) -> (f64, i64) {
+pub(crate) fn parse_bonus(t: &str) -> (f64, i64) {
     let (pct, rest) = match t.split_once('%') {
         Some((a, b)) => (a.trim().trim_start_matches('+').parse().unwrap_or(0.0), b),
         None => (0.0, t),

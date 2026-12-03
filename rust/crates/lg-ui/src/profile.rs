@@ -244,7 +244,7 @@ impl Profile {
             16.0,
             &mut *c.icons,
             vec![
-                Box::new(|ui: &mut Ui, icons: &mut Icons| player_card(ui, &p, app, icons, now, greeting)),
+                Box::new(|ui: &mut Ui, icons: &mut Icons| player_card(ui, &p, app, icons, props, now, greeting)),
                 Box::new(|ui: &mut Ui, icons: &mut Icons| crate::profile_guild::guild_card(ui, &p, app, icons, props, rarity, now)),
             ],
         );
@@ -285,7 +285,7 @@ impl Profile {
     }
 }
 
-fn player_card(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, now: i64, greeting: &str) {
+fn player_card(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, props: &lg_app::properties::Properties, now: i64, greeting: &str) {
     let chars = &app.characters;
     let name = chars.player_name.clone();
     // the greeting (soft) before the name (gold), one line in the head font at 56, smaller (to 28) if it does not fit
@@ -372,10 +372,10 @@ fn player_card(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, now: i64,
     for k in 0..SUGGESTIONS {
         let (col, rw) = ((k % 2) as f32, (k / 2) as f32);
         let r = egui::Rect::from_min_size(pos2(top.x + col * (w + gap), top.y + rw * (h + gap)), vec2(w, h));
-        if k == 0 {
-            optimization_box(ui, p, r);
-        } else {
-            suggestion(ui.painter(), p, r);
+        match k {
+            0 => optimization_box(ui, p, r),
+            1 => fame_box(ui, p, app, props, r),
+            _ => suggestion(ui.painter(), p, r),
         }
     }
     let rows = SUGGESTIONS.div_ceil(2) as f32;
@@ -941,6 +941,93 @@ fn optimization_box(ui: &Ui, p: &Palette, r: egui::Rect) {
     if resp.clicked() {
         crate::window::open_later(ui.ctx(), "Inventory:optimize".to_string());
     }
+}
+
+/// The fame bonus giving your character the most fame: of those it has not done yet, the one with the highest share of
+/// its fame, and what it brings (that share of the character's fame and the fame on top). None: no character, or
+/// every bonus done.
+fn best_bonus(app: &App, props: &lg_app::properties::Properties) -> Option<(&'static lg_app::fame_bonus::Set, f64, i64, String)> {
+    let ch = crate::fame_bonuses::character(app, props)?;
+    let counts = lg_app::fame_bonus::counts(app, ch);
+    lg_app::fame_bonus::SETS
+        .iter()
+        .filter(|s| !lg_app::fame_bonus::left(s, counts.as_ref()).is_empty())
+        .map(|s| {
+            let (pct, flat) = crate::route::parse_bonus(s.bonus);
+            (s, pct, flat)
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1).then(a.2.cmp(&b.2)).then(b.0.name.cmp(a.0.name)))
+        .map(|(s, pct, flat)| {
+            let gain = (ch.fame as f64 * pct / 100.0).round() as i64 + flat;
+            (s, pct, gain, ch.class_name.clone())
+        })
+}
+
+/// The second suggestion box: "Gain x Fame" (a fame medal), the best fame bonus to go for; a click opens it on the Fame
+/// Bonuses page.
+fn fame_box(ui: &Ui, p: &Palette, app: &App, props: &lg_app::properties::Properties, r: egui::Rect) {
+    let Some((set, pct, gain, class)) = best_bonus(app, props) else {
+        suggestion(ui.painter(), p, r);
+        return;
+    };
+    let resp = ui
+        .interact(r, ui.scope_id().with("suggest-fame"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(format!(
+            "{}: {} on your {} ({:.1}% of its fame and the fame on top). Click to see its dungeons.",
+            set.name, set.bonus, class, pct
+        ));
+    let painter = ui.painter();
+    let lit = resp.hovered();
+    painter.rect(
+        r,
+        0.0,
+        if lit { p.paper } else { p.header },
+        egui::Stroke::new(1.0, if lit { p.gold } else { p.line }),
+        egui::StrokeKind::Inside,
+    );
+    fame_icon(painter, egui::pos2(r.left() + 30.0, r.center().y), 30.0, p.gold);
+    crate::jtext::draw(
+        painter,
+        egui::pos2(r.left() + 66.0, r.center().y - 9.0),
+        egui::Align2::LEFT_CENTER,
+        &format!("Gain {} Fame", num(gain)),
+        &widgets::head_px(24.0),
+        if lit { p.gold } else { p.ink },
+    );
+    crate::jtext::draw(
+        painter,
+        egui::pos2(r.left() + 66.0, r.center().y + 14.0),
+        egui::Align2::LEFT_CENTER,
+        &format!("{} · {}", set.name, set.bonus),
+        &text(14.0),
+        p.gold,
+    );
+    if resp.clicked() {
+        crate::window::open_later(ui.ctx(), format!("Profile:fame:{}", set.name));
+    }
+}
+
+/// A fame medal around `c`, `size` across: a gold disc with a darker ring and a five-pointed star.
+fn fame_icon(painter: &egui::Painter, c: egui::Pos2, size: f32, gold: Color32) {
+    let r = size / 2.0;
+    let dark = Color32::from_rgb(gold.r() / 2, gold.g() / 2, gold.b() / 3);
+    painter.circle_filled(c, r, gold);
+    painter.circle_stroke(c, r - 1.0, egui::Stroke::new(2.0, dark));
+    let star: Vec<egui::Pos2> = (0..10)
+        .map(|i| {
+            let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
+            let rr = if i % 2 == 0 { r * 0.62 } else { r * 0.26 };
+            egui::pos2(c.x + rr * a.cos(), c.y + rr * a.sin())
+        })
+        .collect();
+    // a star is not convex: drawn as five triangles from the middle and the inner pentagon
+    for i in 0..5 {
+        let (tip, a, b) = (star[2 * i], star[(2 * i + 9) % 10], star[2 * i + 1]);
+        painter.add(egui::Shape::convex_polygon(vec![a, tip, b], dark, egui::Stroke::NONE));
+    }
+    let inner: Vec<egui::Pos2> = (0..5).map(|i| star[2 * i + 1]).collect();
+    painter.add(egui::Shape::convex_polygon(inner, dark, egui::Stroke::NONE));
 }
 
 /// A suggestion box in `r`: a quill and "Coming soon" for now.
