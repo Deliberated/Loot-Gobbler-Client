@@ -664,11 +664,33 @@ fn text_field(ui: &mut Ui, p: &Palette, r: Rect, value: &mut String, placeholder
     changed
 }
 
+thread_local! {
+    /// While a mockup records them (see [`record_tips`]): each tooltip's area and text, in the order drawn.
+    static TIPS: std::cell::RefCell<Option<Vec<(Rect, String)>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// For mockups: the tooltips recorded since the last call; `on`: record the next ones.
+pub fn record_tips(on: bool) -> Vec<(Rect, String)> {
+    TIPS.with(|t| {
+        let mut t = t.borrow_mut();
+        let out = t.take().unwrap_or_default();
+        if on {
+            *t = Some(Vec::new());
+        }
+        out
+    })
+}
+
 /// Java `setToolTipText` on a painted part: the text when the pointer rests over `r` (several lines with `\n`).
 pub fn tip(ui: &Ui, r: Rect, id: impl std::hash::Hash + std::fmt::Debug, t: &str) {
     if t.is_empty() {
         return;
     }
+    TIPS.with(|x| {
+        if let Some(v) = x.borrow_mut().as_mut() {
+            v.push((r, t.to_string()));
+        }
+    });
     let resp = ui.interact(r, ui.scope_id().with(("tip", id)), Sense::hover());
     let p_ink = ui.visuals().override_text_color.unwrap_or(Color32::WHITE);
     show_tip(ui, resp, |ui| {

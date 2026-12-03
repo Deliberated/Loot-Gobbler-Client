@@ -175,7 +175,7 @@ fn main() {
             continue;
         }
         // "mock:route": the quest route's rework (a mockup), in three moments
-        if tab == "mock:route" || tab == "mock:route-example" || tab == "mock:merge" {
+        if tab == "mock:route" || tab == "mock:route-example" || tab == "mock:merge" || tab == "mock:grave" {
             let pal = lg_ui::theme::palette(None);
             let mut win = lg_ui::window::Window::new(&assets, props.clone());
             let mut harness = egui_kittest::Harness::builder()
@@ -185,7 +185,9 @@ fn main() {
                 .wgpu()
                 .build_ui(|ui| {
                     lg_ui::theme::apply(ui.ctx(), &pal);
-                    if tab == "mock:route" {
+                    if tab == "mock:grave" {
+                        lg_ui::battles::grave_mock(ui, &pal, &mut win.icons, &app);
+                    } else if tab == "mock:route" {
                         route_mock(ui, &pal, &mut win.icons, app.world.data());
                     } else if tab == "mock:merge" {
                         merge_mock(ui, &pal, &mut win.icons, app.world.data());
