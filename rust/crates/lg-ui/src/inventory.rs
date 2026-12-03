@@ -2547,23 +2547,15 @@ impl InventoryView {
                                 }
                             }
                         }
-                        // the version picked: its four pieces framed (gold the plain, silver the shiny)
+                        // the version picked stands out: the other one darkened
                         if two_rows
                             && selected
                             && let Some(shiny) = st_row
                         {
-                            // highlighted as the ST page does its piece: a strong frame, the other version dimmed
-                            let row_of = |sh: bool| {
-                                let ry = if sh { ty + TILE + 6.0 } else { ty };
-                                Rect::from_min_size(pos2(tx, ry), vec2(4.0 * TILE + 3.0 * 6.0, TILE))
-                            };
-                            painter.rect_filled(row_of(!shiny).expand(2.0), 0.0, Color32::from_black_alpha(150));
-                            painter.rect_stroke(
-                                row_of(shiny).expand(3.0),
-                                0.0,
-                                Stroke::new(3.0, if shiny { SHINY } else { p.gold_hover }),
-                                StrokeKind::Outside,
-                            );
+                            // no frame: the other version darkened
+                            let ry = if shiny { ty } else { ty + TILE + 6.0 };
+                            let other = Rect::from_min_size(pos2(tx, ry), vec2(4.0 * TILE + 3.0 * 6.0, TILE));
+                            painter.rect_filled(other.expand(2.0), 0.0, Color32::from_black_alpha(150));
                         }
                         let token = token_of(s);
                         // the set: its name, its bonus, and the token the forge crafts its pieces from
@@ -4401,12 +4393,13 @@ fn st_bar(
                 let Some(rank) = ranked.iter().enumerate().position(|(i, c)| !used[i] && same(&c.held, h)) else { continue };
                 used[rank] = true;
                 let lock_at = ir.left_top() + vec2(6.0, 7.0);
+                // faded with its copy when the other version is picked
                 if rank == 0 {
-                    lock(&painter, lock_at, 12.0, p.gold, false);
+                    lock(plain_p, lock_at, 12.0, p.gold, false);
                 } else if rank == 1 && mode == Mode::Backup {
                     // the backup: a green lock, open when let go; a click lets it go or keeps it again
                     let held = kept >= 2;
-                    lock(&painter, lock_at, 12.0, if held { fixed::GREEN } else { fixed::MUTED }, !held);
+                    lock(plain_p, lock_at, 12.0, if held { fixed::GREEN } else { fixed::MUTED }, !held);
                     let lr = Rect::from_center_size(lock_at, vec2(14.0, 16.0));
                     let resp = ui
                         .interact(lr, ui.scope_id().with(("st-backup", *id, n)), Sense::click())
