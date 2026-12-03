@@ -1878,27 +1878,30 @@ mod label_tests {
         for it in [item(1, "UT"), item(2, "UT"), item(3, "ST"), item(4, "UT"), item(5, "T7_RING")] {
             d.items.insert(it);
         }
-        d.ut_colours.insert(1, vec![Colour::Orange]);
+        d.ut_colours.insert(1, vec![Colour::Orange, Colour::Yellow]);
         d.ut_colours.insert(2, vec![Colour::Blue]);
-        d.ut_colours.insert(6, vec![Colour::Red, Colour::Purple]);
+        d.ut_colours.insert(6, vec![Colour::Red, Colour::Orange, Colour::Purple]);
         d.ut_colours.insert(7, vec![Colour::Orange, Colour::Cyan, Colour::Green]);
         d.ut_colours.insert(8, vec![Colour::Red, Colour::Blue, Colour::Green]);
-        d.items.insert(item(6, "UT"));
-        d.items.insert(item(7, "UT"));
-        d.items.insert(item(8, "UT"));
+        d.ut_colours.insert(9, vec![Colour::Red]);
+        for id in [6, 7, 8, 9] {
+            d.items.insert(item(id, "UT"));
+        }
         let items = super::Items(&d);
         let fit = |mode: &str, id: i32| super::Upe::misfit(&items, mode, id, None);
         let misfit = |id: i32| fit("CUPE:RedOrangeYellow", id);
-        assert_eq!(misfit(1), None, "an orange UT ring in red, orange, yellow");
+        assert_eq!(misfit(1), None, "orange and yellow: two of red, orange, yellow");
+        assert!(misfit(9).is_some_and(|w| w.contains("colour")), "red alone is one of the three");
         assert!(misfit(2).is_some_and(|w| w.contains("colour")), "a blue one");
         assert!(misfit(3).is_some_and(|w| w.contains("ST")), "a set ring");
         assert_eq!(misfit(4), None, "a colour not told: the benefit of the doubt");
         assert!(misfit(5).is_some_and(|w| w.contains("tiered")), "a tiered ring");
-        assert_eq!(fit("gCUPE:BlueGreen", 2), None, "blue in blue or cyan, green: the guild version the same");
-        assert_eq!(fit("CUPE:BluePurple", 2), None, "and in blue, cyan, purple");
-        assert_eq!((misfit(6), fit("CUPE:PurplePink", 6)), (None, None), "a ring of two colours fits a run of either");
+        assert_eq!(fit("gCUPE:BlueGreen", 7), None, "cyan and green: the guild version the same");
+        assert!(fit("CUPE:BlueGreen", 2).is_some(), "blue without green");
+        assert!(fit("CUPE:BluePurple", 2).is_some(), "blue alone is one of blue, cyan, purple");
+        assert_eq!(misfit(6), None, "red and orange");
+        assert!(fit("CUPE:PurplePink", 6).is_some(), "purple without pink");
         assert_eq!(fit("CUPE:Rainbow", 7), None, "orange (for red and yellow), cyan and green: a rainbow");
         assert!(fit("CUPE:Rainbow", 8).is_some(), "no yellow or orange: not a rainbow");
-        assert!(fit("CUPE:Rainbow", 6).is_some());
     }
 }

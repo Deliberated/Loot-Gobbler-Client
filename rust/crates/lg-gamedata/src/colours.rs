@@ -119,57 +119,65 @@ fn family(h: f32, v: f32) -> Fam {
     Fam::C(c)
 }
 
-/// What a C-UPE run is played in: a group of colours. An item fits it with any of the group's colours; Rainbow
-/// asks for each of its parts (red or orange, blue or cyan, yellow or orange, green) among the item's colours.
+/// What a C-UPE run is played in: a group of colours. Its parts each take one of their colours; an item fits with
+/// `need` of its parts among its colours (any two of red, orange, yellow; blue or cyan and green; every part of a
+/// rainbow).
 #[derive(Debug, PartialEq, Eq)]
 pub struct Group {
     /// As saved in a run's mode (`CUPE:<code>`).
     pub code: &'static str,
     /// As shown.
     pub label: &'static str,
-    /// Its colours: one of them fits (Rainbow: its parts, each needed).
     pub parts: &'static [&'static [Colour]],
+    pub need: usize,
     pub rainbow: bool,
 }
 
 use Colour as K;
 
 pub const GROUPS: [Group; 7] = [
-    Group { code: "RedOrangeYellow", label: "Red, Orange, Yellow", parts: &[&[K::Red, K::Orange, K::Yellow]], rainbow: false },
-    Group { code: "BlueGreen", label: "Blue or Cyan, Green", parts: &[&[K::Blue, K::Cyan, K::Green]], rainbow: false },
-    Group { code: "BluePurple", label: "Blue, Cyan, Purple", parts: &[&[K::Blue, K::Cyan, K::Purple]], rainbow: false },
-    Group { code: "PurplePink", label: "Purple, Pink", parts: &[&[K::Purple, K::Pink]], rainbow: false },
-    Group { code: "White", label: "White", parts: &[&[K::White]], rainbow: false },
-    Group { code: "Black", label: "Black", parts: &[&[K::Black]], rainbow: false },
+    Group {
+        code: "RedOrangeYellow",
+        label: "Red, Orange, Yellow",
+        parts: &[&[K::Red], &[K::Orange], &[K::Yellow]],
+        need: 2,
+        rainbow: false,
+    },
+    Group { code: "BlueGreen", label: "Blue or Cyan, Green", parts: &[&[K::Blue, K::Cyan], &[K::Green]], need: 2, rainbow: false },
+    Group { code: "BluePurple", label: "Blue, Cyan, Purple", parts: &[&[K::Blue], &[K::Cyan], &[K::Purple]], need: 2, rainbow: false },
+    Group { code: "PurplePink", label: "Purple, Pink", parts: &[&[K::Purple], &[K::Pink]], need: 2, rainbow: false },
+    Group { code: "White", label: "White", parts: &[&[K::White]], need: 1, rainbow: false },
+    Group { code: "Black", label: "Black", parts: &[&[K::Black]], need: 1, rainbow: false },
     Group {
         code: "Rainbow",
         label: "Rainbow",
         parts: &[&[K::Red, K::Orange], &[K::Blue, K::Cyan], &[K::Yellow, K::Orange], &[K::Green]],
+        need: 4,
         rainbow: true,
     },
 ];
 
 impl Group {
-    /// The group saved as `code`; a single colour (as runs were saved before the groups) its first group.
+    /// The group saved as `code`; a single colour (as runs were saved before the groups) the first group with it.
     pub fn by_code(code: &str) -> Option<&'static Group> {
         GROUPS.iter().find(|g| g.code.eq_ignore_ascii_case(code)).or_else(|| {
             let c = Colour::by_name(code)?;
-            GROUPS.iter().find(|g| !g.rainbow && g.parts[0].contains(&c))
+            GROUPS.iter().find(|g| !g.rainbow && g.parts.iter().any(|p| p.contains(&c)))
         })
     }
 
-    /// Whether an item of these colours fits a run of this group.
+    /// Whether an item of these colours fits a run of this group: `need` of its parts among them.
     pub fn fits(&self, colours: &[Colour]) -> bool {
-        if self.rainbow {
-            self.parts.iter().all(|p| p.iter().any(|c| colours.contains(c)))
-        } else {
-            self.parts[0].iter().any(|c| colours.contains(c))
-        }
+        self.parts.iter().filter(|p| p.iter().any(|c| colours.contains(c))).count() >= self.need
     }
 
     /// The colours its bar and badge blend, in order.
     pub fn blend(&self) -> Vec<Colour> {
-        if self.rainbow { vec![K::Red, K::Orange, K::Yellow, K::Green, K::Cyan, K::Blue, K::Purple] } else { self.parts[0].to_vec() }
+        if self.rainbow {
+            vec![K::Red, K::Orange, K::Yellow, K::Green, K::Cyan, K::Blue, K::Purple]
+        } else {
+            self.parts.iter().flat_map(|p| p.iter().copied()).collect()
+        }
     }
 
     /// Whether it is pale (dark text on it).
@@ -244,7 +252,8 @@ pub fn judge(img: &Image, slot_type: i32) -> Option<Judged> {
                 continue;
             }
         }
-        if s < 0.4 || v < 0.35 {
+        // dull pixels are white, grey or black; a dark one with a clear hue counts as its colour (dark blue is blue)
+        if s < 0.4 || (v < 0.35 && s < 0.55) {
             let f = if v > 0.75 && s < 0.25 {
                 Fam::C(Colour::White)
             } else if v > 0.4 {

@@ -1,5 +1,5 @@
-//! Every C-UPE item's colours as reviewed by hand on 2026-12-03 (the picture's judgement where it was right, the
-//! reviewer's where it was not). Items the game adds later are judged from their picture (see [`crate::colours`]).
+//! Every C-UPE item's colours: as set by hand in the review of 2026-12-03 where the reviewer saved them, else as
+//! judged from the picture. Items the game adds later are judged from their picture (see [`crate::colours`]).
 //! Generated from the review; edit an entry to correct an item.
 
 use crate::colours::Colour as C;
@@ -26,10 +26,10 @@ pub const TABLE: &[(i32, &[C])] = &[
     (612, &[C::Purple]),                                                            // Seal of Divine Focus
     (613, &[C::Red, C::Green]),                                                     // Peppermint Wakizashi
     (786, &[C::Orange]),                                                            // Colossal Ring of the Crucible
-    (787, &[C::Black]),                                                             // Shattered Ring of the Crucible
+    (787, &[C::Green]),                                                             // Shattered Ring of the Crucible
     (788, &[C::Orange]),                                                            // Robotic Ring of the Crucible
-    (789, &[C::Pink]),                                                              // Corrupted Ring of the Crucible
-    (1021, &[C::Yellow]),                                                           // The Golden Forgotten Crown
+    (789, &[C::Purple]),                                                            // Corrupted Ring of the Crucible
+    (1021, &[C::Orange, C::Yellow]),                                                // The Golden Forgotten Crown
     (1023, &[C::Orange]),                                                           // Spooky Smasher
     (1024, &[C::Cyan, C::Blue]),                                                    // Longbow of Spirits and Shadows
     (1151, &[C::Red]),                                                              // Tome of the Mushroom Tribes
@@ -86,11 +86,11 @@ pub const TABLE: &[(i32, &[C])] = &[
     (1399, &[C::White]),                                                            // Blade of Ages
     (1405, &[C::Black]),                                                            // Necronomicon
     (1406, &[C::Cyan, C::Blue]),                                                    // Scholar's Seal
-    (1407, &[C::Cyan, C::Blue]),                                                    // Ronin's Wakizashi
+    (1407, &[C::Blue]),                                                             // Ronin's Wakizashi
     (1408, &[C::Red]),                                                              // Corruption Cutter
     (1417, &[C::Blue]),                                                             // Cloak of Refraction
     (1418, &[C::Blue]),                                                             // Fractured Gemstone Wakizashi
-    (1421, &[C::Green]),                                                            // Star of Enlightenment
+    (1421, &[C::Green, C::Blue]),                                                   // Star of Enlightenment
     (1458, &[C::Orange, C::Pink]),                                                  // Hatchling Blades
     (1459, &[C::Orange]),                                                           // Caramel Spellblade
     (1460, &[C::Orange, C::Green]),                                                 // Egg Basher
@@ -127,7 +127,7 @@ pub const TABLE: &[(i32, &[C])] = &[
     (2011, &[C::Yellow]),                                                           // Shining Blade
     (2015, &[C::Purple]),                                                           // Quartermaster Scabbard (shiny)
     (2018, &[C::Red, C::Blue]),                                                     // Crystal Mace (shiny)
-    (2021, &[C::Red, C::Pink]),                                                     // Void Blade (shiny)
+    (2021, &[C::Red]),                                                              // Void Blade (shiny)
     (2023, &[C::Red]),                                                              // E.Y.E. (shiny)
     (2025, &[C::Red, C::Yellow]),                                                   // Esben's Shaman Attire (shiny)
     (2026, &[C::Black]),                                                            // Pirate King's Cutlass (shiny)
@@ -164,7 +164,7 @@ pub const TABLE: &[(i32, &[C])] = &[
     (2878, &[C::Yellow]),                                                           // Amulet of Dispersion
     (2879, &[C::Blue]),                                                             // Crystal Wand
     (2880, &[C::Blue]),                                                             // Trap of the Vile Spirit
-    (2881, &[C::Black]),                                                            // Tablet of the King's Avatar
+    (2881, &[C::Green]),                                                            // Tablet of the King's Avatar
     (2976, &[C::Yellow, C::Green]),                                                 // Ring of the Sphinx
     (2977, &[C::Yellow, C::Cyan]),                                                  // Ring of the Nile
     (2978, &[C::Yellow]),                                                           // Ring of the Pyramid
@@ -184,7 +184,7 @@ pub const TABLE: &[(i32, &[C])] = &[
     (3076, &[C::Purple]),                                                           // Wand of the Bulwark
     (3077, &[C::Black]),                                                            // Ancient Stone Sword
     (3078, &[C::Black]),                                                            // Seal of Blasphemous Prayer
-    (3079, &[C::Pink]),                                                             // Quiver of Thunder
+    (3079, &[C::Purple, C::Pink]),                                                  // Quiver of Thunder
     (3080, &[C::Blue, C::White]),                                                   // Helm of the Juggernaut
     (3081, &[C::Yellow, C::White]),                                                 // Tome of Purification
     (3082, &[C::Red, C::Blue, C::Purple]),                                          // Dirk of Cronus
@@ -226,11 +226,11 @@ pub const TABLE: &[(i32, &[C])] = &[
     (3291, &[C::Yellow, C::White]),                                                 // Pirate King's Cutlass
     (3292, &[C::Green]),                                                            // Doku No Ken
     (3294, &[C::Orange]),                                                           // Leaf Bow
-    (3295, &[C::White]),                                                            // Doctor Swordsworth
+    (3295, &[C::Orange]),                                                           // Doctor Swordsworth
     (3296, &[C::Orange]),                                                           // Ship's Wheel Shield
     (3297, &[C::Yellow]),                                                           // X-Marks-the-Spot Spell
     (3298, &[C::Black]),                                                            // Tome of Piracy
-    (3299, &[C::Cyan]),                                                             // Brine Quiver
+    (3299, &[C::Cyan, C::Blue]),                                                    // Brine Quiver
     (3300, &[C::Red]),                                                              // Crossbones Skull
     (3301, &[C::White]),                                                            // Parrot Skeleton Scepter
     (3306, &[C::Orange]),                                                           // KoalaPOW
@@ -291,7 +291,7 @@ pub const TABLE: &[(i32, &[C])] = &[
     (3856, &[C::Red]),                                                              // Wand of Ancient Terror
     (3857, &[C::Blue]),                                                             // Dagger of the Terrible Talon
     (3858, &[C::Green, C::Purple, C::Pink]),                                        // Bow of Nightmares
-    (3859, &[C::Orange]),                                                           // Staff of Horrific Knowledge
+    (3859, &[C::Orange, C::Green]),                                                 // Staff of Horrific Knowledge
     (3860, &[C::Red]),                                                              // Corrupted Cleaver
     (3912, &[C::Orange, C::Yellow]),                                                // The Right Hook (shiny)
     (3913, &[C::Red]),                                                              // Snake Charmer Pungi (shiny)
@@ -317,7 +317,7 @@ pub const TABLE: &[(i32, &[C])] = &[
     (4053, &[C::Blue]),                                                             // Gem of Tenderness
     (4054, &[C::Red]),                                                              // Gem of Adoration
     (4055, &[C::Pink]),                                                             // Soulful Affection
-    (4058, &[C::Yellow]),                                                           // Mask of Anubis
+    (4058, &[C::Yellow, C::Purple]),                                                // Mask of Anubis
     (4059, &[C::Yellow]),                                                           // Mask of Lightning
     (4060, &[C::Orange]),                                                           // Mask of Cnidaria
     (4061, &[C::Green]),                                                            // Mask of Mucus
@@ -406,7 +406,7 @@ pub const TABLE: &[(i32, &[C])] = &[
     (5795, &[C::Blue]),                                                             // Sandstone Seal (shiny)
     (5796, &[C::Red]),                                                              // Tipsy Topper (shiny)
     (5798, &[C::White]),                                                            // Igneous Starblossom (shiny)
-    (5800, &[C::Black]),                                                            // Chain Dagger (shiny)
+    (5800, &[C::Blue]),                                                             // Chain Dagger (shiny)
     (5846, &[C::Cyan]),                                                             // Enchanted Ice Blade
     (5847, &[C::Cyan]),                                                             // Staff of Iceblast
     (5848, &[C::Cyan]),                                                             // Eternal Snowflake Wand
@@ -425,7 +425,7 @@ pub const TABLE: &[(i32, &[C])] = &[
     (6663, &[C::Red, C::Orange, C::Yellow, C::White]),                              // Esben's Wedding Ring (shiny)
     (6664, &[C::Purple]),                                                           // Magical Lodestone (shiny)
     (6665, &[C::Purple]),                                                           // Morning Square (shiny)
-    (6668, &[C::Green]),                                                            // The Triangle (shiny)
+    (6668, &[C::Green, C::Blue]),                                                   // The Triangle (shiny)
     (6703, &[C::Yellow]),                                                           // Conqueror's Crown
     (6858, &[C::Cyan, C::Blue]),                                                    // Icicle Launcher
     (6859, &[C::Cyan]),                                                             // Frost Lich's Finger
@@ -444,10 +444,10 @@ pub const TABLE: &[(i32, &[C])] = &[
     (7296, &[C::Purple, C::Pink]),                                                  // Cloak of Bloody Surprises (shiny)
     (7303, &[C::Pink]),                                                             // Ring of Divine Faith (shiny)
     (7305, &[C::Green, C::Pink]),                                                   // Ronin's Wakizashi (shiny)
-    (7306, &[C::Orange, C::Yellow]),                                                // Tlatoani's Shroud (shiny)
+    (7306, &[C::Orange, C::Blue]),                                                  // Tlatoani's Shroud (shiny)
     (7307, &[C::Green]),                                                            // Ring of the Sphinx (shiny)
     (7309, &[C::Red, C::Orange]),                                                   // Quiver of Thunder (shiny)
-    (7312, &[C::Black]),                                                            // Damnation (shiny)
+    (7312, &[C::Red]),                                                              // Damnation (shiny)
     (7315, &[C::Red, C::Orange, C::Yellow]),                                        // Solar Flare Igniter
     (7317, &[C::Orange, C::Yellow]),                                                // Crest of the Rising Sun
     (7319, &[C::Yellow]),                                                           // Bloom-Fire Scepter
@@ -518,11 +518,11 @@ pub const TABLE: &[(i32, &[C])] = &[
     (8340, &[C::Red, C::Yellow]),                                                   // Resounding Shield
     (8341, &[C::Yellow]),                                                           // Ornamental Prism
     (8342, &[C::Red]),                                                              // Nativity Tome
-    (8343, &[C::Green]),                                                            // Holly Poison
+    (8343, &[C::Red, C::Green]),                                                    // Holly Poison
     (8344, &[C::Green]),                                                            // Advent Seal
     (8345, &[C::Green]),                                                            // Ilex Star
     (8346, &[C::Red, C::Yellow]),                                                   // Scepter of Sainthood
-    (8386, &[C::White]),                                                            // Orb of Aether
+    (8386, &[C::Purple]),                                                           // Orb of Aether
     (8732, &[C::Blue]),                                                             // Skull-splitter Sword
     (8841, &[C::Orange]),                                                           // Corsair Ring
     (8842, &[C::Blue]),                                                             // Diamond-Bladed Katana
@@ -535,7 +535,7 @@ pub const TABLE: &[(i32, &[C])] = &[
     (8857, &[C::Yellow]),                                                           // Staff of the Rising Sun
     (8862, &[C::Orange]),                                                           // Thousand Suns Spell
     (8863, &[C::Orange]),                                                           // Robe of the Summer Solstice
-    (8960, &[C::Red, C::Orange]),                                                   // Ring of the Burning Sun
+    (8960, &[C::Orange]),                                                           // Ring of the Burning Sun
     (8961, &[C::Yellow]),                                                           // Bow of the Morning Star
     (8963, &[C::Orange]),                                                           // Sword of Illumination
     (8994, &[C::Blue]),                                                             // Wakizashi of Eastern Winds
@@ -549,7 +549,7 @@ pub const TABLE: &[(i32, &[C])] = &[
     (9085, &[C::White]),                                                            // An Icicle
     (9086, &[C::Yellow]),                                                           // Staff of Yuletide Carols
     (9087, &[C::Blue]),                                                             // Salju
-    (9088, &[C::Red, C::Green]),                                                    // Bramble Bow
+    (9088, &[C::Red, C::Pink]),                                                     // Bramble Bow
     (9089, &[C::Green]),                                                            // Cocoon Quiver
     (9152, &[C::Red]),                                                              // Wakizashi of Crossing Fires
     (9610, &[C::Cyan, C::Blue]),                                                    // Bow of Eternal Frost
@@ -560,7 +560,7 @@ pub const TABLE: &[(i32, &[C])] = &[
     (9669, &[C::Black]),                                                            // The Forgotten Ring
     (10291, &[C::Blue, C::Pink]),                                                   // Mace of the Celestial Forest
     (10303, &[C::Orange]),                                                          // Hivemind Mace
-    (10304, &[C::Red]),                                                             // Incubation Mace
+    (10304, &[C::Red, C::Purple]),                                                  // Incubation Mace
     (11040, &[C::Cyan, C::Blue]),                                                   // Titan's Heart (shiny)
     (11041, &[C::Red, C::Cyan]),                                                    // Big Berdtha (shiny)
     (11044, &[C::Blue]),                                                            // Obsidian Lyre (shiny)
@@ -598,7 +598,7 @@ pub const TABLE: &[(i32, &[C])] = &[
     (14294, &[C::Orange]),                                                          // His Majesty's Eminence
     (14336, &[C::Blue]),                                                            // Crystal Mace
     (14341, &[C::Red, C::Pink]),                                                    // Mace of the North Pole
-    (14398, &[C::Orange]),                                                          // Amulet of Elemental Fire
+    (14398, &[C::Orange, C::Yellow]),                                               // Amulet of Elemental Fire
     (14399, &[C::White]),                                                           // Amulet of Elemental Air
     (14400, &[C::Blue]),                                                            // Amulet of Elemental Water
     (14401, &[C::Green]),                                                           // Amulet of Elemental Earth
@@ -617,7 +617,7 @@ pub const TABLE: &[(i32, &[C])] = &[
     (14452, &[C::Black]),                                                           // Ritual Khopesh
     (14453, &[C::White]),                                                           // Pirate's Sidearms
     (14456, &[C::Red, C::Black]),                                                   // Sunken Fire Opal Ring
-    (14457, &[C::Black]),                                                           // Faded Heart Scarab
+    (14457, &[C::Red]),                                                             // Faded Heart Scarab
     (14458, &[C::Red, C::Purple]),                                                  // Fractured Hannya
     (14464, &[C::White]),                                                           // Valor
     (14465, &[C::Purple]),                                                          // Dusky Catalyst
@@ -675,7 +675,7 @@ pub const TABLE: &[(i32, &[C])] = &[
     (17634, &[C::Cyan]),                                                            // Aspirant's Hide
     (17635, &[C::Cyan]),                                                            // Ring of the Stalwart
     (17636, &[C::Cyan]),                                                            // Ring of the Magus
-    (17691, &[C::Yellow]),                                                          // Amulet of Lightning
+    (17691, &[C::Yellow, C::Green]),                                                // Amulet of Lightning
     (17700, &[C::Cyan, C::Blue, C::White]),                                         // Beekeeper's Flamethrower (shiny)
     (17706, &[C::Cyan]),                                                            // Aspirant's Sword
     (17707, &[C::Cyan]),                                                            // Aspirant's Bow
@@ -703,12 +703,12 @@ pub const TABLE: &[(i32, &[C])] = &[
     (17931, &[C::Blue]),                                                            // Gladiator Guard (shiny)
     (17933, &[C::Green]),                                                           // Spider Shuriken (shiny)
     (17934, &[C::Yellow]),                                                          // Cloak of the Mad God (shiny)
-    (17935, &[C::Black]),                                                           // Cnidaria Rod (shiny)
+    (17935, &[C::Purple]),                                                          // Cnidaria Rod (shiny)
     (17936, &[C::Green, C::Pink]),                                                  // Polarity Poison (shiny)
     (18074, &[C::Orange]),                                                          // Piper's Pan Flute
     (18079, &[C::Orange, C::Yellow]),                                               // Mouse Trap
     (18345, &[C::White]),                                                           // Needlessly Large Spoon
-    (18347, &[C::Orange, C::Cyan]),                                                 // Polarity Poison
+    (18347, &[C::Blue]),                                                            // Polarity Poison
     (18355, &[C::Red]),                                                             // Chefs Atire
     (18358, &[C::White]),                                                           // Eggshell Cowl
     (18360, &[C::White]),                                                           // Chef's Hat
@@ -731,7 +731,7 @@ pub const TABLE: &[(i32, &[C])] = &[
     (19756, &[C::Orange]),                                                          // Pirate King's Cutlass
     (19757, &[C::Orange]),                                                          // Cloak of Cubic Enigma
     (19948, &[C::Black]),                                                           // Wavecrest Concertina
-    (19950, &[C::Green]),                                                           // Snake Charmer Pungi
+    (19950, &[C::Green, C::Cyan]),                                                  // Snake Charmer Pungi
     (19951, &[C::Yellow]),                                                          // Pharaoh's Requiem
     (19969, &[C::Black]),                                                           // Orb of Conquest
     (19971, &[C::Red, C::Black]),                                                   // Chief's War Horn
@@ -744,14 +744,14 @@ pub const TABLE: &[(i32, &[C])] = &[
     (20604, &[C::Blue]),                                                            // Ethereal Happi
     (20605, &[C::Orange]),                                                          // Taiko Drums
     (20606, &[C::Red]),                                                             // Elegant Parasol
-    (20703, &[C::Black]),                                                           // Basic Fishing Rod
+    (20703, &[C::Orange]),                                                          // Basic Fishing Rod
     (20706, &[C::Pink]),                                                            // Flowering Kimono
     (20722, &[C::Orange]),                                                          // Intermediate Fishing Rod
     (20723, &[C::Orange]),                                                          // Master Fishing Rod
     (20726, &[C::Cyan]),                                                            // Legendary Fishing Rod
     (20745, &[C::Blue]),                                                            // Fortitude
     (20746, &[C::Orange, C::Yellow, C::Purple]),                                    // Vigor
-    (20764, &[C::Black]),                                                           // Token of Happiness
+    (20764, &[C::Blue]),                                                            // Token of Happiness
     (20765, &[C::Red, C::Yellow]),                                                  // Token of Warmth
     (20766, &[C::Purple]),                                                          // Mischief
     (20795, &[C::Blue, C::Purple]),                                                 // Kagenohikari
@@ -778,7 +778,7 @@ pub const TABLE: &[(i32, &[C])] = &[
     (21210, &[C::Red, C::Black]),                                                   // Prism of Shattered Light
     (21227, &[C::Red, C::Black]),                                                   // Tome of the Tarnished Gods
     (21228, &[C::Black]),                                                           // Cloak of the Darkened Sun
-    (23326, &[C::Black]),                                                           // Jade Storm
+    (23326, &[C::Green]),                                                           // Jade Storm
     (23327, &[C::White]),                                                           // Cloak of the Mad God
     (23328, &[C::Blue]),                                                            // Shield of Flowing Clarity
     (23330, &[C::Cyan]),                                                            // Random Spell Extraction Device
@@ -791,7 +791,7 @@ pub const TABLE: &[(i32, &[C])] = &[
     (23343, &[C::Red]),                                                             // Challenger Helm
     (23344, &[C::Yellow]),                                                          // Shield of Pogmur
     (23346, &[C::Purple]),                                                          // Seal of Eternal Life
-    (23347, &[C::Yellow]),                                                          // Lightning in a Bottle
+    (23347, &[C::Orange, C::Yellow]),                                               // Lightning in a Bottle
     (23349, &[C::White]),                                                           // Epiphany Skull
     (23351, &[C::Red, C::Pink]),                                                    // Helium Trap
     (23352, &[C::White]),                                                           // Karma Orb
@@ -805,7 +805,7 @@ pub const TABLE: &[(i32, &[C])] = &[
     (23625, &[C::Orange, C::Cyan]),                                                 // Boundless Vessel
     (23627, &[C::Cyan]),                                                            // Deliverance
     (23631, &[C::Red, C::Yellow, C::Pink]),                                         // Amulet of Desecration
-    (23732, &[C::Black]),                                                           // Damnation
+    (23732, &[C::Cyan]),                                                            // Damnation
     (23742, &[C::Green, C::Cyan, C::Blue]),                                         // Command Cornea
     (23745, &[C::Green, C::Cyan]),                                                  // Sinister Syringes
     (23794, &[C::Cyan]),                                                            // Jailer's Scythe
@@ -813,7 +813,7 @@ pub const TABLE: &[(i32, &[C])] = &[
     (23915, &[C::White]),                                                           // Overwhelming Axehead
     (23916, &[C::Black]),                                                           // Motivational Megaphone
     (23919, &[C::Green]),                                                           // Cackling Straitjacket
-    (24414, &[C::Black]),                                                           // Wretched Rags
+    (24414, &[C::Yellow]),                                                          // Wretched Rags
     (24834, &[C::Green]),                                                           // Soul's Guidance
     (24965, &[C::Cyan, C::White]),                                                  // Hero's Dagger
     (24966, &[C::Red, C::Cyan]),                                                    // Hero's Bow
@@ -899,20 +899,20 @@ pub const TABLE: &[(i32, &[C])] = &[
     (28466, &[C::Pink]),                                                            // Swim Tube
     (28467, &[C::Orange]),                                                          // Sun Hat
     (28478, &[C::Blue]),                                                            // Coral Soda
-    (28479, &[C::Black]),                                                           // Chocsicle
+    (28479, &[C::Orange]),                                                          // Chocsicle
     (28480, &[C::Orange, C::White]),                                                // Bottled Lemonade
     (28829, &[C::Yellow]),                                                          // Avarice
     (28830, &[C::Yellow]),                                                          // Gambler's Fate
     (28832, &[C::Red, C::Pink]),                                                    // Turncoat Cape
     (28833, &[C::Yellow]),                                                          // Collector's Monocle
     (28834, &[C::Orange]),                                                          // Lumiaire
-    (28835, &[C::Red]),                                                             // Chaotic Scripture
+    (28835, &[C::Red, C::Blue]),                                                    // Chaotic Scripture
     (28837, &[C::Red, C::Orange, C::Purple]),                                       // Vesture of Duality
     (28838, &[C::Orange]),                                                          // Divine Coronation
     (28839, &[C::Purple]),                                                          // Superior
     (28840, &[C::Purple]),                                                          // Genesis Spell
     (28843, &[C::Purple]),                                                          // Diplomatic Robe
-    (28844, &[C::Black]),                                                           // Chancellor's Cranium
+    (28844, &[C::Purple]),                                                          // Chancellor's Cranium
     (28846, &[C::Red, C::Orange]),                                                  // Enforcer
     (28847, &[C::Orange]),                                                          // Ballistic Star
     (28848, &[C::Red, C::Orange]),                                                  // Centaur's Shielding
@@ -931,7 +931,7 @@ pub const TABLE: &[(i32, &[C])] = &[
     (30037, &[C::Blue, C::Purple, C::White]),                                       // Helm of the Juggernaut - Midas
     (30038, &[C::Blue, C::Purple, C::White]),                                       // Helm of the Juggernaut - Jade
     (30039, &[C::Blue, C::Purple, C::White]),                                       // Helm of the Juggernaut - Chaos
-    (30041, &[C::Pink]),                                                            // Quiver of Thunder - Overcharged
+    (30041, &[C::Purple, C::Pink]),                                                 // Quiver of Thunder - Overcharged
     (30042, &[C::Red]),                                                             // Orb of Conflict - Chaos
     (30050, &[C::Green]),                                                           // Leaf Dragon Hide Armor
     (30051, &[C::Cyan, C::Blue]),                                                   // Water Dragon Silk Robe
@@ -981,12 +981,12 @@ pub const TABLE: &[(i32, &[C])] = &[
     (37679, &[C::Orange, C::Yellow]),                                               // Groovy Mango
     (37680, &[C::Orange]),                                                          // Baked Bow
     (37681, &[C::Blue]),                                                            // Caduceus Of Enlightened Chaos
-    (37682, &[C::Red, C::Green]),                                                   // Blade of Blooming
+    (37682, &[C::Green]),                                                           // Blade of Blooming
     (37689, &[C::Black]),                                                           // Fool's Prism
     (37691, &[C::White]),                                                           // Eggshell Carapace
     (37692, &[C::Orange]),                                                          // Carrotroot Vestments
     (37693, &[C::Orange]),                                                          // Fudgeclad Armor
-    (38292, &[C::Purple]),                                                          // Fractured Gemstone Wakizashi (shiny)
+    (38292, &[C::Blue, C::Purple]),                                                 // Fractured Gemstone Wakizashi (shiny)
     (38293, &[C::Purple, C::Pink]),                                                 // Poison Fang Dagger (shiny)
     (38294, &[C::Black]),                                                           // Scholar's Seal (shiny)
     (38295, &[C::Blue, C::Black]),                                                  // The Forgotten Crown (shiny)
@@ -998,7 +998,7 @@ pub const TABLE: &[(i32, &[C])] = &[
     (38501, &[C::Yellow, C::Purple]),                                               // Ballistic Star (shiny)
     (38502, &[C::Green]),                                                           // Orb of Sweet Demise (shiny)
     (38515, &[C::Yellow, C::Blue]),                                                 // Incubation Mace (shiny)
-    (38520, &[C::Black]),                                                           // Scepter of Fulmination (shiny)
+    (38520, &[C::Blue]),                                                            // Scepter of Fulmination (shiny)
     (38522, &[C::Green]),                                                           // Wand of the Bulwark (shiny)
     (38525, &[C::Pink]),                                                            // Cloak of Refraction (shiny)
     (38528, &[C::Orange, C::Yellow]),                                               // Steam Pipe (shiny)
@@ -1007,7 +1007,7 @@ pub const TABLE: &[(i32, &[C])] = &[
     (38543, &[C::Orange]),                                                          // Bramble Bow (shiny)
     (38544, &[C::Red, C::Cyan, C::Blue, C::Pink]),                                  // Corsair Ring (shiny)
     (38545, &[C::Red]),                                                             // Jade Storm (shiny)
-    (38546, &[C::Red, C::Pink]),                                                    // Leaf Dragon Hide Armor (shiny)
+    (38546, &[C::Pink]),                                                            // Leaf Dragon Hide Armor (shiny)
     (38547, &[C::White]),                                                           // Brain Cube (shiny)
     (38548, &[C::Red]),                                                             // Barnacle Basher (shiny)
     (38549, &[C::White]),                                                           // Valor (shiny)
@@ -1038,7 +1038,7 @@ pub const TABLE: &[(i32, &[C])] = &[
     (41484, &[C::White]),                                                           // Arcane Rapier (shiny)
     (41485, &[C::Red]),                                                             // Ghostly Prism (shiny)
     (41486, &[C::Black]),                                                           // Bracer of the Guardian (shiny)
-    (41488, &[C::Red]),                                                             // Perennial Cranium (shiny)
+    (41488, &[C::Red, C::Green]),                                                   // Perennial Cranium (shiny)
     (41652, &[C::Cyan]),                                                            // Frost Storm Bow
     (41654, &[C::Cyan]),                                                            // Snow Branch
     (41656, &[C::Cyan, C::Blue, C::White]),                                         // Snowflake Blade
@@ -1091,7 +1091,7 @@ pub const TABLE: &[(i32, &[C])] = &[
     (42282, &[C::Red]),                                                             // Ceremonial Wand
     (42284, &[C::Red]),                                                             // Blood Siphoning Katana
     (42286, &[C::Red]),                                                             // Occult Bow
-    (42289, &[C::Red]),                                                             // Scepter of the Transgressor
+    (42289, &[C::Red, C::Orange]),                                                  // Scepter of the Transgressor
     (42290, &[C::Red, C::Orange]),                                                  // Esoteric Buckler
     (42292, &[C::Red]),                                                             // Scarlet Etched Branch
     (42294, &[C::Red]),                                                             // Blood Ritual Tools
@@ -1113,7 +1113,7 @@ pub const TABLE: &[(i32, &[C])] = &[
     (46071, &[C::Blue]),                                                            // Esben's Shaman Attire
     (46072, &[C::Blue]),                                                            // Esben's Wedding Ring
     (47907, &[C::Pink]),                                                            // Ravenous Wand
-    (47947, &[C::Blue, C::Purple]),                                                 // Rectangular Prism
+    (47947, &[C::Blue]),                                                            // Rectangular Prism
     (47955, &[C::White]),                                                           // Cold Front
     (47977, &[C::Blue]),                                                            // Rift Rippers
     (47998, &[C::Blue, C::Purple]),                                                 // Obsidian Lyre
@@ -1133,14 +1133,14 @@ pub const TABLE: &[(i32, &[C])] = &[
     (49469, &[C::Red]),                                                             // Mechanical Kogbold Limb
     (49470, &[C::Orange, C::Yellow]),                                               // Atavistic Soul Sabre
     (49471, &[C::Yellow]),                                                          // Socket Blade
-    (49540, &[C::Red]),                                                             // Trick Scepter ADMIN
+    (49540, &[C::Red, C::Purple]),                                                  // Trick Scepter ADMIN
     (49640, &[C::Black]),                                                           // Pirate's Artillery
     (49690, &[C::Orange]),                                                          // Kogbold Cower Shield
-    (49693, &[C::Black]),                                                           // Scepter of Rust
+    (49693, &[C::Red]),                                                             // Scepter of Rust
     (49694, &[C::Orange, C::Yellow]),                                               // Brain Cube
-    (49695, &[C::Black]),                                                           // Chain Dagger
+    (49695, &[C::Red]),                                                             // Chain Dagger
     (49696, &[C::Orange]),                                                          // Laser Pointer
-    (50307, &[C::Black]),                                                           // Kogbold Multitool
+    (50307, &[C::Red]),                                                             // Kogbold Multitool
     (51675, &[C::Cyan, C::White]),                                                  // Helm of the Juggernaut (shiny)
     (51676, &[C::Red]),                                                             // Skull of Endless Torment (shiny)
     (51677, &[C::Blue, C::Purple, C::White]),                                       // Corruption Cutter (shiny)
@@ -1291,7 +1291,7 @@ pub const TABLE: &[(i32, &[C])] = &[
     (65057, &[C::Orange]),                                                          // Entrancing Hourglass
     (65058, &[C::Orange]),                                                          // Traditional Blouse
     (65059, &[C::Orange]),                                                          // Bronze Pocketwatch
-    (65339, &[C::Red]),                                                             // Trick Mace
+    (65339, &[C::Red, C::Purple]),                                                  // Trick Mace
     (65441, &[C::Yellow, C::Pink, C::White]),                                       // Eggstatic Conductor
     (65504, &[C::Yellow]),                                                          // Divinity (shiny)
     (65505, &[C::Purple, C::White]),                                                // Lumiaire (shiny)
@@ -1303,7 +1303,7 @@ pub const TABLE: &[(i32, &[C])] = &[
     (65511, &[C::Cyan, C::Blue]),                                                   // Laser Pointer (shiny)
     (65512, &[C::Purple, C::Pink]),                                                 // The Twilight Gemstone (shiny)
     (65513, &[C::Green]),                                                           // Star of Enlightenment (shiny)
-    (65514, &[C::Black]),                                                           // Doom Bow (shiny)
+    (65514, &[C::Blue]),                                                            // Doom Bow (shiny)
     (65515, &[C::Cyan, C::White]),                                                  // Cloak of the Planewalker (shiny)
     (65516, &[C::White]),                                                           // Crystal Sword (shiny)
     (65517, &[C::White]),                                                           // Robe of the Mad Scientist (shiny)

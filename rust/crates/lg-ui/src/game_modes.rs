@@ -500,46 +500,31 @@ fn colour_section(
         }
     }
     y += classes.len().div_ceil(per_row) as f32 * (bh + gap) + 10.0;
-    // the colour groups it can fill a loadout of, the most loadouts first: each a long bar of its colours
-    let mut avail: Vec<(usize, u64)> = (0..GROUPS.len()).filter_map(|g| loadouts(g, cl).map(|n| (g, n))).collect();
-    avail.sort_by_key(|(g, n)| (std::cmp::Reverse(*n), *g));
-    let hy = heading(y, "COLOURS");
-    let none_of = GROUPS.len() - avail.len();
-    if none_of > 0 {
-        jtext::draw(
-            &painter,
-            pos2(at.x + 100.0, y + 3.0),
-            Align2::LEFT_TOP,
-            &format!("{none_of} without an item for every slot",),
-            &text(14.0),
-            fixed::MUTED,
-        );
-    }
-    y = hy + 8.0;
-    if avail.is_empty() {
-        y += wrapped(
-            &painter,
-            pos2(at.x, y),
-            &format!("No colour has an item for every slot of a {}.", cl.name),
-            &text(15.0),
-            w,
-            fixed::MUTED,
-        );
-        return y - at.y;
-    }
-    if !avail.iter().any(|(g, _)| g == colour) {
-        *colour = avail[0].0;
+    // every colour group as a long bar of its colours: those it can fill a loadout of first (the most loadouts first),
+    // then, dimmed, those it cannot
+    let mut all: Vec<(usize, Option<u64>)> = (0..GROUPS.len()).map(|g| (g, loadouts(g, cl))).collect();
+    all.sort_by_key(|(g, n)| (n.is_none(), std::cmp::Reverse(n.unwrap_or(0)), *g));
+    y = heading(y, "COLOURS") + 8.0;
+    if all.iter().all(|(g, _)| g != colour) {
+        *colour = all[0].0;
     }
     let bar_w = w.min(620.0);
-    for (i, (g, n)) in avail.iter().enumerate() {
+    for (i, (g, n)) in all.iter().enumerate() {
         let r = Rect::from_min_size(pos2(at.x, y + i as f32 * 42.0), vec2(bar_w, 36.0));
         let resp = ui.interact(r, ui.scope_id().with(("cupe-group", *g)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        crate::mode_badge::group_bar(&painter, r, &GROUPS[*g], *g == *colour, resp.hovered(), &format!("{} loadouts", num(*n as i64)));
+        let note = match n {
+            Some(n) => format!("{} loadouts", num(*n as i64)),
+            None => "a slot without an item".to_string(),
+        };
+        crate::mode_badge::group_bar(&painter, r, &GROUPS[*g], *g == *colour, resp.hovered(), &note);
+        if n.is_none() {
+            painter.rect_filled(r, 0.0, Color32::from_black_alpha(140));
+        }
         if resp.clicked() {
             *colour = *g;
         }
     }
-    y += avail.len() as f32 * 42.0 + 6.0;
+    y += all.len() as f32 * 42.0 + 6.0;
     // its possible loadouts in the colour picked
     let slots = cl.slot_types.unwrap_or_default();
     let counts: Vec<usize> = slots.iter().map(|t| count(*colour, *t)).collect();
@@ -592,7 +577,7 @@ fn colour_section(
     y += wrapped(
         &painter,
         pos2(at.x, y),
-        "An item fits a group with any of its colours (a rainbow needs red or orange, blue or cyan, yellow or orange and green). Each item's colours were reviewed by hand; shiny items have their own.",
+        "An item fits a group with two of its colours (red, orange, yellow: any two; blue, cyan, purple: any two; blue or cyan with green; purple with pink); white and black alone; a rainbow needs red or orange, blue or cyan, yellow or orange and green. Each item's colours were reviewed by hand; shiny items have their own.",
         &text(14.0),
         w,
         fixed::MUTED,
