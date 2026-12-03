@@ -679,7 +679,7 @@ impl CharactersView {
         if c.alive
             && let Some(run) = app.upe.runs.get(&c.char_id)
         {
-            let label = lg_app::upe::label(&run.mode) + if run.no_pet { " · no pet" } else { "" };
+            let label = lg_app::upe::named(&run.mode) + if run.no_pet { " · no pet" } else { "" };
             if run.broken.is_some() {
                 if run.marked {
                     out.push((format!("{label} lost"), UPE_LOST_BG, 1.0));
@@ -687,7 +687,7 @@ impl CharactersView {
             } else if run.marked {
                 out.push((label, UPE_BG, 1.0));
             } else if run.potential() {
-                out.push((lg_app::upe::label(&run.mode), UPE_BG, 0.55));
+                out.push((lg_app::upe::named(&run.mode), UPE_BG, 0.55));
             }
         }
         out.push(("Seasonal".into(), SEASONAL_BG, if c.seasonal { 1.0 } else { 0.22 }));

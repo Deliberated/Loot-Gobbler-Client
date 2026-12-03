@@ -18,11 +18,22 @@ pub struct GameModesView {
     pub no_pet: bool,
     /// The wizard for a new run, while open.
     pub wizard: Option<crate::game_mode_wizard::Wizard>,
+    /// C-UPE: the colour looked at, and the class whose loadouts show (None: the focused character's, else Priest).
+    pub colour: lg_gamedata::colours::Colour,
+    pub class: Option<i32>,
 }
 
 impl Default for GameModesView {
     fn default() -> Self {
-        GameModesView { category: "UPE".into(), variant: "UPE".into(), guild: false, no_pet: false, wizard: None }
+        GameModesView {
+            category: "UPE".into(),
+            variant: "UPE".into(),
+            guild: false,
+            no_pet: false,
+            wizard: None,
+            colour: lg_gamedata::colours::Colour::Red,
+            class: None,
+        }
     }
 }
 
@@ -50,7 +61,8 @@ pub(crate) fn loadout_chips(mode: &str) -> Vec<Chip> {
     let (ut, st, tiered, divine) = (0x8E4FD0, 0xD9A21B, 0x5F6B7A, 0xF2C232);
     let w = Color32::WHITE;
     let st_ink = rgb(0x3A2604);
-    let mut l = match upe::base(mode) {
+    let mut l = match upe::kind(mode) {
+        upe::CUPE => vec![chip("UT of one colour", ut, w, true), chip("ST", st, st_ink, false), chip("Tiered", tiered, w, false)],
         "PPE" => vec![chip("Tiered", tiered, w, true), chip("UT", ut, w, true), chip("ST", st, st_ink, true)],
         "PUPE" => vec![chip("UT", ut, w, true), chip("ST", st, st_ink, false), chip("Tiered", tiered, w, false)],
         "STPE" => vec![chip("ST", st, st_ink, true), chip("UT", ut, w, false), chip("Tiered", tiered, w, false)],
@@ -143,6 +155,9 @@ fn date(zone: &lg_app::localtime::Zone, t: i64) -> String {
 
 impl GameModesView {
     fn mode(&self) -> String {
+        if self.category == "UPE" && self.variant == upe::CUPE {
+            return upe::with_colour(self.guild, self.colour);
+        }
         upe::with_guild(if self.category == "UPE" { &self.variant } else { &self.category }, self.guild)
     }
 
@@ -267,6 +282,10 @@ impl GameModesView {
         let icons = &mut *c.icons;
         let category = self.category.clone();
         let cur_variant = self.variant.clone();
+        let mut colour = self.colour;
+        let mut class = self
+            .class
+            .or_else(|| crate::focus::current(app, c.props).and_then(|(r, _)| app.characters.get(r.char_id)).map(|ch| ch.class_type));
         widgets::section(
             ui,
             &p,
@@ -332,6 +351,10 @@ impl GameModesView {
                 // the rules in full
                 y += 8.0;
                 y += wrapped(&painter, pos2(x, y), info.summary, &text(15.0), w, fixed::MUTED);
+                if category == "UPE" && cur_variant == upe::CUPE {
+                    y += 14.0;
+                    y += colour_section(ui, &p, app, icons, &mut colour, &mut class, pos2(x, y), r.width() - 32.0 - 12.0);
+                }
                 y += 12.0;
                 heading(&painter, &mut y, "Before a run starts");
                 y += wrapped(&painter, pos2(x, y), &format!("•  {PREREQUISITE}"), &text(15.0), w, p.ink);
@@ -391,9 +414,247 @@ impl GameModesView {
         if let Some(v) = variant {
             self.variant = v;
         }
+        self.colour = colour;
+        self.class = class;
         self.guild = toggles.0;
         self.no_pet = toggles.1;
     }
+}
+
+/// C-UPE's items: the untiered (not set) items of the collection with a name (unnamed ones are unused leftovers),
+/// by colour and slot type.
+fn colour_pools(data: &lg_gamedata::GameData) -> std::collections::HashMap<(lg_gamedata::colours::Colour, i32), Vec<i32>> {
+    let mut out: std::collections::HashMap<(lg_gamedata::colours::Colour, i32), Vec<i32>> = Default::default();
+    for (id, c) in &data.ut_colours {
+        if let Some(it) = data.items.item(*id)
+            && it.is_ut()
+            && !it.is_st()
+            && it.named
+            && it.is_collectible()
+        {
+            out.entry((*c, it.slot_type)).or_default().push(*id);
+        }
+    }
+    for v in out.values_mut() {
+        v.sort_unstable();
+    }
+    out
+}
+
+/// C-UPE's colours, a class's possible loadouts in the colour picked and every class's count; gives its height.
+fn colour_section(
+    ui: &mut Ui,
+    p: &Palette,
+    app: &lg_app::App,
+    icons: &mut crate::icons::Icons,
+    colour: &mut lg_gamedata::colours::Colour,
+    class: &mut Option<i32>,
+    at: egui::Pos2,
+    w: f32,
+) -> f32 {
+    use lg_gamedata::colours::Colour;
+    let data = app.world.data();
+    let painter = ui.painter().clone();
+    let pools = colour_pools(data);
+    let classes: Vec<&lg_gamedata::Class> = data.classes.iter().filter(|c| c.slot_types.is_some()).collect();
+    let count = |c: Colour, slot: i32| pools.get(&(c, slot)).map_or(0, Vec::len);
+    let loadouts = |c: Colour, cl: &lg_gamedata::Class| -> Option<u64> {
+        let s = cl.slot_types?;
+        s.iter().map(|t| count(c, *t) as u64).try_fold(1u64, |acc, n| (n > 0).then_some(acc * n))
+    };
+    let swatch = |c: Colour| {
+        let [r, g, b] = c.rgb();
+        Color32::from_rgb(r, g, b)
+    };
+    let heading = |y: f32, t: &str| jtext::draw(&painter, pos2(at.x, y), Align2::LEFT_TOP, t, &text(18.0), p.gold).bottom();
+    let mut y = heading(at.y, "COLOUR") + 8.0;
+    // the colours: each with how many classes can fill a loadout of it
+    let (sw, sh, gap) = (100.0, 52.0, 8.0);
+    let per_row = ((w + gap) / (sw + gap)).floor().max(1.0) as usize;
+    for (i, c) in Colour::ALL.into_iter().enumerate() {
+        let r = Rect::from_min_size(pos2(at.x + (i % per_row) as f32 * (sw + gap), y + (i / per_row) as f32 * (sh + gap)), vec2(sw, sh));
+        let on = c == *colour;
+        let resp = ui.interact(r, ui.scope_id().with(("cupe-colour", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        painter.rect(
+            r,
+            0.0,
+            if on {
+                mix(p.gold, p.paper, 0.25)
+            } else if resp.hovered() {
+                p.header
+            } else {
+                p.sand
+            },
+            Stroke::new(if on { 2.5 } else { 1.0 }, if on { p.gold } else { Color32::BLACK }),
+            StrokeKind::Inside,
+        );
+        let sq = Rect::from_min_size(r.min + vec2(8.0, 8.0), vec2(28.0, 28.0));
+        painter.rect(
+            sq,
+            0.0,
+            swatch(c),
+            Stroke::new(2.0, if c == Colour::Black { fixed::MUTED } else { Color32::BLACK }),
+            StrokeKind::Inside,
+        );
+        jtext::draw(&painter, pos2(sq.right() + 8.0, r.top() + 10.0), Align2::LEFT_TOP, c.name(), &text(17.0), p.ink);
+        let can = classes.iter().filter(|cl| loadouts(c, cl).is_some()).count();
+        jtext::draw(
+            &painter,
+            pos2(sq.right() + 8.0, r.top() + 30.0),
+            Align2::LEFT_TOP,
+            &format!("{can} of {}", classes.len()),
+            &text(13.0),
+            fixed::MUTED,
+        );
+        if resp.clicked() {
+            *colour = c;
+        }
+    }
+    y += (Colour::ALL.len().div_ceil(per_row)) as f32 * (sh + gap) + 10.0;
+    // one class's possible loadouts in it
+    let cl = class
+        .and_then(|id| classes.iter().find(|c| c.id == id).copied())
+        .or_else(|| classes.iter().find(|c| c.name == "Priest").copied())
+        .or(classes.first().copied());
+    let Some(cl) = cl else { return y - at.y };
+    let hy = heading(y, "POSSIBLE LOADOUTS");
+    let pick = Rect::from_min_size(pos2(at.x + 200.0, y - 2.0), vec2(170.0, 28.0));
+    let mut chosen = None;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(pick), |ui| {
+        egui::ComboBox::from_id_salt("cupe-class").width(160.0).selected_text(egui::RichText::new(&cl.name).font(text(17.0))).show_ui(
+            ui,
+            |ui| {
+                for c in &classes {
+                    if ui.selectable_label(c.id == cl.id, egui::RichText::new(&c.name).font(text(16.0))).clicked() {
+                        chosen = Some(c.id);
+                    }
+                }
+            },
+        );
+    });
+    if let Some(id) = chosen {
+        *class = Some(id);
+    }
+    let slots = cl.slot_types.unwrap_or_default();
+    let counts: Vec<usize> = slots.iter().map(|t| count(*colour, *t)).collect();
+    let total: u64 = counts.iter().map(|n| *n as u64).product();
+    let sum = format!(
+        "{} {}: {} = {} loadout{}",
+        colour.name(),
+        cl.name,
+        counts.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(" × "),
+        num(total as i64),
+        if total == 1 { "" } else { "s" }
+    );
+    jtext::draw(&painter, pos2(pick.right() + 16.0, pick.center().y), Align2::LEFT_CENTER, &sum, &text(16.0), fixed::MUTED);
+    y = hy.max(pick.bottom()) + 10.0;
+    let names = ["WEAPON", "ABILITY", "ARMOR", "RING"];
+    let col_w = ((w - 12.0 * 3.0) / 4.0).floor();
+    let (cell, per) = (46.0, ((col_w - 8.0) / 46.0).floor().max(1.0) as usize);
+    let mut tallest: f32 = 0.0;
+    for (k, t) in slots.iter().enumerate() {
+        let cx = at.x + k as f32 * (col_w + 12.0);
+        let head = Rect::from_min_size(pos2(cx, y), vec2(col_w, 30.0));
+        painter.rect(head, 0.0, p.header, Stroke::new(1.0, Color32::BLACK), StrokeKind::Inside);
+        painter.rect_filled(Rect::from_min_size(pos2(cx, head.bottom()), vec2(col_w, 2.0)), 0.0, p.gold);
+        jtext::draw(
+            &painter,
+            pos2(cx + 10.0, head.center().y),
+            Align2::LEFT_CENTER,
+            &format!("{}  ({})", names[k], counts[k]),
+            &text(16.0),
+            p.gold,
+        );
+        let items = pools.get(&(*colour, *t)).cloned().unwrap_or_default();
+        for (n, id) in items.iter().enumerate() {
+            let ir = Rect::from_min_size(
+                pos2(cx + 4.0 + (n % per) as f32 * cell, head.bottom() + 10.0 + (n / per) as f32 * cell),
+                vec2(42.0, 42.0),
+            );
+            painter.rect(ir, 0.0, p.sand, Stroke::new(1.0, Color32::BLACK), StrokeKind::Inside);
+            if let Some(tx) = icons.object(ui.ctx(), data, *id, 34) {
+                painter.image(tx.id(), ir.shrink(4.0), crate::detail::uv(), Color32::WHITE);
+            }
+            widgets::tip(ui, ir, ("cupe-item", *id), &data.items.item(*id).map_or(String::new(), |i| i.name.clone()));
+        }
+        if items.is_empty() {
+            jtext::draw(&painter, pos2(cx + 8.0, head.bottom() + 14.0), Align2::LEFT_TOP, "none of this colour", &text(14.0), fixed::MUTED);
+        }
+        tallest = tallest.max(32.0 + 10.0 + (items.len().max(1).div_ceil(per)) as f32 * cell);
+    }
+    y += tallest + 6.0;
+    y += wrapped(
+        &painter,
+        pos2(at.x, y),
+        "Each item's colour is the strongest colour in its picture (outline and shading left out; swords, daggers and katanas their blade's, shiny items their own).",
+        &text(14.0),
+        w,
+        fixed::MUTED,
+    ) + 14.0;
+    // every class: its loadouts per colour (a click picks it)
+    let hy = heading(y, "EVERY CLASS");
+    jtext::draw(
+        &painter,
+        pos2(at.x + 150.0, y + 3.0),
+        Align2::LEFT_TOP,
+        "loadouts per colour (a cross: a slot has no item of that colour)",
+        &text(14.0),
+        fixed::MUTED,
+    );
+    y = hy + 8.0;
+    let (lw, rh) = (120.0, 26.0);
+    let cw = ((w - lw) / Colour::ALL.len() as f32).floor();
+    for (k, c) in Colour::ALL.into_iter().enumerate() {
+        let cx = at.x + lw + k as f32 * cw;
+        painter.rect(
+            Rect::from_min_size(pos2(cx + 4.0, y + 5.0), vec2(14.0, 14.0)),
+            0.0,
+            swatch(c),
+            Stroke::new(1.0, Color32::BLACK),
+            StrokeKind::Inside,
+        );
+        jtext::draw(&painter, pos2(cx + 22.0, y + 12.0), Align2::LEFT_CENTER, c.name(), &text(14.0), p.ink);
+    }
+    y += rh;
+    for (i, c) in classes.iter().enumerate() {
+        let row = Rect::from_min_size(pos2(at.x, y), vec2(lw + cw * Colour::ALL.len() as f32, rh - 2.0));
+        let resp =
+            ui.interact(row, ui.scope_id().with(("cupe-class-row", c.id)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let picked = c.id == cl.id;
+        if picked {
+            painter.rect_filled(row, 0.0, mix(p.gold, p.paper, 0.2));
+        } else if resp.hovered() {
+            painter.rect_filled(row, 0.0, p.header);
+        } else if i % 2 == 0 {
+            painter.rect_filled(row, 0.0, p.sand);
+        }
+        jtext::draw(
+            &painter,
+            pos2(at.x + 8.0, row.center().y),
+            Align2::LEFT_CENTER,
+            &c.name,
+            &text(15.0),
+            if picked { p.gold } else { p.ink },
+        );
+        for (k, col) in Colour::ALL.into_iter().enumerate() {
+            let q = pos2(at.x + lw + k as f32 * cw + cw / 2.0, row.center().y);
+            match loadouts(col, c) {
+                Some(n) => {
+                    jtext::draw(&painter, q, Align2::CENTER_CENTER, &num(n as i64), &text(15.0), p.ink);
+                }
+                None => {
+                    let red = Color32::from_rgb(150, 70, 60);
+                    painter.line_segment([q - vec2(4.0, 4.0), q + vec2(4.0, 4.0)], Stroke::new(1.5, red));
+                    painter.line_segment([q - vec2(4.0, -4.0), q + vec2(4.0, -4.0)], Stroke::new(1.5, red));
+                }
+            }
+        }
+        if resp.clicked() {
+            *class = Some(c.id);
+        }
+        y += rh;
+    }
+    y - at.y
 }
 
 /// One character in a mode (Java `card`): its look, where it stands, what can be done with it; gives its height.
@@ -416,7 +677,7 @@ fn card(
     let name = format!(
         "{}   {lvl}{}",
         c.class_name,
-        if r.marked { format!("   ·   {}{}", upe::label(&r.mode), if r.no_pet { " · no pet" } else { "" }) } else { String::new() }
+        if r.marked { format!("   ·   {}{}", upe::named(&r.mode), if r.no_pet { " · no pet" } else { "" }) } else { String::new() }
     );
     let status = if !c.alive {
         format!("Died{}", r.broken.as_ref().map_or(String::new(), |b| format!(" (the run was lost before: {b})")))
@@ -439,7 +700,7 @@ fn card(
     let mut tips: Vec<(String, String)> = Vec::new();
     if c.alive && r.potential() {
         let ask = Ask::UpeMark { char_id: id, on: true, mode: Some(mode.to_string()), no_pet: Some(no_pet) };
-        let label = format!("Start {}{}", upe::label(mode), if no_pet { " without pet" } else { "" });
+        let label = format!("Start {}{}", upe::named(mode), if no_pet { " without pet" } else { "" });
         if !r.can_start(mode, no_pet) {
             tips.push((label.clone(), "It has a pet: a run without a pet cannot start while one follows it".into()));
         }
@@ -464,7 +725,7 @@ fn card(
         let other = upe::with_guild(&r.mode, !on);
         let label = format!("{}{}", if on { "Guild off: " } else { "Guild on: " }, upe::label(&other));
         if on && r.guild_locked {
-            tips.push((label.clone(), format!("It equipped or used an item traded from a guild mate: it stays {}", upe::label(&r.mode))));
+            tips.push((label.clone(), format!("It equipped or used an item traded from a guild mate: it stays {}", upe::named(&r.mode))));
         }
         buttons.push((label, false, !(on && r.guild_locked), Ok(Ask::UpeMode(id, other))));
     }

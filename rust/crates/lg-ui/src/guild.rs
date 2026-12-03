@@ -370,7 +370,7 @@ fn upe(ui: &mut Ui, c: &mut Ctx, body: Rect, page: &mut usize) {
                     } else {
                         ""
                     };
-                    let sub = format!("{class} · {}{state}", lg_app::upe::label(&run.mode));
+                    let sub = format!("{class} · {}{state}", lg_app::upe::named(&run.mode));
                     jtext::draw(&painter.with_clip_rect(rr), pos2(nx, cy + 2.0), Align2::LEFT_TOP, &sub, &sm, fixed::MUTED);
                     // the bar
                     let bx = nx + name_w;
@@ -388,7 +388,7 @@ fn upe(ui: &mut Ui, c: &mut Ctx, body: Rect, page: &mut usize) {
                     // the items that counted, the most points first
                     let mut tip: Vec<widgets::TipLine> = vec![vec![
                         (format!("{} ", m.ign), None, true),
-                        (format!("({class}, {}{state})", lg_app::upe::label(&run.mode)), None, false),
+                        (format!("({class}, {}{state})", lg_app::upe::named(&run.mode)), None, false),
                     ]];
                     // why it was lost, and when (as their client wrote it); what was worth a look
                     if run.lost {

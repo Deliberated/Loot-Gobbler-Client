@@ -207,6 +207,33 @@ fn main() {
             println!("icon {id}");
             continue;
         }
+        // "badges": every game mode's badge (the C-UPE in each colour), twice their size
+        if tab == "badges" {
+            let pal = lg_ui::theme::palette(None);
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(w, h))
+                .with_pixels_per_point(1.0)
+                .with_accessibility_check(false)
+                .wgpu()
+                .build_ui(|ui| {
+                    lg_ui::theme::apply(ui.ctx(), &pal);
+                    let painter = ui.painter().clone();
+                    painter.rect_filled(ui.max_rect(), 0.0, pal.paper);
+                    let mut modes: Vec<String> = lg_app::upe::MODES.iter().map(|m| m.to_string()).collect();
+                    for c in lg_gamedata::colours::Colour::ALL {
+                        modes.push(lg_app::upe::with_colour(false, c));
+                    }
+                    modes.push(lg_app::upe::with_colour(true, lg_gamedata::colours::Colour::Blue));
+                    for (i, m) in modes.iter().enumerate() {
+                        let at = egui::pos2(30.0 + (i % 4) as f32 * 300.0, 30.0 + (i / 4) as f32 * 80.0);
+                        lg_ui::mode_badge::draw(&painter, at, m, false, 2.0);
+                    }
+                });
+            harness.run_steps(3);
+            harness.render().expect("render").save(std::path::Path::new(out).join("badges.png")).expect("save");
+            println!("badges");
+            continue;
+        }
         // "mock:route": the quest route's rework (a mockup), in three moments
         if tab == "mock:route" || tab == "mock:route-example" || tab == "mock:merge" || tab == "mock:grave" {
             let pal = lg_ui::theme::palette(None);
@@ -865,6 +892,14 @@ fn main() {
                         win.account.preview(num(0), num(1), parts.get(2) == Some(&"1"));
                         if let Some(live) = parts.get(3) {
                             win.account.live = live.to_string();
+                        }
+                    }
+                    // "Game Modes:CUPE[:<colour>]": the Game Modes tab at the C-UPE variant (a colour picked)
+                    if let Some(rest) = tab.strip_prefix("Game Modes:CUPE") {
+                        win.open("Game Modes");
+                        win.game_modes.variant = lg_app::upe::CUPE.into();
+                        if let Some(c) = rest.strip_prefix(':').and_then(lg_gamedata::colours::Colour::by_name) {
+                            win.game_modes.colour = c;
                         }
                     }
                     // "pop:<ms>": the account bubble's opening, held at that many ms after the click

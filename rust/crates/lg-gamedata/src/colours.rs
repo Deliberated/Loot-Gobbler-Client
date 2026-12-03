@@ -1,0 +1,219 @@
+//! An untiered item's colour, from its picture (for the C-UPE game mode: every UT item of a run's loadout of one
+//! colour): the strongest colour among its pixels, the black outline and deep shade left out; swords, daggers and
+//! katanas by their blade (the half towards the tip), not their handle.
+
+use crate::sprites::Image;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Colour {
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Cyan,
+    Blue,
+    Purple,
+    Pink,
+    White,
+    Black,
+}
+
+impl Colour {
+    pub const ALL: [Colour; 10] = [
+        Colour::Red,
+        Colour::Orange,
+        Colour::Yellow,
+        Colour::Green,
+        Colour::Cyan,
+        Colour::Blue,
+        Colour::Purple,
+        Colour::Pink,
+        Colour::White,
+        Colour::Black,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Colour::Red => "Red",
+            Colour::Orange => "Orange",
+            Colour::Yellow => "Yellow",
+            Colour::Green => "Green",
+            Colour::Cyan => "Cyan",
+            Colour::Blue => "Blue",
+            Colour::Purple => "Purple",
+            Colour::Pink => "Pink",
+            Colour::White => "White",
+            Colour::Black => "Black",
+        }
+    }
+
+    pub fn by_name(name: &str) -> Option<Colour> {
+        Colour::ALL.into_iter().find(|c| c.name().eq_ignore_ascii_case(name))
+    }
+
+    /// How the colour is shown (its swatch).
+    pub fn rgb(self) -> [u8; 3] {
+        match self {
+            Colour::Red => [214, 58, 58],
+            Colour::Orange => [232, 136, 40],
+            Colour::Yellow => [236, 204, 56],
+            Colour::Green => [78, 182, 78],
+            Colour::Cyan => [56, 196, 206],
+            Colour::Blue => [66, 108, 226],
+            Colour::Purple => [148, 82, 216],
+            Colour::Pink => [232, 98, 184],
+            Colour::White => [232, 232, 232],
+            Colour::Black => [38, 38, 42],
+        }
+    }
+}
+
+/// The families counted (brown and grey only while counting: brown is shown as orange, grey as black).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fam {
+    C(Colour),
+    Brown,
+    Grey,
+}
+
+const SLOT_SWORD: i32 = 1;
+const SLOT_DAGGER: i32 = 2;
+const SLOT_KATANA: i32 = 24;
+
+fn hsv(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
+    let (r, g, b) = (r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let d = max - min;
+    let h = if d == 0.0 {
+        0.0
+    } else if max == r {
+        ((g - b) / d).rem_euclid(6.0) / 6.0
+    } else if max == g {
+        ((b - r) / d + 2.0) / 6.0
+    } else {
+        ((r - g) / d + 4.0) / 6.0
+    };
+    let s = if max == 0.0 { 0.0 } else { d / max };
+    (h, s, max)
+}
+
+fn family(h: f32, v: f32) -> Fam {
+    let d = h * 360.0;
+    let c = match d {
+        d if d < 12.0 => Colour::Red,
+        d if d < 40.0 => {
+            if v < 0.55 {
+                return Fam::Brown;
+            }
+            Colour::Orange
+        }
+        d if d < 70.0 => Colour::Yellow,
+        d if d < 160.0 => Colour::Green,
+        d if d < 200.0 => Colour::Cyan,
+        d if d < 255.0 => Colour::Blue,
+        d if d < 290.0 => Colour::Purple,
+        d if d < 345.0 => Colour::Pink,
+        _ => Colour::Red,
+    };
+    Fam::C(c)
+}
+
+/// An item's colour from its picture and slot type; None for a picture without colour to judge.
+pub fn of(img: &Image, slot_type: i32) -> Option<Colour> {
+    let blade = [SLOT_SWORD, SLOT_DAGGER, SLOT_KATANA].contains(&slot_type);
+    let (w, h) = (img.w as usize, img.h as usize);
+    let mut counts: Vec<(Fam, f32)> = Vec::new();
+    let mut add = |f: Fam, n: f32| match counts.iter_mut().find(|c| c.0 == f) {
+        Some(c) => c.1 += n,
+        None => counts.push((f, n)),
+    };
+    for (i, px) in img.rgba.as_chunks::<4>().0.iter().enumerate() {
+        if px[3] < 128 {
+            continue;
+        }
+        let (hh, s, v) = hsv(px[0], px[1], px[2]);
+        if v < 0.2 {
+            continue; // the outline and deep shade
+        }
+        if blade && w > 1 && h > 1 {
+            let (x, y) = (i % w, i / w);
+            // 0 at the handle (bottom left), 1 at the tip
+            let t = (x + (h - 1 - y)) as f32 / (w + h - 2) as f32;
+            if t < 0.5 {
+                continue;
+            }
+        }
+        if s < 0.4 || v < 0.35 {
+            let f = if v > 0.75 && s < 0.25 {
+                Fam::C(Colour::White)
+            } else if v > 0.4 {
+                Fam::Grey
+            } else {
+                Fam::C(Colour::Black)
+            };
+            add(f, 0.6);
+        } else {
+            let f = family(hh, v);
+            let weight = if f == Fam::Brown { 0.5 } else { 1.0 };
+            add(f, weight * (0.4 + s * s * v) * 1.6); // strong colours weigh more
+        }
+    }
+    let total: f32 = counts.iter().map(|c| c.1).sum();
+    if total <= 0.0 {
+        return None;
+    }
+    let plain = |f: Fam| matches!(f, Fam::C(Colour::White) | Fam::C(Colour::Black) | Fam::Grey);
+    let biggest = |only_colours: bool| {
+        counts
+            .iter()
+            .filter(|c| !only_colours || !plain(c.0))
+            .fold(None::<(Fam, f32)>, |best, c| if best.is_none_or(|b| c.1 > b.1) { Some(*c) } else { best })
+            .map(|c| c.0)
+    };
+    let coloured: f32 = counts.iter().filter(|c| !plain(c.0)).map(|c| c.1).sum();
+    let mut main = if coloured > 0.0 && coloured / total >= 0.3 { biggest(true) } else { biggest(false) }?;
+    let count_of = |f: Fam| counts.iter().find(|c| c.0 == f).map_or(0.0, |c| c.1);
+    if main == Fam::Grey && count_of(Fam::C(Colour::White)) > 0.0 && count_of(Fam::C(Colour::White)) >= count_of(Fam::Grey) * 0.6 {
+        main = Fam::C(Colour::White);
+    }
+    Some(match main {
+        Fam::C(c) => c,
+        Fam::Brown => Colour::Orange,
+        Fam::Grey => Colour::Black,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn picture(w: u32, h: u32, f: impl Fn(u32, u32) -> [u8; 4]) -> Image {
+        let mut rgba = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                rgba.extend(f(x, y));
+            }
+        }
+        Image { w, h, rgba }
+    }
+
+    #[test]
+    fn the_strongest_colour_counts_not_the_outline() {
+        // a red ring in a black outline
+        let ring = picture(8, 8, |x, y| if x == 0 || y == 0 || x == 7 || y == 7 { [0, 0, 0, 255] } else { [210, 40, 40, 255] });
+        assert_eq!(of(&ring, 9), Some(Colour::Red));
+        let none = picture(4, 4, |_, _| [0, 0, 0, 0]);
+        assert_eq!(of(&none, 9), None);
+    }
+
+    #[test]
+    fn a_sword_is_its_blade() {
+        // a blue blade (upper right) on a big orange handle (lower left)
+        let sword = picture(8, 8, |x, y| {
+            let t = (x + (7 - y)) as f32 / 14.0;
+            if t >= 0.5 { [70, 110, 230, 255] } else { [235, 140, 40, 255] }
+        });
+        assert_eq!(of(&sword, SLOT_SWORD), Some(Colour::Blue));
+    }
+}

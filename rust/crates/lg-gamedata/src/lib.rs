@@ -13,6 +13,7 @@ pub mod abilities;
 pub mod ability_facts;
 pub mod amulets;
 pub mod char_stats;
+pub mod colours;
 pub mod difficulty;
 pub mod dungeons;
 pub mod dyes;
@@ -155,6 +156,8 @@ pub struct GameData {
     pub items: items::Items,
     /// The amulets that save you (Java: `Amulets`).
     pub amulets: amulets::Amulets,
+    /// Each untiered item's colour, from its picture (the C-UPE game mode).
+    pub ut_colours: HashMap<i32, colours::Colour>,
     /// What went wrong while reading, for the log.
     pub problems: Vec<String>,
 }
@@ -218,6 +221,15 @@ impl GameData {
             d.enchants = e;
             d.enchant_looks = enchants::looks(&s);
             d.problems.extend(problem);
+        }
+        // the untiered items' colours, from their pictures
+        let mut sprites = sprites::Sprites::new(assets);
+        let uts: Vec<(i32, i32)> =
+            d.items.items.values().filter(|i| i.is_ut() && i.slot_type != 0 && i.slot_type != 10).map(|i| (i.id, i.slot_type)).collect();
+        for (id, slot) in uts {
+            if let Some(c) = sprites.object(&d, id).and_then(|im| colours::of(&im, slot)) {
+                d.ut_colours.insert(id, c);
+            }
         }
         d
     }

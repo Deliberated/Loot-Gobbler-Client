@@ -637,7 +637,7 @@ impl Window {
                 shell::FocusBox {
                     id: r.char_id,
                     title: ch.class_name.clone(),
-                    sub: format!("{}{}", lg_app::upe::label(&r.mode), if ch.seasonal { " · seasonal" } else { "" }),
+                    sub: format!("{}{}", lg_app::upe::named(&r.mode), if ch.seasonal { " · seasonal" } else { "" }),
                     icon: self.icons.skin(ui.ctx(), data, skin, ch.tex1, ch.tex2, 72).map(|t| t.id()),
                 }
             })

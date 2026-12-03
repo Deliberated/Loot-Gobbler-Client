@@ -24,6 +24,8 @@ pub const PUPE: &str = "PUPE";
 pub const STPE: &str = "STPE";
 pub const SHINY_UPE: &str = "ShinyUPE";
 pub const DIVINE_PE: &str = "DivinePE";
+/// C-UPE: untiered items of one colour; saved with the colour picked, `CUPE:Red` (`gCUPE:Red` its guild version).
+pub const CUPE: &str = "CUPE";
 pub const MODES: [&str; 12] =
     ["PPE", "gPPE", "UPE", "gUPE", "PUPE", "gPUPE", "STPE", "gSTPE", "ShinyUPE", "gShinyUPE", "DivinePE", "gDivinePE"];
 const CONTEXT_MS: i64 = 10_000;
@@ -39,11 +41,36 @@ pub fn base(mode: &str) -> &str {
     if guild(mode) { &mode[1..] } else { mode }
 }
 
+/// The mode's kind: its base without a C-UPE's colour.
+pub fn kind(mode: &str) -> &str {
+    let b = base(mode);
+    b.split_once(':').map_or(b, |(k, _)| k)
+}
+
+/// A C-UPE's colour (None for other modes, or a C-UPE not given one yet).
+pub fn colour(mode: &str) -> Option<lg_gamedata::colours::Colour> {
+    if kind(mode) != CUPE {
+        return None;
+    }
+    base(mode).split_once(':').and_then(|(_, c)| lg_gamedata::colours::Colour::by_name(c))
+}
+
+/// The C-UPE of this colour, with or without its guild version.
+pub fn with_colour(guild_version: bool, c: lg_gamedata::colours::Colour) -> String {
+    format!("{}{CUPE}:{}", if guild_version { "g" } else { "" }, c.name())
+}
+
+/// A mode a run can be in: one of [`MODES`], or a C-UPE with its colour.
+pub fn known(mode: &str) -> bool {
+    MODES.contains(&mode) || colour(mode).is_some()
+}
+
 /// A mode's name as shown: the variants as `<letter>-UPE` / `<letters>-PE`, the guild version marked at the UPE or
 /// PE (P-gUPE, ST-gPE; gUPE, gPPE). The codes saved stay as they were.
 pub fn label(mode: &str) -> String {
     let g = if guild(mode) { "g" } else { "" };
-    match base(mode) {
+    match kind(mode) {
+        CUPE => format!("C-{g}UPE"),
         PUPE => format!("P-{g}UPE"),
         STPE => format!("ST-{g}PE"),
         SHINY_UPE => format!("S-{g}UPE"),
@@ -52,10 +79,18 @@ pub fn label(mode: &str) -> String {
     }
 }
 
+/// A run's mode in words: its name, a C-UPE's colour after it ("C-UPE · Red").
+pub fn named(mode: &str) -> String {
+    match colour(mode) {
+        Some(c) => format!("{} · {}", label(mode), c.name()),
+        None => label(mode),
+    }
+}
+
 /// PPE or UPE (Java `category`).
 pub fn category(mode: &str) -> &str {
-    let b = base(mode);
-    if UPE_VARIANTS.contains(&b) { "UPE" } else { b }
+    let k = kind(mode);
+    if UPE_VARIANTS.contains(&k) { "UPE" } else { k }
 }
 
 /// The mode of this base, with or without its guild version (Java `withGuild`).
@@ -64,7 +99,7 @@ pub fn with_guild(mode: &str, guild: bool) -> String {
     if guild { format!("g{b}") } else { b.to_string() }
 }
 
-pub const UPE_VARIANTS: [&str; 5] = ["UPE", "PUPE", "STPE", "ShinyUPE", "DivinePE"];
+pub const UPE_VARIANTS: [&str; 6] = ["UPE", "PUPE", "STPE", "ShinyUPE", "DivinePE", "CUPE"];
 
 /// A category or mode as the Game Modes tab explains it (Java `ModeInfo`).
 pub struct ModeInfo {
@@ -120,7 +155,7 @@ pub const NO_PET_RULES: [&str; 1] = [
 ];
 
 /// Each mode without its guild part.
-pub const MODE_INFO: [ModeInfo; 6] = [
+pub const MODE_INFO: [ModeInfo; 7] = [
     ModeInfo {
         code: "PPE",
         name: "Pet Player Experience",
@@ -157,12 +192,18 @@ pub const MODE_INFO: [ModeInfo; 6] = [
         summary: "Only divine items (four enchantment slots) in the loadout, of any tier.",
         first_rule: "The loadout holds only divine items (four enchantment slots), of any tier, besides the starting gear.",
     },
+    ModeInfo {
+        code: "CUPE",
+        name: "Colored Untiered Player Experience",
+        summary: "UT items of one colour in the loadout, picked when the run starts.",
+        first_rule: "The loadout holds only UT items of the run's colour, besides the starting gear: no ST, no tiered items. An item's colour is the strongest colour in its picture (shiny items their own; swords, daggers and katanas their blade's).",
+    },
 ];
 
 /// The info of a mode (its base); unknown: UPE's (Java `info`).
 pub fn info(mode: &str) -> &'static ModeInfo {
-    let b = base(mode);
-    MODE_INFO.iter().find(|m| m.code == b).unwrap_or(&MODE_INFO[1])
+    let k = kind(mode);
+    MODE_INFO.iter().find(|m| m.code == k).unwrap_or(&MODE_INFO[1])
 }
 
 fn tainted(o: &str) -> bool {
@@ -392,7 +433,7 @@ impl Run {
     }
 
     pub fn can_start(&self, mode: &str, no_pet: bool) -> bool {
-        self.potential() && MODES.contains(&mode) && !(no_pet && self.pet)
+        self.potential() && known(mode) && !(no_pet && self.pet)
     }
 
     fn origin_at(&self, slot: i32) -> String {
@@ -1526,6 +1567,17 @@ impl Upe {
         if b == SHINY_UPE && !items.shiny(item) {
             return Some("not a shiny item");
         }
+        if kind(mode) == CUPE {
+            if items.st(item) {
+                return Some("a set item (ST): a C-UPE takes UT items only");
+            }
+            // an item whose colour cannot be told keeps the benefit of the doubt
+            if let (Some(want), Some(is)) = (colour(mode), items.0.ut_colours.get(&item))
+                && want != *is
+            {
+                return Some("not of the run's colour");
+            }
+        }
         None
     }
 
@@ -1617,7 +1669,7 @@ impl Upe {
         let Some(mut run) = self.runs.remove(&char_id) else { return };
         repair(&mut run);
         let ok = if on {
-            let m = mode.filter(|m| MODES.contains(m)).map_or(run.mode.clone(), str::to_string);
+            let m = mode.filter(|m| known(m)).map_or(run.mode.clone(), str::to_string);
             let np = no_pet.unwrap_or(run.no_pet);
             if run.can_start(&m, np) {
                 run.mode = m;
@@ -1644,7 +1696,7 @@ impl Upe {
     /// Java `setMode`: a run not started yet may take any mode it can start; a started one only turns its guild
     /// version on or off (off only while it never equipped or used a guild mate's item). Whether it switched.
     pub fn set_mode(&mut self, c: &Ctx, char_id: i32, mode: &str) -> bool {
-        if !MODES.contains(&mode) {
+        if !known(mode) {
             return false;
         }
         let Some(mut run) = self.runs.remove(&char_id) else { return false };
@@ -1794,5 +1846,45 @@ mod label_tests {
     fn modes_are_named_with_the_guild_mark_at_the_upe_or_pe() {
         let names: Vec<String> = super::MODES.iter().map(|m| super::label(m)).collect();
         assert_eq!(names, ["PPE", "gPPE", "UPE", "gUPE", "P-UPE", "P-gUPE", "ST-PE", "ST-gPE", "S-UPE", "S-gUPE", "D-PE", "D-gPE"]);
+    }
+
+    #[test]
+    fn a_c_upe_keeps_its_colour() {
+        use lg_gamedata::colours::Colour;
+        let m = super::with_colour(false, Colour::Red);
+        assert_eq!(m, "CUPE:Red");
+        assert!(super::known(&m) && super::known("gCUPE:Blue"));
+        assert!(!super::known("CUPE") && !super::known("CUPE:Mauve"), "a C-UPE needs a colour it knows");
+        assert_eq!((super::label(&m), super::named(&m)), ("C-UPE".to_string(), "C-UPE · Red".to_string()));
+        assert_eq!(super::named("gCUPE:Blue"), "C-gUPE · Blue");
+        assert_eq!(super::with_guild(&m, true), "gCUPE:Red", "the guild version keeps the colour");
+        assert_eq!((super::category(&m), super::info(&m).code), ("UPE", "CUPE"));
+        assert_eq!(super::colour("UPE"), None);
+    }
+
+    #[test]
+    fn a_c_upe_loadout_holds_only_its_colour() {
+        use lg_gamedata::colours::Colour;
+        use lg_gamedata::items::Item;
+        let mut d = lg_gamedata::GameData::default();
+        let item = |id: i32, label: &str| {
+            let mut it = Item::new(id);
+            it.slot_type = 9;
+            it.labels.insert(label.to_string());
+            it
+        };
+        for it in [item(1, "UT"), item(2, "UT"), item(3, "ST"), item(4, "UT"), item(5, "T7_RING")] {
+            d.items.insert(it);
+        }
+        d.ut_colours.insert(1, Colour::Red);
+        d.ut_colours.insert(2, Colour::Blue);
+        let items = super::Items(&d);
+        let misfit = |id: i32| super::Upe::misfit(&items, "CUPE:Red", id, None);
+        assert_eq!(misfit(1), None, "a red UT ring");
+        assert!(misfit(2).is_some_and(|w| w.contains("colour")), "a blue one");
+        assert!(misfit(3).is_some_and(|w| w.contains("ST")), "a set ring");
+        assert_eq!(misfit(4), None, "a colour not told: the benefit of the doubt");
+        assert!(misfit(5).is_some_and(|w| w.contains("tiered")), "a tiered ring");
+        assert_eq!(super::Upe::misfit(&items, "gCUPE:Blue", 2, None), None, "the guild version the same");
     }
 }

@@ -959,13 +959,20 @@ impl InventoryView {
         };
         let bag = c.icons.object(ui.ctx(), data, WHITE_BAG, 40);
         entry(&mut y, bag, "All", 0, false, &[vec![("Your whole collection".to_string(), None, false)]]);
-        for mode in lg_app::upe::MODES {
+        // the modes, then the C-UPE runs' (each colour its own)
+        let mut modes: Vec<String> = lg_app::upe::MODES.iter().map(|m| m.to_string()).collect();
+        let mut coloured: Vec<String> = runs.iter().map(|r| r.mode.clone()).filter(|m| lg_app::upe::colour(m).is_some()).collect();
+        coloured.sort();
+        coloured.dedup();
+        modes.extend(coloured);
+        for mode in &modes {
+            let mode = mode.as_str();
             let in_mode: Vec<_> = runs.iter().filter(|r| r.mode == mode).collect();
             if in_mode.is_empty() {
                 continue;
             }
             y += 10.0;
-            let t = jtext::draw(&painter, pos2(x + 6.0, y), Align2::LEFT_TOP, &lg_app::upe::label(mode), &f, p.gold);
+            let t = jtext::draw(&painter, pos2(x + 6.0, y), Align2::LEFT_TOP, &lg_app::upe::named(mode), &f, p.gold);
             y = t.bottom() + 2.0;
             painter.rect_filled(Rect::from_min_size(pos2(x + 6.0, y), vec2(w - 8.0 - 12.0, 2.0)), 0.0, p.gold);
             y += 2.0 + 4.0;
@@ -980,7 +987,7 @@ impl InventoryView {
                 };
                 let n = r.gathered.len();
                 let mut tip: Vec<widgets::TipLine> = vec![
-                    vec![(ch.class_name.clone(), None, true), (format!(" ({})", lg_app::upe::label(mode)), None, false)],
+                    vec![(ch.class_name.clone(), None, true), (format!(" ({})", lg_app::upe::named(mode)), None, false)],
                     vec![(format!("{n} item{} gathered", if n == 1 { "" } else { "s" }), None, false)],
                 ];
                 for l in lg_app::upe::describe(&app.zone, Some(r)).lines() {
@@ -1184,7 +1191,7 @@ impl InventoryView {
             if self.opt { spares(app, c.props, self.opt_sort).into_iter().map(|s| s.item).collect() } else { Default::default() };
         let title = if self.upe_char != 0 {
             let name = match (app.characters.get(self.upe_char), app.upe.runs.get(&self.upe_char).filter(|r| r.marked)) {
-                (Some(ch), Some(r)) => format!("{} ({})", ch.class_name, lg_app::upe::label(&r.mode)),
+                (Some(ch), Some(r)) => format!("{} ({})", ch.class_name, lg_app::upe::named(&r.mode)),
                 (Some(ch), None) => format!("{} (found while played)", ch.class_name),
                 _ => "UPE".to_string(),
             };

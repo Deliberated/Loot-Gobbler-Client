@@ -20,6 +20,8 @@ pub struct Wizard {
     variant: String,
     guild: bool,
     no_pet: bool,
+    /// C-UPE: the colour picked (None: red).
+    colour: Option<lg_gamedata::colours::Colour>,
     /// The characters there were when step 2 began, and the new ones already judged.
     before: HashSet<i32>,
     told: HashSet<i32>,
@@ -139,6 +141,9 @@ impl Wizard {
     }
 
     fn mode(&self) -> String {
+        if self.category == upe::UPE && self.variant == upe::CUPE {
+            return upe::with_colour(self.guild, self.colour.unwrap_or(lg_gamedata::colours::Colour::Red));
+        }
         upe::with_guild(if self.category == upe::UPE { &self.variant } else { &self.category }, self.guild)
     }
 
@@ -223,6 +228,39 @@ impl Wizard {
                     }
                 }
             });
+            // C-UPE: its colour
+            if self.variant == upe::CUPE {
+                ui.add_space(10.0);
+                ui.label(egui::RichText::new("COLOUR").font(text(18.0)).color(gold(p)));
+                ui.horizontal_wrapped(|ui| {
+                    let picked = self.colour.unwrap_or(lg_gamedata::colours::Colour::Red);
+                    for c in lg_gamedata::colours::Colour::ALL {
+                        let on = c == picked;
+                        let (r, resp) = ui.allocate_exact_size(vec2(104.0, 36.0), Sense::click());
+                        let painter = ui.painter();
+                        painter.rect(
+                            r,
+                            4.0,
+                            if on {
+                                mix(p.gold, p.paper, 0.22)
+                            } else if resp.hovered() {
+                                p.sand
+                            } else {
+                                p.paper
+                            },
+                            Stroke::new(if on { 2.5 } else { 1.0 }, if on { p.gold } else { p.line }),
+                            StrokeKind::Inside,
+                        );
+                        let [cr, cg, cb] = c.rgb();
+                        let sq = Rect::from_min_size(r.min + vec2(8.0, 8.0), vec2(20.0, 20.0));
+                        painter.rect(sq, 2.0, Color32::from_rgb(cr, cg, cb), Stroke::new(1.0, Color32::BLACK), StrokeKind::Inside);
+                        jtext::draw(painter, pos2(sq.right() + 8.0, r.center().y), Align2::LEFT_CENTER, c.name(), &text(18.0), p.ink);
+                        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            self.colour = Some(c);
+                        }
+                    }
+                });
+            }
         }
         let mode = self.mode();
         // what the picked mode is, and its rules at a glance

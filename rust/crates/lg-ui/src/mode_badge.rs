@@ -1,6 +1,6 @@
 //! The little plate of a character's game mode (Java `ModeBadge`): the mode's name on a fade of its own colours. PPE
 //! orange into brown, UPE purple into gold, pure UPE purple, STPE gold, shiny UPE holographic with sparkles, divine PE
-//! gold with stars and light beams. A guild version shows its plain mode in the plate and a small gold shield right
+//! gold with stars and light beams, C-UPE its colour fading light to dark with waves running across. A guild version shows its plain mode in the plate and a small gold shield right
 //! of it; a run without a pet a struck-out paw right of that. Drawn at a scale `k`.
 
 use crate::jtext;
@@ -43,7 +43,20 @@ struct Style {
     glow: Option<Color32>,
 }
 
-fn style(base: &str) -> Style {
+fn style(mode: &str) -> Style {
+    if let Some(c) = upe::colour(mode) {
+        let [r, g, b] = c.rgb();
+        let col = Color32::from_rgb(r, g, b);
+        let light = matches!(c, lg_gamedata::colours::Colour::White | lg_gamedata::colours::Colour::Yellow);
+        return Style {
+            colors: vec![lerp(col, Color32::WHITE, 0.35), col, lerp(col, Color32::BLACK, 0.45)],
+            edge: lerp(col, Color32::WHITE, 0.55),
+            text: if light { rgb(0x2A2418) } else { Color32::WHITE },
+            shadow: Some(if light { Color32::from_rgba_unmultiplied(255, 255, 255, 110) } else { lerp(col, Color32::BLACK, 0.75) }),
+            glow: None,
+        };
+    }
+    let base = upe::base(mode);
     let s = |a: u32, b: u32, edge: u32, text: Color32, shadow: Option<Color32>, glow: Option<Color32>| Style {
         colors: vec![rgb(a), rgb(b)],
         edge: rgb(edge),
@@ -161,7 +174,7 @@ pub fn draw(painter: &Painter, at: Pos2, mode: &str, no_pet: bool, k: f32) {
     let (x, y) = (at.x, at.y);
     let w = plate_width(painter, mode) * k;
     let h = H * k;
-    let s = style(base);
+    let s = style(mode);
     let divine = base == upe::DIVINE_PE;
     let shiny = base == upe::SHINY_UPE;
     if divine {
@@ -196,6 +209,9 @@ pub fn draw(painter: &Painter, at: Pos2, mode: &str, no_pet: bool, k: f32) {
     let r = 5.0 * k;
     let outline = rounded(x, y, w, h, r);
     fan(painter, pos2(x + w / 2.0, y + h / 2.0), &outline, |p| stop(&s.colors, (p.y - y) / h));
+    if upe::colour(mode).is_some() {
+        waves(painter, x, y, w, h, k, &s);
+    }
     // a sheen on top
     let top = rounded(x + k, y + k, w - 2.0 * k, h / 2.0, 4.5 * k);
     fan(painter, pos2(x + w / 2.0, y + h / 4.0), &top, |p| {
@@ -238,6 +254,36 @@ pub fn draw(painter: &Painter, at: Pos2, mode: &str, no_pet: bool, k: f32) {
     }
     if no_pet {
         no_pet_icon(painter, pos2(after + SHIELD_GAP * k, y + (H - PAW) / 2.0 * k), k);
+    }
+}
+
+/// A C-UPE plate's waves: soft bands of its lighter and darker shades running across it, kept inside the plate.
+fn waves(painter: &Painter, x: f32, y: f32, w: f32, h: f32, k: f32, s: &Style) {
+    let clip = egui::Rect::from_min_size(pos2(x + 2.0 * k, y + 1.5 * k), egui::vec2(w - 4.0 * k, h - 3.0 * k));
+    let painter = painter.with_clip_rect(clip.intersect(painter.clip_rect()));
+    let (light, dark) = (s.colors[0], s.colors[2]);
+    // bands over its height, each a strip between two sine curves, light and dark in turn
+    for (i, (centre, thick, col)) in
+        [(0.14, 0.13, light), (0.36, 0.13, dark), (0.58, 0.13, light), (0.8, 0.13, dark)].into_iter().enumerate()
+    {
+        let col = Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 150);
+        let wave = |px: f32, off: f32| {
+            let phase = (px - x) / (9.0 * k) + i as f32 * 0.9;
+            y + h * (centre + off) + phase.sin() * 3.0 * k
+        };
+        let mut mesh = Mesh::default();
+        let steps = ((w / (2.0 * k)).ceil() as u32).max(2);
+        for j in 0..=steps {
+            let px = x + w * j as f32 / steps as f32;
+            mesh.colored_vertex(pos2(px, wave(px, -thick / 2.0)), col);
+            mesh.colored_vertex(pos2(px, wave(px, thick / 2.0)), col);
+            if j > 0 {
+                let b = 2 * j;
+                mesh.add_triangle(b - 2, b - 1, b);
+                mesh.add_triangle(b - 1, b + 1, b);
+            }
+        }
+        painter.add(Shape::mesh(mesh));
     }
 }
 
