@@ -189,18 +189,16 @@ impl BattlesView {
         let app = c.app;
         let data = app.world.data();
         let zone = &app.zone;
-        // with a character in focus: only the dungeons it did
+        // with a character in focus: the dungeons it did as they are, the other characters' darkened (and left out of
+        // the days' sums)
         let focus = crate::focus::focused_char(app, c.props).map(|ch| ch.char_id);
         let its = |v: &Visit| focus.is_none_or(|id| v.character(&app.characters) == Some(id));
-        let now = app
-            .dungeon_visits
-            .current
-            .as_ref()
-            .filter(|v| focus.is_none_or(|id| app.characters.playing().is_some_and(|p| p.char_id == id)) || its(v));
+        let now_its = |v: &Visit| focus.is_none_or(|id| app.characters.playing().is_some_and(|p| p.char_id == id)) || its(v);
+        let now = app.dungeon_visits.current.as_ref();
         // the account bar's season: only the dungeons run in it
         let season = crate::account::loot_filter(app, c.props).0;
         let season = lg_app::collection::LootFilter { seasonal: None, ..season };
-        let mut visits: Vec<&Visit> = app.dungeon_visits.visits.iter().filter(|v| !v.hidden && its(v) && season.time_ok(v.start)).collect();
+        let mut visits: Vec<&Visit> = app.dungeon_visits.visits.iter().filter(|v| !v.hidden && season.time_ok(v.start)).collect();
         if !self.example {
             self.example_visit = None;
         } else if self.example_visit.is_none() {
@@ -214,8 +212,8 @@ impl BattlesView {
         {
             visits = vec![v];
         }
-        let mut all: Vec<&Visit> = visits.clone();
-        if let Some(n) = now {
+        let mut all: Vec<&Visit> = visits.iter().copied().filter(|v| its(v)).collect();
+        if let Some(n) = now.filter(|n| now_its(n)) {
             all.push(n);
         }
         let sums = self.day_sums(app, &all);
@@ -336,6 +334,9 @@ impl BattlesView {
                         let tr = Rect::from_min_size(pos2(x + col as f32 * (tw + GAP), y), vec2(tw, th));
                         if tile(ui, &p, icons, app, v, current, shown == Some(v.start), tr) {
                             picked = Some(v.start);
+                        }
+                        if !(if current { now_its(v) } else { its(v) }) {
+                            painter.rect_filled(tr, 0.0, Color32::from_black_alpha(150));
                         }
                         if reveal && shown == Some(v.start) {
                             ui.scroll_to_rect(tr, Some(egui::Align::Center));
