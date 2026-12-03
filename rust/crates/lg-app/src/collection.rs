@@ -224,12 +224,25 @@ impl Collection {
         self.changed = true;
     }
 
-    /// Java `recordHeld`: copies held of items not in the collection yet (seen in the vault or inventory). How many
-    /// were added.
+    /// Java `recordHeld`: copies held of items not in the collection yet (seen in the vault or inventory); and of items
+    /// in it, a copy carried by a character none was seen with yet (so a focused character's collection has what it
+    /// got forging or trading). How many were added.
     pub fn record_held(&mut self, held: &[(i32, Vec<Find>)]) -> usize {
         let mut added = 0;
         for (item, copies) in held {
-            if copies.is_empty() || self.entries.contains_key(item) {
+            if copies.is_empty() {
+                continue;
+            }
+            // collected already: still once for each character first seen carrying it (forged, traded, from the
+            // vault...), so the character's own collection has it
+            if let Some(e) = self.entries.get_mut(item) {
+                let carrier = copies[0].seen.as_ref().map(|s| s.char_id).filter(|c| *c > 0);
+                let known = e.history.as_ref().is_some_and(|h| h.iter().any(|f| f.seen.as_ref().map(|s| s.char_id) == carrier));
+                if carrier.is_some() && !known {
+                    // not a new find: the item's last find (and the Recent list) stays as it was
+                    e.add(copies[0].clone());
+                    added += 1;
+                }
                 continue;
             }
             let mut e =
@@ -575,4 +588,28 @@ fn parse_entries(text: &str) -> Result<Vec<(i32, Entry)>, crate::java::Thrown> {
         out.push((id, e));
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_collected_item_is_recorded_once_for_each_character_carrying_it() {
+        let mut c = Collection::default();
+        let seen = |id: i32| Seen { char_id: id, ..Default::default() };
+        let mut f = Find::of(INVENTORY, -1, "", "Inventory", 1, "2026-11-06T21:35:29");
+        f.seen = Some(seen(447));
+        assert_eq!(c.record_held(&[(6203, vec![f.clone()])]), 1);
+        // the same character again: nothing
+        assert_eq!(c.record_held(&[(6203, vec![f])]), 0);
+        // another character forging one: recorded for it, the item's last find kept
+        let mut g = Find::of(INVENTORY, -1, "", "Inventory", 2, "2026-12-03T00:21:34");
+        g.seen = Some(seen(528));
+        assert_eq!(c.record_held(&[(6203, vec![g.clone()])]), 1);
+        assert_eq!(c.record_held(&[(6203, vec![g])]), 0);
+        let e = c.entry(6203).unwrap();
+        assert_eq!(e.last.as_deref(), Some("2026-11-06T21:35:29"));
+        assert_eq!(e.history.as_ref().unwrap().len(), 2);
+    }
 }
