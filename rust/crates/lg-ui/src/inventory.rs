@@ -1753,8 +1753,11 @@ impl InventoryView {
             })
         };
         let living: HashMap<i32, bool> = app.characters.living().iter().map(|l| (l.char_id, l.seasonal)).collect();
-        // all of them, whichever character is in focus
-        let copies = app.holdings.copies_of(&living, is_key);
+        // all of them, whichever character is in focus, and those in your pets' saddlebags
+        let mut copies = app.holdings.copies_of(&living, is_key);
+        for (id, held) in pet_copies(app, is_key) {
+            copies.entry(id).or_default().extend(held);
+        }
         let name = |id: i32| data.items.item(id).map_or(format!("Item {id}"), |i| i.name.clone());
         // per side: each key with that side's copies (a place whose side is not known counts as regular)
         let side_of = |seasonal: bool| {
@@ -3742,7 +3745,9 @@ fn place_look(
     id: impl std::hash::Hash + std::fmt::Debug,
 ) {
     let data = app.world.data();
-    let look = if h.char_id > 0 {
+    let look = if let Some(pet) = pet_of(app, h) {
+        icons.object(ui.ctx(), data, if pet.skin > 0 { pet.skin } else { pet.kind }, r.width() as u32)
+    } else if h.char_id > 0 {
         app.characters
             .get(h.char_id)
             .and_then(|c| icons.skin(ui.ctx(), data, if c.skin > 0 { c.skin } else { c.class_type }, c.tex1, c.tex2, r.width() as u32))
@@ -4870,7 +4875,43 @@ fn chest_look(
 }
 
 /// Where a copy is, in words: "Druid · Slot 3" (seasonal marked), "Vault · Vault chest", "Seasonal vault · Gift chest".
+/// What your pets carry in their saddlebags (each pet one for regular characters, one for seasonal ones), as copies
+/// held: the pet's place is `pet:<instance id>`.
+fn pet_copies(app: &lg_app::App, want: impl Fn(i32) -> bool) -> HashMap<i32, Vec<lg_app::loadout::Held>> {
+    let mut out: HashMap<i32, Vec<lg_app::loadout::Held>> = HashMap::new();
+    for (pid, pet) in &app.pets.pets {
+        for (bag, seasonal) in [(&pet.saddlebag, false), (&pet.seasonal_saddlebag, true)] {
+            let Some(bag) = bag else { continue };
+            for (k, item) in bag.items.iter().enumerate() {
+                if *item > 0 && want(*item) {
+                    out.entry(*item).or_default().push(lg_app::loadout::Held {
+                        char_id: 0,
+                        vault: Some(format!("{PET_PLACE}{pid}")),
+                        slot: "Saddlebag".into(),
+                        enchant_ids: bag.enchant_ids.get(k).cloned(),
+                        seasonal: Some(seasonal),
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A pet's saddlebag as a place held at (`pet:<instance id>`).
+const PET_PLACE: &str = "pet:";
+
+/// The pet a place is, if it is one.
+fn pet_of<'a>(app: &'a lg_app::App, h: &lg_app::loadout::Held) -> Option<&'a lg_app::pet_store::Pet> {
+    let id: i32 = h.vault.as_deref()?.strip_prefix(PET_PLACE)?.parse().ok()?;
+    app.pets.pets.iter().find(|(pid, _)| *pid == id).map(|(_, p)| p)
+}
+
 fn place_of(app: &lg_app::App, h: &lg_app::loadout::Held) -> String {
+    if let Some(pet) = pet_of(app, h) {
+        let seasonal = if h.seasonal == Some(true) { " (seasonal)" } else { "" };
+        return format!("Pet {}{seasonal} · saddlebag", pet.name);
+    }
     if h.char_id > 0 {
         let class = app.characters.get(h.char_id).map_or("Character", |c| c.class_name.as_str());
         let seasonal = if h.seasonal == Some(true) { " (seasonal)" } else { "" };
