@@ -219,7 +219,7 @@ fn switch(painter: &egui::Painter, r: Rect, stops: usize, stop: usize, knob: f32
 
 /// A label with a switch at the right end of the column. A click slides the knob on to the next stop (Java
 /// `ThreeWaySwitch.advance`); true once it got there, so the change follows the slide as in Java.
-fn switch_row(
+pub(crate) fn switch_row(
     ui: &Ui,
     p: &Palette,
     at: egui::Pos2,

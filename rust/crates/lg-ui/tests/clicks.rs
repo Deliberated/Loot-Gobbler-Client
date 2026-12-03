@@ -207,7 +207,13 @@ fn tips_show_alone() {
 #[test]
 fn the_loot_scope_switch_reaches_every_stop() {
     let app = Box::leak(Box::new(lg_app::App::new(lg_world::World::new(lg_gamedata::GameData::default()), 0)));
-    let mut win = Window::new(std::path::Path::new("/nonexistent"), lg_app::properties::Properties::in_memory("lootScope=regular\n"));
+    let mut win = Window::new(
+        std::path::Path::new("/nonexistent"),
+        lg_app::properties::Properties::in_memory(
+            "lootScope=regular
+",
+        ),
+    );
     win.open("Profile");
     win.account.preview(Some(0), None, false);
     let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1500.0, 1000.0)).with_pixels_per_point(1.0).build_ui_state(
@@ -219,64 +225,52 @@ fn the_loot_scope_switch_reaches_every_stop() {
     );
     h.run_steps(120);
     let _ = h.state_mut().take_asks();
-    // beside the knob: that stop; on the knob: the next one (regular → both → seasonal → regular)
-    for (x, want) in [
-        (315.0, "both"),
-        (340.0, "seasonal"),
-        (290.0, "regular"),
-        (290.0, "seasonal"),
-        (340.0, "both"),
-        (315.0, "regular"),
-        (290.0, "seasonal"),
-    ] {
-        click(&mut h, Pos2::new(x, 240.0));
-        h.run_steps(30);
+    let step = |h: &mut egui_kittest::Harness<'_, Window>, at: Pos2, shaky: bool| {
+        if shaky {
+            // a real hand: pressed, moved a few px, let go
+            h.input_mut().events.push(Event::PointerMoved(at));
+            h.run_steps(1);
+            h.input_mut().events.push(Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            });
+            h.run_steps(1);
+            let moved = at + egui::vec2(3.0, 1.0);
+            h.input_mut().events.push(Event::PointerMoved(moved));
+            h.run_steps(1);
+            h.input_mut().events.push(Event::PointerButton {
+                pos: moved,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            });
+        } else {
+            click(h, at);
+        }
+        h.run_steps(40);
         let _ = h.state_mut().take_asks();
-        assert_eq!(h.state().props.get("lootScope"), Some(want), "clicked at {x}");
+        h.state().props.get("lootScope").map(str::to_string)
+    };
+    // the same spot clicked again and again, wherever on the row: around through all three, Seasonal too
+    for at in [Pos2::new(315.0, 240.0), Pos2::new(290.0, 240.0), Pos2::new(340.0, 240.0), Pos2::new(80.0, 240.0)] {
+        let mut seen = Vec::new();
+        for k in 0..6 {
+            seen.push(step(&mut h, at, k % 2 == 1).unwrap_or_default());
+        }
+        let order = ["regular", "both", "seasonal"];
+        let first = order.iter().position(|o| *o == seen[0]).expect("a scope");
+        let want: Vec<String> = (0..6).map(|k| order[(first + k) % 3].to_string()).collect();
+        assert_eq!(seen, want, "clicked again and again at {at:?}");
     }
-    // a real hand: pressed, moved a few px, let go, on the knob (at seasonal now): around through all three
-    for want in ["regular", "both", "seasonal", "regular"] {
-        let knob = match h.state().props.get("lootScope") {
-            Some("seasonal") => 290.0,
-            Some("regular") => 315.0,
-            _ => 340.0,
-        };
-        let at = Pos2::new(knob, 240.0);
-        h.input_mut().events.push(Event::PointerMoved(at));
-        h.run_steps(1);
-        h.input_mut().events.push(Event::PointerButton {
-            pos: at,
-            button: PointerButton::Primary,
-            pressed: true,
-            modifiers: Default::default(),
-        });
-        h.run_steps(1);
-        let moved = at + egui::vec2(3.0, 1.0);
-        h.input_mut().events.push(Event::PointerMoved(moved));
-        h.run_steps(1);
-        h.input_mut().events.push(Event::PointerButton {
-            pos: moved,
-            button: PointerButton::Primary,
-            pressed: false,
-            modifiers: Default::default(),
-        });
-        h.run_steps(30);
-        let _ = h.state_mut().take_asks();
-        assert_eq!(h.state().props.get("lootScope"), Some(want), "a shaky click on the knob");
-    }
-    // the words "Scope: ..." step it on too
-    click(&mut h, Pos2::new(60.0, 240.0));
-    h.run_steps(30);
-    let _ = h.state_mut().take_asks();
-    assert_eq!(h.state().props.get("lootScope"), Some("both"), "a click on the words");
-    // closed (a click beside it) and opened again: the switch still takes clicks
+    // closed (a click beside it) and opened again: it still steps on
     click(&mut h, Pos2::new(900.0, 600.0));
     h.run_steps(60);
     assert!(!h.state().account.open);
+    let before = h.state().props.get("lootScope").map(str::to_string);
     h.state_mut().account.open = true;
     h.run_steps(60);
-    click(&mut h, Pos2::new(290.0, 240.0));
-    h.run_steps(30);
-    let _ = h.state_mut().take_asks();
-    assert_eq!(h.state().props.get("lootScope"), Some("seasonal"), "after opening again");
+    let after = step(&mut h, Pos2::new(315.0, 240.0), false);
+    assert_ne!(before, after, "after opening again");
 }

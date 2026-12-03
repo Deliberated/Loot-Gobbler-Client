@@ -41,6 +41,22 @@ const SCOPES: [(&str, &str); 3] = [("seasonal", "Seasonal"), ("regular", "Regula
 /// The bar's width and how long it takes to slide (and a box to open).
 pub const W: f32 = 380.0;
 pub const SLIDE_S: f32 = 0.22;
+/// Opening: the bar's edge first presses slowly into the account bubble (`PRESS_S`, up to `PRESS_TO` px from the
+/// window's left), then, the bubble popped, slides the rest of the way (`BAR_OPEN_S` in all).
+pub const PRESS_S: f32 = 0.14;
+pub const PRESS_TO: f32 = 24.0;
+pub const BAR_OPEN_S: f32 = 0.30;
+
+/// Where the opening bar's right edge is, `e` s after the click (px from the window's left).
+pub fn press_edge(e: f32) -> f32 {
+    if e < PRESS_S {
+        let u = (e / PRESS_S).clamp(0.0, 1.0);
+        PRESS_TO * u * u * (3.0 - 2.0 * u)
+    } else {
+        let v = ((e - PRESS_S) / (BAR_OPEN_S - PRESS_S)).clamp(0.0, 1.0);
+        PRESS_TO + (W - PRESS_TO) * (1.0 - (1.0 - v).powi(3))
+    }
+}
 const OPEN_S: f32 = 0.22;
 const HEAD_H: f32 = 34.0;
 const SUB_HEAD_H: f32 = 30.0;
@@ -185,6 +201,10 @@ pub fn shown_char<'a>(app: &'a lg_app::App, props: &lg_app::properties::Properti
 #[derive(Default)]
 pub struct AccountBar {
     pub open: bool,
+    /// When it was opened (the window's time), for the press and slide in.
+    open_since: Option<f64>,
+    /// Pictures (ui-shot): opened this many s ago, held there.
+    pub open_held: Option<f32>,
     /// The account the sniffer records (the one played), whichever is shown.
     pub live: String,
     section: Option<usize>,
@@ -206,11 +226,29 @@ impl AccountBar {
     /// The bar over the window (`below_title`: where the window's title bar ends; `bottom`: where the status bar
     /// starts); `sniffing`: the sniffer is on.
     pub fn show(&mut self, ctx: &egui::Context, c: &mut Ctx, below_title: f32, bottom: f32, sniffing: bool) {
-        let t = ctx.animate_bool_with_time(egui::Id::unique("account-bar-open"), self.open, SLIDE_S);
+        let closing = ctx.animate_bool_with_time(egui::Id::unique("account-bar-open"), self.open, SLIDE_S);
+        let now = ctx.input(|i| i.time);
+        if let Some(held) = self.open_held {
+            self.open_since = Some(now - f64::from(held));
+        } else if !self.open {
+            self.open_since = None;
+        } else if self.open_since.is_none() {
+            self.open_since = Some(now);
+        }
+        // opening: pressed in and slid (see `press_edge`); closing: slid out smoothly
+        let t = match self.open_since {
+            Some(at) => {
+                let e = (now - at) as f32;
+                if e < BAR_OPEN_S {
+                    ctx.request_repaint();
+                }
+                press_edge(e) / W
+            }
+            None => closing * closing * (3.0 - 2.0 * closing),
+        };
         if t <= 0.0 {
             return;
         }
-        let t = t * t * (3.0 - 2.0 * t);
         let screen = ctx.content_rect();
         // the window behind dimmed a little (a click on it closes the bar) and the bar, in one layer: as two, the
         // dimming clicked (closing the bar) was raised above the bar, which opened again greyed out
@@ -434,18 +472,22 @@ impl AccountBar {
         let f = text(20.0);
         let mut y = at.y + 22.0;
         let scope = own(c.app, c.props, SCOPE_KEY).and_then(|v| SCOPES.iter().position(|s| s.0 == v)).unwrap_or(2);
-        let label = jtext::draw(&painter, pos2(at.x + 12.0, y), Align2::LEFT_CENTER, &format!("Scope: {}", SCOPES[scope].1), &f, p.ink);
-        // the words step it on too
-        let words = ui
-            .interact(label.expand(4.0), ui.scope_id().with("scope-words"), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text("Seasonal, Regular or Both: click to switch");
-        let mut next = switch(ui, &p, pos2(at.x + w - 12.0, y), scope);
-        if words.clicked() {
-            next = Some((scope + 1) % 3);
-        }
-        if let Some(n) = next {
-            c.asks.push(crate::window::Ask::Set(own_key(c.app, SCOPE_KEY), SCOPES[n].0.into()));
+        // the Collector Mode switch (the Suggested page's row): a click anywhere on the row steps it on, Seasonal →
+        // Regular → Both → Seasonal; saved once the knob arrived
+        let tip = vec![vec![("Seasonal, Regular or Both: click to switch".to_string(), None, false)]];
+        let (_, arrived) = crate::suggested::switch_row(
+            ui,
+            &p,
+            pos2(at.x + 12.0, y - 15.0),
+            w - 24.0,
+            &format!("Scope: {}", SCOPES[scope].1),
+            3,
+            scope,
+            "loot-scope",
+            &tip,
+        );
+        if arrived {
+            c.asks.push(crate::window::Ask::Set(own_key(c.app, SCOPE_KEY), SCOPES[(scope + 1) % 3].0.into()));
         }
         y += 42.0;
         // the season: All, the newest (latest: it follows a new season), the others
@@ -654,58 +696,4 @@ pub fn accounts(app: &lg_app::App, props: &lg_app::properties::Properties) -> Ve
     }
     out.retain(|n| !n.is_empty());
     out
-}
-
-/// The scope's sliding switch (Collector Mode's look, short): a sunk gold track, a silver knob at one of three stops
-/// gliding to the one clicked (or dragged to); its right end at `right`, centred on its y. The stop picked.
-fn switch(ui: &Ui, p: &Palette, right: egui::Pos2, stop: usize) -> Option<usize> {
-    let (w, h) = (76.0, 24.0);
-    let r = Rect::from_min_size(pos2(right.x - w, right.y - h / 2.0), vec2(w, h));
-    let resp = ui.interact(r, ui.scope_id().with("scope-switch"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
-    let painter = ui.painter();
-    painter.rect(
-        r,
-        h / 2.0,
-        Color32::from_rgb(0x4A, 0x3C, 0x16),
-        Stroke::new(2.0, Color32::from_rgb(0x28, 0x1E, 0x0C)),
-        StrokeKind::Inside,
-    );
-    painter.rect_filled(
-        Rect::from_min_max(r.min + vec2(4.0, 3.0), pos2(r.right() - 4.0, r.top() + 8.0)),
-        3.0,
-        Color32::from_rgb(0x3A, 0x2E, 0x10),
-    );
-    let stops = [r.left() + h / 2.0, r.center().x, r.right() - h / 2.0];
-    for s in stops {
-        painter.circle_filled(pos2(s, r.center().y), 2.0, Color32::from_rgb(0x6E, 0x5C, 0x28));
-    }
-    // the stop glided to, not a place on screen: the bar sliding in moves the track, and the knob with it
-    let at = ui.ctx().animate_value_with_time(ui.scope_id().with("scope-knob"), stop.min(2) as f32, 0.15);
-    let kx = stops[0] + (stops[2] - stops[0]) * at / 2.0;
-    painter.circle(
-        pos2(kx, r.center().y),
-        10.0,
-        Color32::from_rgb(0xCD, 0xCD, 0xD2),
-        Stroke::new(2.0, Color32::from_rgb(0x5A, 0x5A, 0x5F)),
-    );
-    painter.circle_filled(pos2(kx - 3.0, r.center().y - 3.0), 4.0, Color32::from_rgb(0xEE, 0xEE, 0xF2));
-    let _ = p;
-    let nearest = |x: f32| stops.iter().enumerate().min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs())).map_or(stop, |(i, _)| i);
-    // clicked (a press with a little movement is a click too): on the knob, the next stop (around again after the
-    // last); beside it, the stop there
-    if resp.clicked()
-        && let Some(q) = resp.interact_pointer_pos()
-    {
-        let n = if (q.x - kx).abs() <= 11.0 { (stop.min(2) + 1) % 3 } else { nearest(q.x) };
-        return (n != stop).then_some(n);
-    }
-    // dragged further than a click: the stop nearest where it was let go
-    if resp.drag_stopped()
-        && let (Some(from), Some(q)) = (ui.input(|i| i.pointer.press_origin()), ui.input(|i| i.pointer.latest_pos()))
-        && (q.x - from.x).abs() > 6.0
-    {
-        let n = nearest(q.x);
-        return (n != stop).then_some(n);
-    }
-    None
 }

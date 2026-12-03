@@ -100,7 +100,6 @@ pub struct Shell {
     /// The bubble popping as the bar opens (when it was clicked; the bar asked for once it pops), and blowing up
     /// again once it closed (when).
     pop_at: Option<f64>,
-    pop_asked: bool,
     inflate_at: Option<f64>,
     was_open: bool,
     /// Pictures (ui-shot): the pop held at this many seconds after the click (the bar never asked for).
@@ -159,7 +158,6 @@ impl Default for Shell {
             account_open: false,
             clicked_account: false,
             pop_at: None,
-            pop_asked: false,
             inflate_at: None,
             was_open: false,
             pop_preview: None,
@@ -406,11 +404,10 @@ impl Shell {
         // slides in; closed again, it blows up anew
         let now = ui.input(|i| i.time);
         if acc.clicked() {
-            if self.account_open {
-                self.clicked_account = true;
-            } else if self.pop_at.is_none() {
+            // the bar opens at once; its edge presses the bubble until it pops
+            self.clicked_account = true;
+            if !self.account_open && self.pop_at.is_none() {
                 self.pop_at = Some(now);
-                self.pop_asked = false;
             }
         }
         if self.was_open && !self.account_open {
@@ -421,20 +418,21 @@ impl Shell {
         let mut moving = false;
         if let Some(held) = self.pop_preview {
             self.pop_at = Some(now - f64::from(held));
-            self.pop_asked = true;
         }
         if let Some(t0) = self.pop_at {
             let e = (now - t0) as f32;
-            if e >= POP_DENT && !self.pop_asked {
-                self.clicked_account = true;
-                self.pop_asked = true;
-            }
-            if e < POP_DENT {
-                let u = e / POP_DENT;
-                let u = u * u * (3.0 - 2.0 * u);
-                bubble(&icon_painter, self.account_icon, c, 1.0, 16.0 * u, 1.0 + 0.1 * u, 1.0, Some(ring));
-            } else if e < POP_DENT + POP_BURST {
-                popped(&icon_painter, self.account_icon, c, (e - POP_DENT) / POP_BURST);
+            // over the bar sliding in (its edge is what presses; the drops fly over it)
+            let above = ui
+                .ctx()
+                .layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("account-pop")))
+                .with_clip_rect(Rect::from_min_max(slot.min, pos2(slot.right() + 40.0, slot.bottom())));
+            if e < crate::account::PRESS_S {
+                // dented as far as the bar's edge reached into it
+                let edge = all.left() + crate::account::press_edge(e);
+                let dent = (edge - (c.x - 21.5)).clamp(0.0, 16.0);
+                bubble(&above, self.account_icon, c, 1.0, dent, 1.0 + 0.1 * dent / 16.0, 1.0, Some(ring));
+            } else if e < crate::account::PRESS_S + POP_BURST {
+                popped(&icon_painter, &above, self.account_icon, c, (e - crate::account::PRESS_S) / POP_BURST);
             } else {
                 self.pop_at = None;
             }
@@ -1161,8 +1159,7 @@ fn menu_separator(ui: &mut Ui, p: &Palette, w: f32) {
     ui.painter().line_segment([pos2(r.left(), r.center().y), pos2(r.right(), r.center().y)], Stroke::new(1.0, p.line));
 }
 
-/// The bubble's dent before it pops, the pop's spread and fade, the blowing up after the bar closed (s).
-const POP_DENT: f32 = 0.14;
+/// The pop's spread and fade, the blowing up after the bar closed (s; the dent before it: the bar's press).
 const POP_BURST: f32 = 0.16;
 const INFLATE: f32 = 0.26;
 
@@ -1215,10 +1212,11 @@ fn bubble(
 
 /// The bubble popped, `u` of the way (0 the pop, 1 gone): gold drops flying off to the right and up and down,
 /// sparkles at first, a flash of mist dying away, the character swelling a little as it fades.
-fn popped(painter: &egui::Painter, icon: Option<egui::TextureId>, c: Pos2, u: f32) {
+/// The fading character and mist go `under` the bar sliding over them, the drops and sparkles `above` it.
+fn popped(under: &egui::Painter, painter: &egui::Painter, icon: Option<egui::TextureId>, c: Pos2, u: f32) {
     let out = 1.0 - (1.0 - u) * (1.0 - u);
-    crate::widgets::golden_mist_faded(painter, c + vec2(3.0 + 3.0 * out, 0.0), 20.0 + 3.0 * out, 0.8 * (1.0 - u) * (1.0 - u));
-    bubble(painter, icon, c, 1.05 + 0.07 * out, 0.0, 1.0, 0.6 * (1.0 - u), None);
+    crate::widgets::golden_mist_faded(under, c + vec2(3.0 + 3.0 * out, 0.0), 20.0 + 3.0 * out, 0.8 * (1.0 - u) * (1.0 - u));
+    bubble(under, icon, c, 1.05 + 0.07 * out, 0.0, 1.0, 0.6 * (1.0 - u), None);
     const DROPS: usize = 9;
     let gold = Color32::from_rgb(0xE5, 0xB2, 0x3A);
     for k in 0..DROPS {
