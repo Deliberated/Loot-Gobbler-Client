@@ -701,6 +701,19 @@ pub fn tip(ui: &Ui, r: Rect, id: impl std::hash::Hash + std::fmt::Debug, t: &str
     });
 }
 
+/// A tooltip with `t` shown the moment the pointer is over `r` (no waiting: for rows of little pictures).
+pub fn quick_tip(ui: &Ui, r: Rect, id: impl std::hash::Hash + std::fmt::Debug, t: &str) {
+    let resp = ui.interact(r, ui.scope_id().with(("quick-tip", id)), Sense::hover());
+    if resp.contains_pointer() && ui.ctx().dragged_id().is_none() {
+        let p_ink = ui.visuals().override_text_color.unwrap_or(Color32::WHITE);
+        egui::Tooltip::for_widget(&resp).show(|ui| {
+            for line in t.lines() {
+                label(ui, line, &text(18.0), p_ink);
+            }
+        });
+    }
+}
+
 /// A tooltip drawn by `add` when the pointer rests over `r`.
 pub fn custom_tip(ui: &Ui, r: Rect, id: impl std::hash::Hash + std::fmt::Debug, add: impl FnOnce(&mut Ui)) {
     let resp = ui.interact(r, ui.scope_id().with(("custom-tip", id)), Sense::hover());

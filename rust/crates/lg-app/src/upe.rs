@@ -1573,7 +1573,7 @@ impl Upe {
             }
             // an item whose colour cannot be told keeps the benefit of the doubt
             if let (Some(want), Some(is)) = (colour(mode), items.0.ut_colours.get(&item))
-                && want != *is
+                && !is.contains(&want)
             {
                 return Some("not of the run's colour");
             }
@@ -1876,8 +1876,10 @@ mod label_tests {
         for it in [item(1, "UT"), item(2, "UT"), item(3, "ST"), item(4, "UT"), item(5, "T7_RING")] {
             d.items.insert(it);
         }
-        d.ut_colours.insert(1, Colour::Red);
-        d.ut_colours.insert(2, Colour::Blue);
+        d.ut_colours.insert(1, vec![Colour::Red]);
+        d.ut_colours.insert(2, vec![Colour::Blue]);
+        d.ut_colours.insert(6, vec![Colour::Red, Colour::Purple]);
+        d.items.insert(item(6, "UT"));
         let items = super::Items(&d);
         let misfit = |id: i32| super::Upe::misfit(&items, "CUPE:Red", id, None);
         assert_eq!(misfit(1), None, "a red UT ring");
@@ -1886,5 +1888,7 @@ mod label_tests {
         assert_eq!(misfit(4), None, "a colour not told: the benefit of the doubt");
         assert!(misfit(5).is_some_and(|w| w.contains("tiered")), "a tiered ring");
         assert_eq!(super::Upe::misfit(&items, "gCUPE:Blue", 2, None), None, "the guild version the same");
+        assert_eq!(misfit(6), None, "a ring of two colours fits a run of either");
+        assert_eq!(super::Upe::misfit(&items, "CUPE:Purple", 6, None), None);
     }
 }

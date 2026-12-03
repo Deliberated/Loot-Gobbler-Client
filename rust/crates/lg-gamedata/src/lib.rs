@@ -156,8 +156,8 @@ pub struct GameData {
     pub items: items::Items,
     /// The amulets that save you (Java: `Amulets`).
     pub amulets: amulets::Amulets,
-    /// Each untiered item's colour, from its picture (the C-UPE game mode).
-    pub ut_colours: HashMap<i32, colours::Colour>,
+    /// Each untiered item's colours, from its picture or set by hand (the C-UPE game mode: an item fits a run of any).
+    pub ut_colours: HashMap<i32, Vec<colours::Colour>>,
     /// What went wrong while reading, for the log.
     pub problems: Vec<String>,
 }
@@ -224,11 +224,18 @@ impl GameData {
         }
         // the untiered items' colours, from their pictures
         let mut sprites = sprites::Sprites::new(assets);
-        let uts: Vec<(i32, i32)> =
-            d.items.items.values().filter(|i| i.is_ut() && i.slot_type != 0 && i.slot_type != 10).map(|i| (i.id, i.slot_type)).collect();
+        let uts: Vec<(i32, i32)> = d.items.items.values().filter(|i| colours::counts(i)).map(|i| (i.id, i.slot_type)).collect();
         for (id, slot) in uts {
-            if let Some(c) = sprites.object(&d, id).and_then(|im| colours::of(&im, slot)) {
-                d.ut_colours.insert(id, c);
+            if let Some(im) = sprites.object(&d, id) {
+                let cs = colours::colours_of(&im, slot);
+                if !cs.is_empty() {
+                    d.ut_colours.insert(id, cs);
+                }
+            }
+        }
+        for (id, c) in colours::BY_HAND {
+            if d.items.items.contains_key(id) {
+                d.ut_colours.insert(*id, c.to_vec());
             }
         }
         d

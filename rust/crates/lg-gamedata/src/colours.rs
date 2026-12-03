@@ -119,8 +119,54 @@ fn family(h: f32, v: f32) -> Fam {
     Fam::C(c)
 }
 
+/// Items whose picture misleads the reckoning, set by hand (item id, its colours).
+pub const BY_HAND: &[(i32, &[Colour])] = &[
+    (42289, &[Colour::Red]), // Scepter of the Transgressor
+];
+
+/// How close a second colour must come to the first (its light against the winner's) to count too.
+pub const SECOND_AT: f32 = 0.6;
+
+/// An item's colours from its picture: the strongest, and a second real colour (not the black or white of shading
+/// and highlights) close behind it; an item fits a C-UPE of any of them.
+pub fn colours_of(img: &Image, slot_type: i32) -> Vec<Colour> {
+    let Some(j) = judge(img, slot_type) else { return Vec::new() };
+    let mut out = vec![j.colour];
+    if let Some((c, ratio)) = j.second
+        && ratio >= SECOND_AT
+        && !matches!(c, Colour::White | Colour::Black)
+    {
+        out.push(c);
+    }
+    out
+}
+
+/// Whether an item counts for C-UPE: an untiered (not set) item that can be equipped, not a test or rehearsal copy.
+pub fn counts(item: &crate::items::Item) -> bool {
+    item.is_ut()
+        && !item.is_st()
+        && item.slot_type != 0
+        && item.slot_type != 10
+        && !item.name.trim().is_empty()
+        && !["Test", "(Rehearsal)", "SpecPen"].iter().any(|w| item.name.contains(w))
+}
+
+/// An item's colour as judged from its picture, how much of the counted light is its, and the runner-up colour with
+/// its light as a share of the winner's (near 1: a close call).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Judged {
+    pub colour: Colour,
+    pub share: f32,
+    pub second: Option<(Colour, f32)>,
+}
+
 /// An item's colour from its picture and slot type; None for a picture without colour to judge.
 pub fn of(img: &Image, slot_type: i32) -> Option<Colour> {
+    judge(img, slot_type).map(|j| j.colour)
+}
+
+/// [`of`] with how sure it is.
+pub fn judge(img: &Image, slot_type: i32) -> Option<Judged> {
     let blade = [SLOT_SWORD, SLOT_DAGGER, SLOT_KATANA].contains(&slot_type);
     let (w, h) = (img.w as usize, img.h as usize);
     let mut counts: Vec<(Fam, f32)> = Vec::new();
@@ -177,11 +223,27 @@ pub fn of(img: &Image, slot_type: i32) -> Option<Colour> {
     if main == Fam::Grey && count_of(Fam::C(Colour::White)) > 0.0 && count_of(Fam::C(Colour::White)) >= count_of(Fam::Grey) * 0.6 {
         main = Fam::C(Colour::White);
     }
-    Some(match main {
+    let shown = |f: Fam| match f {
         Fam::C(c) => c,
         Fam::Brown => Colour::Orange,
         Fam::Grey => Colour::Black,
-    })
+    };
+    let colour = shown(main);
+    // the light per colour as shown (brown with orange, grey with black)
+    let mut by: Vec<(Colour, f32)> = Vec::new();
+    for (f, n) in &counts {
+        match by.iter_mut().find(|b| b.0 == shown(*f)) {
+            Some(b) => b.1 += n,
+            None => by.push((shown(*f), *n)),
+        }
+    }
+    let mine = by.iter().find(|b| b.0 == colour).map_or(0.0, |b| b.1);
+    let second = by
+        .iter()
+        .filter(|b| b.0 != colour)
+        .fold(None::<(Colour, f32)>, |best, b| if best.is_none_or(|x| b.1 > x.1) { Some(*b) } else { best })
+        .map(|(c, n)| (c, if mine > 0.0 { n / mine } else { 1.0 }));
+    Some(Judged { colour, share: mine / total, second })
 }
 
 #[cfg(test)]

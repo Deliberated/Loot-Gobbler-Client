@@ -421,18 +421,16 @@ impl GameModesView {
     }
 }
 
-/// C-UPE's items: the untiered (not set) items of the collection with a name (unnamed ones are unused leftovers),
-/// by colour and slot type.
+/// C-UPE's items (see [`lg_gamedata::colours::counts`]), by colour and slot type.
 fn colour_pools(data: &lg_gamedata::GameData) -> std::collections::HashMap<(lg_gamedata::colours::Colour, i32), Vec<i32>> {
     let mut out: std::collections::HashMap<(lg_gamedata::colours::Colour, i32), Vec<i32>> = Default::default();
-    for (id, c) in &data.ut_colours {
+    for (id, cs) in &data.ut_colours {
         if let Some(it) = data.items.item(*id)
-            && it.is_ut()
-            && !it.is_st()
-            && it.named
-            && it.is_collectible()
+            && lg_gamedata::colours::counts(it)
         {
-            out.entry((*c, it.slot_type)).or_default().push(*id);
+            for c in cs {
+                out.entry((*c, it.slot_type)).or_default().push(*id);
+            }
         }
     }
     for v in out.values_mut() {
@@ -477,34 +475,31 @@ fn colour_section(
         return 0.0;
     };
     let mut y = heading(at.y, "CLASS") + 8.0;
-    let (bw, bh, gap) = (122.0, 40.0, 6.0);
+    // each class its picture, big, and its name below
+    let (bw, bh, gap) = (92.0, 86.0, 6.0);
     let per_row = ((w + gap) / (bw + gap)).floor().max(1.0) as usize;
     for (i, c) in classes.iter().enumerate() {
         let r = Rect::from_min_size(pos2(at.x + (i % per_row) as f32 * (bw + gap), y + (i / per_row) as f32 * (bh + gap)), vec2(bw, bh));
         let on = c.id == cl.id;
         let resp = ui.interact(r, ui.scope_id().with(("cupe-class", c.id)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        painter.rect(
-            r,
-            0.0,
-            if on {
-                mix(p.gold, p.paper, 0.25)
-            } else if resp.hovered() {
-                p.header
-            } else {
-                p.sand
-            },
-            Stroke::new(if on { 2.5 } else { 1.0 }, if on { p.gold } else { Color32::BLACK }),
-            StrokeKind::Inside,
-        );
-        let ir = Rect::from_min_size(r.min + vec2(4.0, 4.0), vec2(32.0, 32.0));
-        if let Some(tx) = icons.object(ui.ctx(), data, c.id, 32) {
+        if on || resp.hovered() {
+            painter.rect(
+                r,
+                0.0,
+                if on { mix(p.gold, p.paper, 0.25) } else { p.header },
+                Stroke::new(if on { 2.5 } else { 1.0 }, if on { p.gold } else { Color32::BLACK }),
+                StrokeKind::Inside,
+            );
+        }
+        let ir = Rect::from_center_size(pos2(r.center().x, r.top() + 32.0), vec2(56.0, 56.0));
+        if let Some(tx) = icons.object(ui.ctx(), data, c.id, 56) {
             painter.image(tx.id(), ir, crate::detail::uv(), Color32::WHITE);
         }
-        let name = widgets::fit(&painter, &c.name, &text(15.0), bw - 44.0);
+        let name = widgets::fit(&painter, &c.name, &text(15.0), bw - 6.0);
         jtext::draw(
             &painter,
-            pos2(ir.right() + 4.0, r.center().y),
-            Align2::LEFT_CENTER,
+            pos2(r.center().x, r.bottom() - 6.0),
+            Align2::CENTER_BOTTOM,
             &name,
             &text(15.0),
             if on { p.gold } else { p.ink },
@@ -544,7 +539,7 @@ fn colour_section(
     if !avail.iter().any(|(c, _)| c == colour) {
         *colour = avail[0].0;
     }
-    let (sw, sh) = (116.0, 52.0);
+    let (sw, sh) = (132.0, 52.0);
     let per_row = ((w + gap) / (sw + gap)).floor().max(1.0) as usize;
     for (i, (c, n)) in avail.iter().enumerate() {
         let r = Rect::from_min_size(pos2(at.x + (i % per_row) as f32 * (sw + gap), y + (i / per_row) as f32 * (sh + gap)), vec2(sw, sh));
@@ -627,7 +622,9 @@ fn colour_section(
             if let Some(tx) = icons.object(ui.ctx(), data, *id, 34) {
                 painter.image(tx.id(), ir.shrink(4.0), crate::detail::uv(), Color32::WHITE);
             }
-            widgets::tip(ui, ir, ("cupe-item", *id), &data.items.item(*id).map_or(String::new(), |i| i.name.clone()));
+            let name =
+                data.items.item(*id).map_or(String::new(), |i| if i.is_shiny() { format!("{} (shiny)", i.name) } else { i.name.clone() });
+            widgets::quick_tip(ui, ir, ("cupe-item", *id), &name);
         }
         tallest = tallest.max(32.0 + 10.0 + (items.len().max(1).div_ceil(per)) as f32 * cell);
     }
