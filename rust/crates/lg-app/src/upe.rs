@@ -61,19 +61,32 @@ pub fn with_colour(guild_version: bool, g: &lg_gamedata::colours::Group) -> Stri
     format!("{}{CUPE}:{}", if guild_version { "g" } else { "" }, g.code)
 }
 
-/// A C-UPE in a colour of your own (`CUPE:Own:<hue>:<within>`): its hue (black -1, white 361) and how close.
-pub fn own(mode: &str) -> Option<(f32, f32)> {
+/// A C-UPE in a colour of your own, a spot on the colour circle: `CUPE:Own:<hue>:<within>:<r %>:<shade %>` (the older
+/// `CUPE:Own:<hue>:<within>`: by hue alone, black -1 and white 361).
+pub fn own(mode: &str) -> Option<lg_gamedata::colours::Own> {
     if kind(mode) != CUPE {
         return None;
     }
-    let rest = base(mode).strip_prefix("CUPE:Own:")?;
-    let (h, w) = rest.split_once(':')?;
-    Some((h.parse().ok()?, w.parse().ok()?))
+    let parts: Vec<f32> = base(mode).strip_prefix("CUPE:Own:")?.split(':').map(|p| p.parse().ok()).collect::<Option<_>>()?;
+    match parts[..] {
+        [hue, within, r, shade] => Some(lg_gamedata::colours::Own { hue, within, r: r / 100.0, shade: shade / 100.0 }),
+        [h, within] if h < 0.0 => Some(lg_gamedata::colours::Own { hue: 0.0, within, r: 1.0, shade: 0.1 }),
+        [h, within] if h > 360.0 => Some(lg_gamedata::colours::Own { hue: 0.0, within, r: 0.04, shade: 0.1 }),
+        [hue, within] => Some(lg_gamedata::colours::Own { hue, within, r: 0.5, shade: 1.0 }),
+        _ => None,
+    }
 }
 
 /// The C-UPE in a colour of your own, with or without its guild version.
-pub fn with_own(guild_version: bool, hue: f32, within: f32) -> String {
-    format!("{}{CUPE}:Own:{}:{}", if guild_version { "g" } else { "" }, hue.round() as i32, within.round() as i32)
+pub fn with_own(guild_version: bool, o: &lg_gamedata::colours::Own) -> String {
+    format!(
+        "{}{CUPE}:Own:{}:{}:{}:{}",
+        if guild_version { "g" } else { "" },
+        o.hue.round() as i32,
+        o.within.round() as i32,
+        (o.r * 100.0).round() as i32,
+        (o.shade * 100.0).round() as i32
+    )
 }
 
 /// A mode a run can be in: one of [`MODES`], or a C-UPE with its colour (a group, or one of your own).
@@ -97,18 +110,29 @@ pub fn label(mode: &str) -> String {
 
 /// A run's mode in words: its name, a C-UPE's colour after it ("C-UPE · Red").
 pub fn named(mode: &str) -> String {
-    if let Some((h, w)) = own(mode) {
-        let what = match h {
-            h if h <= lg_gamedata::colours::OWN_BLACK => "black".to_string(),
-            h if h >= lg_gamedata::colours::OWN_WHITE => "white".to_string(),
-            h => format!("{}° ±{}°", h.round(), w.round()),
-        };
-        return format!("{} · your colour ({what})", label(mode));
+    if let Some(o) = own(mode) {
+        return format!("{} · your colour ({})", label(mode), own_words(&o));
     }
     match colour(mode) {
         Some(g) => format!("{} · {}", label(mode), g.label),
         None => label(mode),
     }
+}
+
+/// A colour of your own in words: "200° ±20°, mid shade" (white, black near the middle and the rim).
+pub fn own_words(o: &lg_gamedata::colours::Own) -> String {
+    if o.r < 0.12 {
+        return "white".into();
+    }
+    if o.r > 0.9 {
+        return "black".into();
+    }
+    let shade = match o.r {
+        r if r < 0.33 => "light",
+        r if r < 0.58 => "pure",
+        _ => "dark",
+    };
+    format!("{}° ±{}°, {shade}", o.hue.round(), o.within.round())
 }
 
 /// PPE or UPE (Java `category`).
@@ -1610,9 +1634,9 @@ impl Upe {
             {
                 return Some("not of the run's colours");
             }
-            if let Some((h, w)) = own(mode) {
+            if let Some(o) = own(mode) {
                 let fits = if palette.is_empty() {
-                    !items.0.ut_colours.contains_key(&item) || lg_gamedata::colours::own_fits(items.0, item, h, w)
+                    !items.0.ut_colours.contains_key(&item) || lg_gamedata::colours::own_fits(items.0, item, &o)
                 } else {
                     palette.contains(&item)
                 };
@@ -1716,7 +1740,7 @@ impl Upe {
             let np = no_pet.unwrap_or(run.no_pet);
             if run.can_start(&m, np) {
                 // a colour of your own: the items that fit it now are the run's
-                run.palette = own(&m).map_or_else(Vec::new, |(h, w)| lg_gamedata::colours::own_items(c.data, h, w));
+                run.palette = own(&m).map_or_else(Vec::new, |o| lg_gamedata::colours::own_items(c.data, &o));
                 run.mode = m;
                 run.no_pet = np;
                 run.marked = true;
@@ -1952,11 +1976,14 @@ mod label_tests {
         assert!(fit("CUPE:Rainbow", 8).is_some(), "no yellow or orange: not a rainbow");
         // a colour of your own: near the hue (measured, or the colour's usual place), black and white at the ends; a
         // run keeps the items it started with
-        assert_eq!(super::own("gCUPE:Own:228:20"), Some((228.0, 20.0)));
-        assert!(super::known("CUPE:Own:-1:0") && !super::known("CUPE:Own:x:1"));
-        assert_eq!(fit("CUPE:Own:230:10", 2), None, "blue near 230");
-        assert!(fit("CUPE:Own:120:10", 2).is_some(), "not near green");
-        assert_eq!(super::Upe::misfit(&items, "CUPE:Own:120:10", 2, None, &[2]), None, "kept when the run started");
-        assert!(super::Upe::misfit(&items, "CUPE:Own:230:10", 2, None, &[9]).is_some(), "not kept: out");
+        let o = super::own("gCUPE:Own:228:20:50:25").unwrap();
+        assert_eq!((o.hue, o.within, o.r, o.shade), (228.0, 20.0, 0.5, 0.25));
+        assert_eq!(super::with_own(true, &o), "gCUPE:Own:228:20:50:25");
+        assert!(super::known("CUPE:Own:-1:0") && !super::known("CUPE:Own:x:1"), "an older one too");
+        assert_eq!(fit("CUPE:Own:230:10:45:20", 2), None, "blue near 230, pure");
+        assert!(fit("CUPE:Own:230:10:95:4", 2).is_some(), "not near black");
+        assert!(fit("CUPE:Own:120:10:45:20", 2).is_some(), "not near green");
+        assert_eq!(super::Upe::misfit(&items, "CUPE:Own:120:10:45:20", 2, None, &[2]), None, "kept when the run started");
+        assert!(super::Upe::misfit(&items, "CUPE:Own:230:10:45:20", 2, None, &[9]).is_some(), "not kept: out");
     }
 }

@@ -249,53 +249,62 @@ impl Colour {
     }
 }
 
-/// Whether an item of these colours (as reviewed) and hues (as measured) is near a colour of your own: one of its
-/// colours within `within` degrees of `hue` (a colour without measured pixels at its usual place on the wheel).
-pub fn near_hue(colours: &[Colour], hues: &[(Colour, f32)], hue: f32, within: f32) -> bool {
-    colours.iter().any(|c| {
-        let at = hues.iter().find(|(k, _)| k == c).map(|(_, h)| *h).or(c.hue());
-        at.is_some_and(|h| hue_gap(h, hue) <= within)
+/// A colour of your own, a spot on the colour circle: its hue (degrees) and how far out it is (`r`: 0 the white
+/// middle, about 0.45 the pure colour, 1 the black rim), and how far an item's colour may be from it: in hue
+/// (`within`, degrees) and in lightness (`shade`, a share of the radius).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Own {
+    pub hue: f32,
+    pub within: f32,
+    pub r: f32,
+    pub shade: f32,
+}
+
+impl Default for Own {
+    fn default() -> Own {
+        Own { hue: 200.0, within: 20.0, r: 0.5, shade: 0.25 }
+    }
+}
+
+/// Where the pure colours stand on the circle's radius.
+pub const PURE_R: f32 = 0.45;
+
+/// Where an item's colour stands on the circle: measured (its pixels of that colour), else the colour's usual place;
+/// white in the middle, black at the rim (no hue).
+pub fn spot(hues: &[(Colour, f32, f32)], c: Colour) -> (Option<f32>, f32) {
+    match c {
+        Colour::White => (None, 0.04),
+        Colour::Black => (None, 1.0),
+        c => hues.iter().find(|(k, _, _)| *k == c).map_or((c.hue(), PURE_R), |(_, h, r)| (Some(*h), *r)),
+    }
+}
+
+/// Whether an item fits a colour of your own: one of its colours (as reviewed) near the spot, in hue and lightness
+/// (white and black by lightness alone).
+pub fn own_fits(data: &crate::GameData, id: i32, own: &Own) -> bool {
+    let Some(cs) = data.ut_colours.get(&id) else { return false };
+    let hues = data.ut_hues.get(&id).map_or(&[][..], |v| v.as_slice());
+    cs.iter().any(|c| {
+        let (h, r) = spot(hues, *c);
+        (r - own.r).abs() <= own.shade && h.is_none_or(|h| hue_gap(h, own.hue) <= own.within)
     })
 }
 
-/// A colour of your own: black and white below and above the hues (they have none).
-pub const OWN_BLACK: f32 = -1.0;
-pub const OWN_WHITE: f32 = 361.0;
-
-/// Whether an item fits a colour of your own: black or white (its colours as reviewed have it), or a hue within
-/// `within` degrees of one of its colours.
-pub fn own_fits(data: &crate::GameData, id: i32, hue: f32, within: f32) -> bool {
-    let Some(cs) = data.ut_colours.get(&id) else { return false };
-    if hue <= OWN_BLACK {
-        return cs.contains(&Colour::Black);
-    }
-    if hue >= OWN_WHITE {
-        return cs.contains(&Colour::White);
-    }
-    near_hue(cs, data.ut_hues.get(&id).map_or(&[][..], |v| v.as_slice()), hue, within)
-}
-
 /// Every C-UPE item that fits a colour of your own (any slot), in id order.
-pub fn own_items(data: &crate::GameData, hue: f32, within: f32) -> Vec<i32> {
+pub fn own_items(data: &crate::GameData, own: &Own) -> Vec<i32> {
     let mut out: Vec<i32> =
-        data.ut_colours.keys().copied().filter(|id| data.items.item(*id).is_some_and(counts) && own_fits(data, *id, hue, within)).collect();
+        data.ut_colours.keys().copied().filter(|id| data.items.item(*id).is_some_and(counts) && own_fits(data, *id, own)).collect();
     out.sort_unstable();
     out
 }
 
-/// How a hue is shown (the wheel, a badge): deep, not bright; black and white as themselves.
-pub fn own_rgb(hue: f32) -> [u8; 3] {
-    if hue <= OWN_BLACK {
-        return Colour::Black.rgb();
-    }
-    if hue >= OWN_WHITE {
-        return Colour::White.rgb();
-    }
+/// How a spot on the circle is shown: white in the middle, the deep pure colour at [`PURE_R`], black at the rim.
+pub fn own_rgb(hue: f32, r: f32) -> [u8; 3] {
     let (s, v) = (0.86, 0.72);
     let h = hue.rem_euclid(360.0) / 60.0;
     let c = v * s;
     let x = c * (1.0 - (h % 2.0 - 1.0).abs());
-    let (r, g, b) = match h as i32 {
+    let (pr, pg, pb) = match h as i32 {
         0 => (c, x, 0.0),
         1 => (x, c, 0.0),
         2 => (0.0, c, x),
@@ -304,7 +313,16 @@ pub fn own_rgb(hue: f32) -> [u8; 3] {
         _ => (c, 0.0, x),
     };
     let m = v - c;
-    [((r + m) * 255.0) as u8, ((g + m) * 255.0) as u8, ((b + m) * 255.0) as u8]
+    let pure = [pr + m, pg + m, pb + m];
+    let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let out: Vec<f32> = if r <= PURE_R {
+        let t = (r / PURE_R).clamp(0.0, 1.0);
+        pure.iter().map(|p| mix(0.95, *p, t)).collect()
+    } else {
+        let t = ((r - PURE_R) / (1.0 - PURE_R)).clamp(0.0, 1.0);
+        pure.iter().map(|p| mix(*p, 0.08, t)).collect()
+    };
+    [(out[0] * 255.0) as u8, (out[1] * 255.0) as u8, (out[2] * 255.0) as u8]
 }
 
 /// How far apart two hues are around the wheel (0..180 degrees).
@@ -313,13 +331,14 @@ pub fn hue_gap(a: f32, b: f32) -> f32 {
     d.min(360.0 - d)
 }
 
-/// The hues an item shows: for each colour among its pixels (as [`judge`] counts them, brown as orange), the average
-/// hue of those pixels, if it is a fair share (a fifth of the strongest colour's) of them.
-pub fn hues(img: &Image, slot_type: i32) -> Vec<(Colour, f32)> {
+/// Where an item's colours stand on the colour circle: for each colour among its pixels (as [`judge`] counts them, brown
+/// as orange), the average hue of those pixels and how far out (1 less their lightness: pale near the middle, dark near
+/// the rim), if it is a fair share (a fifth of the strongest colour's) of them.
+pub fn hues(img: &Image, slot_type: i32) -> Vec<(Colour, f32, f32)> {
     let blade = [SLOT_SWORD, SLOT_DAGGER, SLOT_KATANA].contains(&slot_type);
     let (w, h) = (img.w as usize, img.h as usize);
-    // per colour: weight, and the weighted sum of the hue as a point on the circle
-    let mut acc: Vec<(Colour, f32, f32, f32)> = Vec::new();
+    // per colour: weight, the weighted hue as a point on the circle, the weighted lightness
+    let mut acc: Vec<(Colour, f32, f32, f32, f32)> = Vec::new();
     for (i, px) in img.rgba.as_chunks::<4>().0.iter().enumerate() {
         if px[3] < 128 {
             continue;
@@ -340,17 +359,22 @@ pub fn hues(img: &Image, slot_type: i32) -> Vec<(Colour, f32)> {
         };
         let wgt = 0.4 + s * s * v;
         let a = hh * std::f32::consts::TAU;
+        let light = v * (1.0 - s / 2.0);
         match acc.iter_mut().find(|x| x.0 == c) {
             Some(x) => {
                 x.1 += wgt;
                 x.2 += wgt * a.cos();
                 x.3 += wgt * a.sin();
+                x.4 += wgt * light;
             }
-            None => acc.push((c, wgt, wgt * a.cos(), wgt * a.sin())),
+            None => acc.push((c, wgt, wgt * a.cos(), wgt * a.sin(), wgt * light)),
         }
     }
     let top = acc.iter().map(|x| x.1).fold(0.0, f32::max);
-    acc.into_iter().filter(|x| x.1 >= top * 0.2).map(|(c, _, cx, sy)| (c, sy.atan2(cx).to_degrees().rem_euclid(360.0))).collect()
+    acc.into_iter()
+        .filter(|x| x.1 >= top * 0.2)
+        .map(|(c, wgt, cx, sy, l)| (c, sy.atan2(cx).to_degrees().rem_euclid(360.0), (1.0 - l / wgt).clamp(0.0, 1.0)))
+        .collect()
 }
 
 /// [`of`] with how sure it is.

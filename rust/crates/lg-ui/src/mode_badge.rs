@@ -97,21 +97,26 @@ pub fn group_bar(painter: &Painter, r: egui::Rect, g: &lg_gamedata::colours::Gro
     }
 }
 
-/// The colours a colour of your own blends: across its range (hue less to more the distance), or black or white.
-fn own_stops(hue: f32, within: f32) -> Vec<Color32> {
+/// The colours a colour of your own blends: across its hue range at its lightness (white and black alone).
+fn own_stops(o: &lg_gamedata::colours::Own) -> Vec<Color32> {
     let c = |h: f32| {
-        let [r, g, b] = lg_gamedata::colours::own_rgb(h);
+        let [r, g, b] = lg_gamedata::colours::own_rgb(h, o.r);
         Color32::from_rgb(r, g, b)
     };
-    if hue <= lg_gamedata::colours::OWN_BLACK || hue >= lg_gamedata::colours::OWN_WHITE {
-        return vec![c(hue)];
+    if o.r < 0.12 || o.r > 0.9 {
+        return vec![c(o.hue)];
     }
-    (0..=6).map(|k| c((hue - within + 2.0 * within * k as f32 / 6.0).rem_euclid(360.0))).collect()
+    (0..=6).map(|k| c((o.hue - o.within + 2.0 * o.within * k as f32 / 6.0).rem_euclid(360.0))).collect()
+}
+
+/// Whether a colour of your own is pale (dark text on it).
+fn own_light(o: &lg_gamedata::colours::Own) -> bool {
+    o.r < 0.25 || (o.r < 0.5 && (35.0..=165.0).contains(&o.hue.rem_euclid(360.0)))
 }
 
 /// Your own colour as a long bar (the wizard): its range blended, its name on it; framed gold when picked.
-pub fn own_bar(painter: &Painter, r: egui::Rect, hue: f32, within: f32, picked: bool, hovered: bool) {
-    let stops = own_stops(hue, within);
+pub fn own_bar(painter: &Painter, r: egui::Rect, o: &lg_gamedata::colours::Own, picked: bool, hovered: bool) {
+    let stops = own_stops(o);
     let steps = 24;
     let mut mesh = Mesh::default();
     for i in 0..=steps {
@@ -136,14 +141,9 @@ pub fn own_bar(painter: &Painter, r: egui::Rect, hue: f32, within: f32, picked: 
         Stroke::new(if picked { 3.0 } else { 1.0 }, if picked { rgb(0xE5B23A) } else { Color32::BLACK }),
         egui::StrokeKind::Inside,
     );
-    let label = match hue {
-        h if h <= lg_gamedata::colours::OWN_BLACK => "Your own colour: black".to_string(),
-        h if h >= lg_gamedata::colours::OWN_WHITE => "Your own colour: white".to_string(),
-        h => format!("Your own colour: {}° ±{}°", h.round(), within.round()),
-    };
-    let light = hue >= lg_gamedata::colours::OWN_WHITE;
+    let label = format!("Your own colour: {}", upe::own_words(o));
     let (ink, shade) =
-        if light { (rgb(0x2A2418), Color32::from_white_alpha(120)) } else { (Color32::WHITE, Color32::from_black_alpha(170)) };
+        if own_light(o) { (rgb(0x2A2418), Color32::from_white_alpha(120)) } else { (Color32::WHITE, Color32::from_black_alpha(170)) };
     let f = crate::widgets::text(18.0);
     let at = pos2(r.left() + 12.0, r.center().y);
     jtext::draw(painter, at + egui::vec2(1.0, 1.0), Align2::LEFT_CENTER, &label, &f, shade);
@@ -151,9 +151,9 @@ pub fn own_bar(painter: &Painter, r: egui::Rect, hue: f32, within: f32, picked: 
 }
 
 fn style(mode: &str) -> Style {
-    if let Some((h, w)) = upe::own(mode) {
-        let light = h >= lg_gamedata::colours::OWN_WHITE;
-        let colors = own_stops(h, w);
+    if let Some(o) = upe::own(mode) {
+        let light = own_light(&o);
+        let colors = own_stops(&o);
         let mid = stop(&colors, 0.5);
         return Style {
             edge: lerp(mid, Color32::WHITE, 0.55),

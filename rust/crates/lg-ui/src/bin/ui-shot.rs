@@ -224,9 +224,10 @@ fn main() {
                         modes.push(lg_app::upe::with_colour(false, g));
                     }
                     modes.push(lg_app::upe::with_colour(true, &lg_gamedata::colours::GROUPS[3]));
-                    modes.push(lg_app::upe::with_own(false, 150.0, 20.0));
-                    modes.push(lg_app::upe::with_own(false, 330.0, 45.0));
-                    modes.push(lg_app::upe::with_own(false, -1.0, 0.0));
+                    use lg_gamedata::colours::Own;
+                    modes.push(lg_app::upe::with_own(false, &Own { hue: 150.0, within: 20.0, r: 0.45, shade: 0.2 }));
+                    modes.push(lg_app::upe::with_own(false, &Own { hue: 330.0, within: 45.0, r: 0.75, shade: 0.2 }));
+                    modes.push(lg_app::upe::with_own(false, &Own { hue: 50.0, within: 20.0, r: 0.2, shade: 0.2 }));
                     for (i, m) in modes.iter().enumerate() {
                         let at = egui::pos2(30.0 + (i % 4) as f32 * 300.0, 30.0 + (i / 4) as f32 * 80.0);
                         lg_ui::mode_badge::draw(&painter, at, m, false, 2.0);
@@ -907,9 +908,16 @@ fn main() {
                             win.game_modes.colour = g;
                         }
                         // ":own:<hue>": a colour of your own
-                        if let Some(h) = rest.strip_prefix(":own:").and_then(|h| h.parse::<f32>().ok()) {
+                        // ":own:<hue>[:<r %>]": a colour of your own
+                        if let Some(spec) = rest.strip_prefix(":own:") {
+                            let mut it = spec.split(':').filter_map(|v| v.parse::<f32>().ok());
                             win.game_modes.colour = lg_gamedata::colours::GROUPS.len();
-                            win.game_modes.own_hue = h;
+                            if let Some(h) = it.next() {
+                                win.game_modes.own.hue = h;
+                            }
+                            if let Some(r) = it.next() {
+                                win.game_modes.own.r = r / 100.0;
+                            }
                         }
                     }
                     // "pop:<ms>": the account bubble's opening, held at that many ms after the click
