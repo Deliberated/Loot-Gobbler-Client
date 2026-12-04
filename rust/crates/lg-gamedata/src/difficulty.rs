@@ -5,7 +5,9 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-const WITHOUT_KEY: [(&str, f64); 9] = [
+const WITHOUT_KEY: [(&str, f64); 10] = [
+    // its key carries no rating
+    ("Admin Arena", 9.0),
     ("Oryx's Sanctuary", 9.5),
     ("Court of Oryx", 3.5),
     ("Oryx's Castle", 4.5),
@@ -183,4 +185,13 @@ fn portal_of(body: &str) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn places_without_a_rated_key_have_their_rating() {
+        let d = super::load(std::path::Path::new("no such folder"));
+        assert_eq!(d.get("Admin Arena"), Some(&9.0));
+    }
 }
