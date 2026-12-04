@@ -414,8 +414,8 @@ impl Shell {
             self.inflate_at = Some(now + f64::from(crate::account::SLIDE_S) * 0.6);
         }
         self.was_open = self.account_open;
-        // hovered: the wreath's leaves coloured slowly from the bottom up, red through orange to yellow
-        let fire = ui.ctx().animate_bool_with_time(ui.scope_id().with("account-laurel"), acc.hovered(), 0.55);
+        // hovered: the wreath's leaves coloured from the bottom up, done as the mist reaches its size, red through orange to yellow
+        let fire = ui.ctx().animate_bool_with_time(ui.scope_id().with("account-laurel"), acc.hovered(), 0.18);
         if fire > 0.0 && fire < 1.0 {
             ui.ctx().request_repaint();
         }
