@@ -89,8 +89,21 @@ pub fn seasons(app: &lg_app::App, props: &lg_app::properties::Properties) -> Vec
             None => out.push(s),
         }
     }
+    before_known(&mut out);
     out.sort_by_key(|s| std::cmp::Reverse(s.number));
     out
+}
+
+/// The season before one whose start is known, added when missing: it ended as that one started. (The game's
+/// missions name only the seasons running, so a computer that first ran during a season would never list the one
+/// before it.)
+fn before_known(out: &mut Vec<Season>) {
+    let missing: Vec<Season> = out
+        .iter()
+        .filter(|s| s.start > 0 && s.number > 1 && !out.iter().any(|o| o.number == s.number - 1))
+        .map(|s| Season { number: s.number - 1, end: s.start / 1000, names: Vec::new(), start: 0 })
+        .collect();
+    out.extend(missing);
 }
 
 fn kept(props: &lg_app::properties::Properties) -> Vec<Season> {
@@ -702,4 +715,20 @@ pub fn accounts(app: &lg_app::App, props: &lg_app::properties::Properties) -> Ve
     }
     out.retain(|n| !n.is_empty());
     out
+}
+
+#[cfg(test)]
+mod season_tests {
+    use super::*;
+
+    #[test]
+    fn the_season_before_a_known_start_is_listed() {
+        let mut out = vec![Season { number: 32, end: 1_801_562_399, names: vec!["Frostbound Trials".into()], start: 1_796_119_199_000 }];
+        before_known(&mut out);
+        assert_eq!(out.len(), 2);
+        assert_eq!((out[1].number, out[1].end), (31, 1_796_119_199));
+        // kept already: not twice
+        before_known(&mut out);
+        assert_eq!(out.len(), 2);
+    }
 }
