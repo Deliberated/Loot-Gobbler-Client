@@ -677,11 +677,12 @@ impl Window {
             self.icons.skin(ui.ctx(), data, skin, ch.tex1, ch.tex2, 40).map(|t| t.id())
         });
         self.shell.account_open = self.account.open;
-        // "Mark current" on: the tracked missions kept up with what you can do now (checked every two seconds)
+        // "Mark current" on: missions that open to you are tracked too (checked every two seconds)
         if now - self.marked_at >= 2_000 {
             self.marked_at = now;
-            if let Some(v) = self.profile.quests.keep_marked(app, &self.props, now) {
+            if let Some((v, seen)) = self.profile.quests.keep_marked(app, &self.props, now) {
                 self.asks.push(Ask::Set(lg_app::quest_route::KEY.into(), v));
+                self.asks.push(Ask::Set(lg_app::quest_route::MARK_SEEN_KEY.into(), seen));
             }
         }
         // the seasons the missions show, kept (the account bar's season list)

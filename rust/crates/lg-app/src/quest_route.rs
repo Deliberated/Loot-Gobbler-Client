@@ -64,24 +64,28 @@ pub fn mark_current(value: &str, current: &[String]) -> (String, String) {
     (v, format!("={value}"))
 }
 
-/// "Mark current" left on: the tracked missions kept up with what you can do now. Missions you can do now that are not
-/// tracked are added; those it added that you can no longer do (done, or no longer open) go; your own selection from
-/// before (`before`) always stays.
-pub fn keep_current(value: &str, before: &str, current: &[String]) -> String {
-    let own = goals(before);
-    let mut v = value.to_string();
-    for k in goals(value) {
-        if !own.contains(&k) && !current.contains(&k) {
-            v = toggled(&v, &k);
-        }
+/// The missions "Mark current" has seen you able to do while on ("season:mission,..."): each is added once, so one you
+/// take off stays off.
+pub const MARK_SEEN_KEY: &str = "markCurrentSeen";
+
+/// "Mark current" left on: missions you can do now that it has not added before are tracked; nothing is ever taken
+/// off (what you track or untrack yourself stays so). The new tracked value and seen list, when they changed.
+pub fn keep_current(value: &str, seen: &str, current: &[String]) -> Option<(String, String)> {
+    let known: Vec<&str> = seen.split(',').filter(|k| !k.is_empty()).collect();
+    let new: Vec<&String> = current.iter().filter(|k| !known.contains(&k.as_str())).collect();
+    if new.is_empty() {
+        return None;
     }
-    let have = goals(&v);
-    for k in current {
+    let have = goals(value);
+    let mut v = value.to_string();
+    for k in &new {
         if !have.contains(k) {
             v = toggled(&v, k);
         }
     }
-    v
+    let mut all: Vec<String> = known.iter().map(|k| k.to_string()).collect();
+    all.extend(new.into_iter().cloned());
+    Some((v, all.join(",")))
 }
 
 /// The setting holding the dungeons picked to focus on where an objective lets one of several do:
@@ -236,17 +240,15 @@ mod tests {
     use lg_world::json::Json;
 
     #[test]
-    fn kept_up_while_marked_your_own_selection_staying() {
-        // marked with 1:2 and 1:5 current, 1:9 your own
-        let (v, mark) = mark_current("1:9@0", &["1:2".to_string(), "1:5".to_string()]);
-        let before = remembered(&mark).unwrap();
-        // 1:2 done, 1:7 opened; 1:9 (yours) no longer current but stays
-        let v = keep_current(&v, before, &["1:5".to_string(), "1:7".to_string()]);
+    fn kept_up_while_marked_only_adding() {
+        // on with 1:2 current (seen); you track 1:9 and take 1:2 off yourself
+        let v = "1:9@0";
+        assert_eq!(keep_current(v, "1:2", &["1:2".to_string()]), None, "nothing new: untouched, 1:2 stays off");
+        // 1:7 opens: added; 1:9 (yours) stays
+        let (v, seen) = keep_current(v, "1:2", &["1:2".to_string(), "1:7".to_string()]).unwrap();
         let g = goals(&v);
-        assert!(g.contains(&"1:9".to_string()) && g.contains(&"1:5".to_string()) && g.contains(&"1:7".to_string()));
-        assert!(!g.contains(&"1:2".to_string()));
-        // nothing changed: the same value
-        assert_eq!(keep_current(&v, before, &["1:5".to_string(), "1:7".to_string()]), v);
+        assert!(g.contains(&"1:9".to_string()) && g.contains(&"1:7".to_string()) && !g.contains(&"1:2".to_string()));
+        assert_eq!(seen, "1:2,1:7");
     }
 
     #[test]

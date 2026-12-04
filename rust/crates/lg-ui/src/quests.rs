@@ -123,14 +123,13 @@ impl QuestsView {
             .collect()
     }
 
-    /// "Mark current" left on: the tracked missions as they should be now, when that changed (to save).
-    pub fn keep_marked(&self, app: &App, props: &lg_app::properties::Properties, now: i64) -> Option<String> {
-        let mark = props.get(lg_app::quest_route::MARK_KEY).unwrap_or("");
-        let before = lg_app::quest_route::remembered(mark)?;
+    /// "Mark current" left on: missions newly open to you added to the tracked ones (the value and the seen list to
+    /// save, when something was added).
+    pub fn keep_marked(&self, app: &App, props: &lg_app::properties::Properties, now: i64) -> Option<(String, String)> {
+        lg_app::quest_route::remembered(props.get(lg_app::quest_route::MARK_KEY).unwrap_or(""))?;
         let value = props.get(lg_app::quest_route::KEY).unwrap_or("");
-        let current = self.current_missions(app, props, now);
-        let v = lg_app::quest_route::keep_current(value, before, &current);
-        (v != value).then_some(v)
+        let seen = props.get(lg_app::quest_route::MARK_SEEN_KEY).unwrap_or("");
+        lg_app::quest_route::keep_current(value, seen, &self.current_missions(app, props, now))
     }
 
     /// Shows a mission ("season:mission"): the list scrolls to it, and it pulses a moment.
@@ -574,9 +573,9 @@ impl QuestsView {
                         let bw = jtext::width(&painter, &label.to_uppercase(), &small()) + 40.0;
                         let br = Rect::from_min_size(pos2(mid + ROW_W / 2.0 - bw, y), vec2(bw, 30.0));
                         let tip = if marked {
-                            "On: the missions you can do now stay tracked, new ones too. Click: back to the missions you tracked before"
+                            "On: each mission that opens to you is tracked too. Click: back to the missions you tracked before"
                         } else {
-                            "Keep every mission you can do now tracked (nothing needed first), new ones too, while it is on; click again for your own selection"
+                            "Track every mission you can do now (nothing needed first), and each one that opens later while it is on; click again for your own selection"
                         };
                         let hit = if marked {
                             let resp = ui.interact(br, ui.scope_id().with("mark-current"), Sense::click());
@@ -758,11 +757,13 @@ impl QuestsView {
                 Some(before) => {
                     c.set(lg_app::quest_route::KEY, before);
                     c.set(lg_app::quest_route::MARK_KEY, "");
+                    c.set(lg_app::quest_route::MARK_SEEN_KEY, "");
                 }
                 None => {
                     let (v, mark) = lg_app::quest_route::mark_current(&track_value, &current);
                     c.set(lg_app::quest_route::KEY, &v);
                     c.set(lg_app::quest_route::MARK_KEY, &mark);
+                    c.set(lg_app::quest_route::MARK_SEEN_KEY, &current.join(","));
                 }
             }
         }
