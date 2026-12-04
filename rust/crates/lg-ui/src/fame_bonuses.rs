@@ -281,6 +281,15 @@ impl FameBonusesView {
                         y += 30.0;
                     }
 
+                    // the bonus bringing the most fame of those not done (the tours point at it)
+                    let best = SETS
+                        .iter()
+                        .filter(|s| !fame_bonus::left(s, counts).is_empty())
+                        .max_by_key(|s| {
+                            let (pct, flat) = crate::route::parse_bonus(s.bonus);
+                            (ch.fame as f64 * pct / 100.0).round() as i64 + flat
+                        })
+                        .map(|s| s.name);
                     // the cells, a row at a time; under the row with the open one its dungeons
                     let per_row = (((w + GAP) / (CELL_W + GAP)).floor() as usize).max(1);
                     let grid_w = per_row as f32 * CELL_W + (per_row - 1) as f32 * GAP;
@@ -305,6 +314,10 @@ impl FameBonusesView {
                                     );
                                 }
                                 ui.ctx().request_repaint();
+                            }
+                            if best == Some(set.name) {
+                                crate::guide::mark(ui, "fame.best", r);
+                                crate::guide::mark(ui, "fame.best.track", track_rect(r));
                             }
                             match cell(ui, &p, r, set, counts, is_tracked, *open == Some(set.name)) {
                                 CellClick::Open => *open = if *open == Some(set.name) { None } else { Some(set.name) },
@@ -432,7 +445,7 @@ fn cell(
     let sub = if unknown > 0 { format!("+{unknown} not counted") } else { format!("{}%", (share * 100.0).round() as i32) };
     jtext::draw(painter, pos2(r.right() - 14.0, r.bottom() - 10.0), Align2::RIGHT_BOTTOM, &sub, &text(13.0), fixed::MUTED);
     // the route mark: tracked on the quest route
-    let tr = Rect::from_center_size(pos2(r.right() - 18.0, r.top() + 18.0), vec2(22.0, 22.0));
+    let tr = track_rect(r);
     let tresp = ui
         .interact(tr, ui.scope_id().with(("fame-track", set.name)), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -452,6 +465,11 @@ fn cell(
     } else {
         CellClick::None
     }
+}
+
+/// Where a cell's route mark stands.
+fn track_rect(r: Rect) -> Rect {
+    Rect::from_center_size(pos2(r.right() - 18.0, r.top() + 18.0), vec2(22.0, 22.0))
 }
 
 /// The quest route mark: a ring with a dot, filled in the route's first colour while tracked.

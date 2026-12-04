@@ -1032,6 +1032,54 @@ The dots show where your class can fill a whole loadout; dragging near one snaps
                 Vec::new(),
             ),
         ],
+    }, Tour {
+        id: "v0.1.1",
+        steps: vec![
+            step(
+                "Your quests",
+                "These are your battle pass missions. Click Mark current: every mission you can do right now is tracked.",
+                Some("Profile:quests"),
+                vec!["quests.mark_current"],
+                vec!["quests.mark_current"],
+            ),
+            step(
+                "Back to the Overview",
+                "The missions you track are planned out on your Overview. Click Overview.",
+                None,
+                vec!["profile.page.overview"],
+                vec!["profile.page.overview"],
+            ),
+            step(
+                "Your quest route",
+                "The dungeons on the way to your tracked missions, in the order they open. Hover a dungeon you can do now: only what it leads to stays lit.
+
+Fame bonuses can join the route too. Click Fame Bonuses.",
+                Some("Profile"),
+                vec!["route.section", "profile.page.fame"],
+                vec!["profile.page.fame"],
+            ),
+            step(
+                "The biggest fame bonus",
+                "This one brings your character the most fame. Click its route mark (top right) to track it on your quest route.",
+                Some("Profile:fame"),
+                vec!["fame.best"],
+                vec!["fame.best.track"],
+            ),
+            step(
+                "Back to the route",
+                "Now go back to the Overview. Click Overview.",
+                None,
+                vec!["profile.page.overview"],
+                vec!["profile.page.overview"],
+            ),
+            step(
+                "The bonus on the way",
+                "Its dungeons now flow into your quest route. Hover the bonus: the dungeons that don't count for it darken.",
+                Some("Profile"),
+                vec!["route.section"],
+                Vec::new(),
+            ),
+        ],
     }]
 }
 

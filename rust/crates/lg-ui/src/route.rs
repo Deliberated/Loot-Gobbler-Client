@@ -52,6 +52,7 @@ pub fn section(
     let bonus_value = props.get(lg_app::fame_bonus::KEY).unwrap_or("").to_string();
     let bonuses = crate::fame_bonuses::route_bonuses(app, props);
     let mut untrack: Option<String> = None;
+    let route_top = ui.cursor().min.y;
     widgets::row(
         ui,
         p,
@@ -100,6 +101,13 @@ pub fn section(
                 untrack = flow_new(ui, p, app, icons, &graph, &pool, picks_value, &rewards, &colours);
             });
         })],
+    );
+    // the tours frame the whole section
+    let m = ui.max_rect();
+    crate::guide::mark(
+        ui,
+        "route.section",
+        egui::Rect::from_min_max(egui::pos2(m.left(), route_top), egui::pos2(m.right(), ui.cursor().min.y)),
     );
     if let Some(k) = untrack {
         match k.strip_prefix("bonus:") {

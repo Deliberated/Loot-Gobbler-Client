@@ -555,6 +555,7 @@ impl QuestsView {
                             ui.interact(br, ui.scope_id().with("mark-current-tip"), Sense::hover()).on_hover_text(tip);
                             hit
                         };
+                        crate::guide::mark(ui, "quests.mark_current", br);
                         if hit {
                             mark_clicked.set(true);
                         }

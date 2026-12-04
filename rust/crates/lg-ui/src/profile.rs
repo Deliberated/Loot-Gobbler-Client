@@ -196,7 +196,13 @@ impl Profile {
         let all = ui.max_rect().shrink(8.0);
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(all).layout(egui::Layout::top_down(egui::Align::Min)));
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-        pages(&mut ui, &p, &["Overview", "Quests", "Fame Bonuses", "Dungeon Stats"], &mut self.page, &[3]);
+        const PAGES: [&str; 4] = ["Overview", "Quests", "Fame Bonuses", "Dungeon Stats"];
+        let pages_at = ui.cursor().min + vec2(7.0, 0.0);
+        pages(&mut ui, &p, &PAGES, &mut self.page, &[3]);
+        // the tours point at the Overview and Fame Bonuses buttons
+        let tabs = widgets::segment_rects(ui.painter(), pages_at, 36.0, &PAGES, false);
+        crate::guide::mark(&ui, "profile.page.overview", tabs[0]);
+        crate::guide::mark(&ui, "profile.page.fame", tabs[2]);
         ui.add_space(8.0);
         let rest = ui.available_rect_before_wrap();
         let (mut ui, _) = widgets::section_slide(&mut ui, &p, self.page, true, rest);

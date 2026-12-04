@@ -1,54 +1,19 @@
-v0.1.0: Account bar and C-UPE
+v0.1.1: Laurel wreath and offline caravan
 
-**Account bar:** 
-- Click your character left of the tabs: your account bar opens
-- Your name and the fame of all your living characters at the top; click the picture to show another character
-- Loot, Accounts and Settings as boxes, each opening on its own and remembered
-- "Say Thanks!" at the bottom
+**Account:** 
+- Your character left of the tabs wears a golden laurel wreath; hover it and the leaves light up from red to yellow
+- The account bar's picture has softly rounded corners
+- Click anywhere left of the picture to close the account bar
 
-**Loot scope and seasons:** 
-- Show Seasonal, Regular or Both loot, from all seasons, the latest or an earlier one
-- The Inventory's collection and the Battles' dungeons follow it
-- Each account keeps its own
+**Loot Caravan:** 
+- When the server is down, the last caravan it sent stays shown, marked "Server offline", and is replaced as soon as the server answers
+- The gold chest at the back of a wagon sits on a raised shelf braced to the wagon, above the bar to the next one
 
-**Accounts:** 
-- Every account played on this computer is listed; click one to look at its records (profile, inventory, battles)
-- The sniffer keeps recording the account you play while you look at another
-
-**C-UPE, a new game mode:** 
-- Colored UPE: the loadout holds only UT items of your colour, from your own drops
-- Pick your colour on a colour circle: the hue around it, lighter towards the middle, darker towards the rim; Gradient and Lightness set how close an item must be
-- Dots show where your class can fill a whole loadout; dragging near one snaps onto it
-- A run keeps exactly the items that fit when it starts; its badge blends your colours
-- Every item's colours were reviewed by hand
-
-**Game modes:** 
-- The variants are now P-UPE, ST-PE, S-UPE and D-PE, the guild version marked at the UPE or PE (P-gUPE, ST-gPE...)
+**Server:** 
+- A server that can't be reached is tried again every minute, even when it was down at start; once it's back, everything that changed meanwhile is synced
 
 **Inventory:** 
-- Keys is now Pops: incantations, runes and vials besides the keys, whatever the focus, your pets' saddlebags included
-- Click a pop: where its copies are, seasonal and regular side by side
-- Themed sets: the version picked stands out, the other one darkened
-
-**Quest route:** 
-- The new layout only, with straighter lines
-- Hover a dungeon you can do now: only what it leads to stays lit; hover a fame bonus: the dungeons that don't count for it darken
-- Fame bonus dungeons a later mission runs can be done now too; no freeze when the route changes
-
-**Battles:** 
-- Where you died: the portal darkened, a gravestone on it and DIED below
-- With a character in focus, the other characters' dungeons are darkened instead of hidden
-
-**Profile:** 
-- "Gain x Fame": the fame bonus you are furthest along on
-
-**Loot caravan:** 
-- The whole caravan at the start, with a kerb, pavement and bushes rolling under the road; the chest of stones a little taller
-
-**Fixes:** 
-- The amulet sound no longer plays when switching accounts
-- An item already collected is recorded for every character carrying it
-- Fame bonuses count a cleared dungeon at once
-- Dungeon counts: Spider Den and Spectral Penitentiary no longer swapped
-- The suggested loadout updates when your gear changes
-- DPS: SNIFFED and OBSERVED shown in the damage column
+- Sets remember whether you had ST or Themed open last
+- Themed sets: click a row to make it active, then click a piece to highlight it (click it again to let go); rows without a full set can be made active too
+- Pieces shared by two themed sets (like Esben's) can be clicked in each
+- Pops: runes, vials and incantations show just how many you have on each side (Seasonal and Regular)
