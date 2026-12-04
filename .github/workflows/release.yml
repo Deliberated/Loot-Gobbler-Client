@@ -11,6 +11,10 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
+# what is built here is a release: the app says "rust stable" (a build of its own says "rust build")
+env:
+  LG_STABLE: '1'
+
 permissions:
   contents: read
 
