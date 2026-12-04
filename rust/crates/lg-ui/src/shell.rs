@@ -1189,6 +1189,15 @@ fn bubble(
     };
     if let Some(col) = ring {
         painter.add(egui::Shape::closed_line(outline(21.5 * scale), Stroke::new(2.0, col)));
+        laurel(
+            painter,
+            |a, r| {
+                let (cs, sn) = ((a - std::f32::consts::FRAC_PI_2).cos(), (a - std::f32::consts::FRAC_PI_2).sin());
+                pos2(c.x + shift + r * cs + dent * (-cs).max(0.0).powi(3), c.y + r * sy * sn)
+            },
+            21.5 * scale,
+            col,
+        );
     }
     // the mist inside the frame only (past it, the slot's square would cut it off)
     crate::widgets::golden_mist_inside(painter, c + vec2(dent / 4.0, 0.0), 21.0 * scale, alpha.min(1.0));
@@ -1207,6 +1216,48 @@ fn bubble(
             mesh.add_triangle(0, k as u32 + 1, next);
         }
         painter.add(mesh);
+    }
+}
+
+/// A laurel wreath on the account bubble: on either side a stem along the rim from the bottom up, leaves in pairs
+/// along it (the right branch the left one mirrored). `at(a, r)`: the point at angle `a` from the top (clockwise) and
+/// radius `r` on the bubble (dented and stretched like it).
+fn laurel(painter: &egui::Painter, at: impl Fn(f32, f32) -> Pos2, r: f32, col: Color32) {
+    let dark = mix(col, Color32::BLACK, 0.4);
+    let light = mix(col, Color32::WHITE, 0.35);
+    let rim = r + 1.5;
+    for side in [-1.0f32, 1.0] {
+        let stem: Vec<Pos2> = (0..=33).map(|k| at((172.0 - 4.0 * k as f32).to_radians() * side, rim)).collect();
+        painter.add(egui::Shape::line(stem, Stroke::new(1.0, dark)));
+        let mut deg = 166.0f32;
+        while deg > 50.0 {
+            let a = deg.to_radians() * side;
+            let base = at(a, rim);
+            // along the stem (upwards) and outwards from the middle
+            let up = (at(a - 0.05 * side, rim) - base).normalized();
+            let outv = (at(a, rim + 1.0) - base).normalized();
+            for out in [1.0f32, -1.0] {
+                let dir = (up * 0.6 + outv * 0.8 * out).normalized();
+                let n = vec2(-dir.y, dir.x);
+                let (len, wd) = (r * 0.27, r * 0.10);
+                let leaf = |k: f32| -> Vec<Pos2> {
+                    (0..=8)
+                        .map(|i| {
+                            let t = i as f32 / 8.0;
+                            base + dir * len * t + n * wd * k * (std::f32::consts::PI * t).sin()
+                        })
+                        .chain((1..8).rev().map(|i| {
+                            let t = i as f32 / 8.0;
+                            base + dir * len * t - n * wd * k * (std::f32::consts::PI * t).sin()
+                        }))
+                        .collect()
+                };
+                painter.add(egui::Shape::convex_polygon(leaf(1.0), dark, Stroke::NONE));
+                painter.add(egui::Shape::convex_polygon(leaf(0.55), col, Stroke::NONE));
+                painter.line_segment([base + dir * len * 0.15, base + dir * len * 0.6], Stroke::new(0.6, light));
+            }
+            deg -= 16.0;
+        }
     }
 }
 

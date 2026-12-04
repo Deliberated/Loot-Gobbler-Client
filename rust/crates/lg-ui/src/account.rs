@@ -6,7 +6,7 @@
 
 use crate::jtext;
 use crate::profile::Ctx;
-use crate::theme::{Palette, fixed, mix};
+use crate::theme::{Palette, fixed};
 use crate::widgets::text;
 use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
@@ -294,22 +294,16 @@ impl AccountBar {
         let mut y = top.y + 14.0;
         // the character shown (no square behind it): a click picks another
         let ch = shown_char(app, c.props, c.now);
-        // left of it, a slim bar the height of the picture: a click closes the side bar
-        let close = Rect::from_min_size(pos2(x, y), vec2(14.0, 112.0));
+        // left of it, from the bar's left edge to the picture: a click anywhere there closes the side bar
+        // (only a small triangle drawn)
+        let close = Rect::from_min_max(pos2(top.x, y), pos2(x + 17.0, y + 112.0));
         let cr = ui
             .interact(close, ui.scope_id().with("account-close-bar"), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text("Close");
-        painter.rect(
-            close,
-            3.0,
-            if cr.hovered() { mix(p.gold, p.header, 0.35) } else { p.header },
-            Stroke::new(1.0, if cr.hovered() { p.gold_hover } else { p.gold }),
-            StrokeKind::Inside,
-        );
         let (ax, ay) = (close.center().x, close.center().y);
         painter.add(egui::Shape::convex_polygon(
-            vec![pos2(ax + 3.0, ay - 6.0), pos2(ax + 3.0, ay + 6.0), pos2(ax - 3.0, ay)],
+            vec![pos2(ax + 4.0, ay - 8.0), pos2(ax + 4.0, ay + 8.0), pos2(ax - 4.0, ay)],
             if cr.hovered() { p.gold_hover } else { p.gold },
             Stroke::NONE,
         ));
@@ -325,7 +319,7 @@ impl AccountBar {
         crate::widgets::golden_mist(&painter.with_clip_rect(pic.shrink(2.0).intersect(painter.clip_rect())), pic.center(), 44.0);
         painter.rect_stroke(
             pic,
-            0.0,
+            10.0,
             Stroke::new(2.0, if pr.hovered() || self.picking { p.gold_hover } else { p.gold }),
             StrokeKind::Inside,
         );
