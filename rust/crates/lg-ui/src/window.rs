@@ -161,6 +161,8 @@ pub struct Window {
     /// The tab shown last frame, and the tab switched to with when (its icon growing and fading).
     tab_seen: String,
     tab_flash: Option<(String, f64)>,
+    /// When "Mark current" was last kept up (ms).
+    marked_at: i64,
     /// The tab whose page was drawn last, and the slide of a new one in (its side: -1 from the left, 1 from the right,
     /// and since when).
     slide_seen: String,
@@ -268,6 +270,7 @@ impl Window {
             account: Default::default(),
             tab_seen: String::new(),
             tab_flash: None,
+            marked_at: 0,
             slide_seen: String::new(),
             slide: None,
             welcome: false,
@@ -674,6 +677,13 @@ impl Window {
             self.icons.skin(ui.ctx(), data, skin, ch.tex1, ch.tex2, 40).map(|t| t.id())
         });
         self.shell.account_open = self.account.open;
+        // "Mark current" on: the tracked missions kept up with what you can do now (checked every two seconds)
+        if now - self.marked_at >= 2_000 {
+            self.marked_at = now;
+            if let Some(v) = self.profile.quests.keep_marked(app, &self.props, now) {
+                self.asks.push(Ask::Set(lg_app::quest_route::KEY.into(), v));
+            }
+        }
         // the seasons the missions show, kept (the account bar's season list)
         if let Some(v) = crate::account::to_keep(app, &self.props) {
             self.asks.push(Ask::Set(crate::account::SEASONS_KEY.into(), v));

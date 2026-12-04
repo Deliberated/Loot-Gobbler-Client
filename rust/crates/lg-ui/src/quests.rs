@@ -13,6 +13,7 @@ use crate::profile::{Ctx, num};
 use crate::theme::{Palette, fixed};
 use crate::widgets::{self, small, text};
 use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use lg_app::App;
 use lg_app::missions::{Mission, Status, View};
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -92,6 +93,46 @@ pub struct QuestsView {
 }
 
 impl QuestsView {
+    /// The missions you can do now as the list shows them (its seasons, and without All Missions only those your
+    /// character makes progress on and a focus run can still do): what "Mark current" tracks.
+    fn current_missions(&self, app: &App, props: &lg_app::properties::Properties, now: i64) -> Vec<String> {
+        let now_s = now / 1000;
+        let data = app.world.data();
+        let focus = crate::focus::current(app, props);
+        let untouched: Vec<String> =
+            if focus.is_some() { app.missions.untouched(now_s).into_iter().map(|(k, _)| k).collect() } else { Vec::new() };
+        let character = focus.map(|(_, ch)| ch).or_else(|| app.characters.playing()).or_else(|| app.characters.last_played_char());
+        let slot_names: Vec<String> = character
+            .and_then(|ch| data.classes.iter().find(|k| k.id == ch.class_type))
+            .and_then(|k| k.slot_types)
+            .map(|s| s.iter().map(|t| lg_gamedata::items::slot_name(*t).to_string()).collect())
+            .unwrap_or_default();
+        app.missions
+            .views(now_s)
+            .iter()
+            .filter(|(s, _)| !self.hidden.contains(&format!("season:{}", s.id)))
+            .flat_map(|(_, l)| l.iter())
+            .filter(|v| v.status == Status::InProgress)
+            .filter(|v| {
+                let key = format!("{}:{}", v.season.id, v.mission.id);
+                self.all_missions
+                    || (character.and_then(|ch| v.mission.for_you(ch.seasonal, ch.crucible, &slot_names)).is_none()
+                        && focus.is_none_or(|(run, _)| crate::focus::mission_open(app, run, &key, &untouched)))
+            })
+            .map(|v| format!("{}:{}", v.season.id, v.mission.id))
+            .collect()
+    }
+
+    /// "Mark current" left on: the tracked missions as they should be now, when that changed (to save).
+    pub fn keep_marked(&self, app: &App, props: &lg_app::properties::Properties, now: i64) -> Option<String> {
+        let mark = props.get(lg_app::quest_route::MARK_KEY).unwrap_or("");
+        let before = lg_app::quest_route::remembered(mark)?;
+        let value = props.get(lg_app::quest_route::KEY).unwrap_or("");
+        let current = self.current_missions(app, props, now);
+        let v = lg_app::quest_route::keep_current(value, before, &current);
+        (v != value).then_some(v)
+    }
+
     /// Shows a mission ("season:mission"): the list scrolls to it, and it pulses a moment.
     pub fn show_mission(&mut self, key: &str) {
         self.focus = Some((key.to_string(), -1.0, false));
@@ -395,14 +436,7 @@ impl QuestsView {
         // "Mark current": the missions listed that you can do now (nothing needed first any more)
         let mark_value = c.props.get(lg_app::quest_route::MARK_KEY).unwrap_or("").to_string();
         let marked = lg_app::quest_route::remembered(&mark_value).is_some();
-        let current: Vec<String> = views
-            .iter()
-            .filter(|(s, _)| !self.hidden.contains(&format!("season:{}", s.id)))
-            .flat_map(|(_, l)| l.iter())
-            .filter(|v| v.status == Status::InProgress)
-            .filter(|v| self.all_missions || (for_you(v.mission).is_none() && open_for_focus(v)))
-            .map(|v| format!("{}:{}", v.season.id, v.mission.id))
-            .collect();
+        let current = self.current_missions(app, c.props, now);
         let mark_clicked = std::cell::Cell::new(false);
         let all = std::cell::Cell::new(self.all_missions);
         let refresh = std::cell::Cell::new(false);
@@ -540,9 +574,9 @@ impl QuestsView {
                         let bw = jtext::width(&painter, &label.to_uppercase(), &small()) + 40.0;
                         let br = Rect::from_min_size(pos2(mid + ROW_W / 2.0 - bw, y), vec2(bw, 30.0));
                         let tip = if marked {
-                            "Back to the missions you tracked before"
+                            "On: the missions you can do now stay tracked, new ones too. Click: back to the missions you tracked before"
                         } else {
-                            "Track every mission you can do now (nothing needed first); click again for your own selection"
+                            "Keep every mission you can do now tracked (nothing needed first), new ones too, while it is on; click again for your own selection"
                         };
                         let hit = if marked {
                             let resp = ui.interact(br, ui.scope_id().with("mark-current"), Sense::click());
