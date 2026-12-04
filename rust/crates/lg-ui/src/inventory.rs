@@ -1864,8 +1864,17 @@ impl InventoryView {
                         y = t.bottom() + 4.0;
                         painter.rect_filled(Rect::from_min_size(pos2(x + 4.0, y), vec2(full - 8.0, 2.0)), 0.0, p.gold);
                         y += 2.0 + 10.0;
-                        // a key's places, the same ones together: "3x Vault · Gift chest"
+                        // a key's places, the same ones together: "3x Vault · Gift chest"; runes, vials and
+                        // incantations: how many on each side ("Seasonal 4x", "Regular 3x")
                         let places = |held: &[lg_app::loadout::Held]| {
+                            if !label.ends_with("keys") {
+                                let seasonal = held.iter().filter(|h| h.seasonal == Some(true)).count();
+                                return [("Seasonal", seasonal), ("Regular", held.len() - seasonal)]
+                                    .into_iter()
+                                    .filter(|(_, n)| *n > 0)
+                                    .map(|(side, n)| (format!("{side} {n}x"), 1))
+                                    .collect();
+                            }
                             let mut out: Vec<(String, usize)> = Vec::new();
                             for h in held {
                                 let pl = place_of(app, h);

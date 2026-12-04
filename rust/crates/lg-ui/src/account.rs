@@ -6,7 +6,7 @@
 
 use crate::jtext;
 use crate::profile::Ctx;
-use crate::theme::{Palette, fixed};
+use crate::theme::{Palette, fixed, mix};
 use crate::widgets::text;
 use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
@@ -294,7 +294,29 @@ impl AccountBar {
         let mut y = top.y + 14.0;
         // the character shown (no square behind it): a click picks another
         let ch = shown_char(app, c.props, c.now);
-        let pic = Rect::from_min_size(pos2(x, y), vec2(112.0, 112.0));
+        // left of it, a slim bar the height of the picture: a click closes the side bar
+        let close = Rect::from_min_size(pos2(x, y), vec2(14.0, 112.0));
+        let cr = ui
+            .interact(close, ui.scope_id().with("account-close-bar"), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Close");
+        painter.rect(
+            close,
+            3.0,
+            if cr.hovered() { mix(p.gold, p.header, 0.35) } else { p.header },
+            Stroke::new(1.0, if cr.hovered() { p.gold_hover } else { p.gold }),
+            StrokeKind::Inside,
+        );
+        let (ax, ay) = (close.center().x, close.center().y);
+        painter.add(egui::Shape::convex_polygon(
+            vec![pos2(ax + 3.0, ay - 6.0), pos2(ax + 3.0, ay + 6.0), pos2(ax - 3.0, ay)],
+            if cr.hovered() { p.gold_hover } else { p.gold },
+            Stroke::NONE,
+        ));
+        if cr.clicked() {
+            self.open = false;
+        }
+        let pic = Rect::from_min_size(pos2(x + 20.0, y), vec2(112.0, 112.0));
         let pr = ui
             .interact(pic, ui.scope_id().with("account-pic"), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
