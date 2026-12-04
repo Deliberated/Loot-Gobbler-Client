@@ -339,6 +339,8 @@ const KEY_URL: &str = "serverUrl";
 /// Telling the server the seasons failed: again after this long.
 const SEASONS_RETRY_MS: i64 = 300_000;
 const KEY_TOKEN: &str = "serverToken";
+/// How long after the server could not be reached it is tried again.
+const RECONNECT_MS: i64 = 60_000;
 
 /// Java `GobblerServer`: the server this client is connected to and the session on it. Calls go out as `jobs`,
 /// answers come back through `done`; the settings to save go out as `props`.
@@ -351,6 +353,9 @@ pub struct Connection {
     pub user: Option<User>,
     /// Why the last connect failed.
     pub error: String,
+    /// Not reachable: when to try the saved server again (0: not set). A server down when the app started is
+    /// found once it is back, its session and the sync taking up from there.
+    reconnect_at: i64,
     /// "Loot Gobbler <version>", sent on logging in.
     pub client: String,
     pub jobs: Vec<Job>,
@@ -716,6 +721,7 @@ impl Connection {
     /// Java `ApprovalWatcher`, once a frame: for moderators and admins, the approval queue checked once a minute
     /// (and right after logging in); its players in the bell.
     pub fn watch(&mut self, now: i64) {
+        self.reconnect_tick(now);
         let m = if self.state == State::Online { self.user.clone().filter(|u| u.at_least_moderator()) } else { None };
         let account = m.as_ref().map_or(String::new(), |u| format!("{}|{}", self.url, u.id));
         if account != self.watched {
@@ -727,6 +733,21 @@ impl Connection {
         if m.is_some() && now >= self.check_at {
             self.check_at = now + 60_000;
             self.call("GET", "/admin/requests", None, "approvals");
+        }
+    }
+
+    /// Unreachable: the saved server tried again every minute until it answers (Java only on start).
+    fn reconnect_tick(&mut self, now: i64) {
+        if self.state != State::Unreachable || self.url.is_empty() {
+            self.reconnect_at = 0;
+            return;
+        }
+        if self.reconnect_at == 0 {
+            self.reconnect_at = now + RECONNECT_MS;
+        } else if now >= self.reconnect_at {
+            self.reconnect_at = 0;
+            let url = self.url.clone();
+            self.connect(&url);
         }
     }
 
@@ -1667,5 +1688,20 @@ mod caravan_offline_tests {
         c.caravan_done(Err(err(403)));
         assert!(matches!(&c.guild.caravan, Some(Err(_))));
         assert!(!c.guild.caravan_offline);
+    }
+
+    #[test]
+    fn an_unreachable_server_is_tried_again_every_minute() {
+        let mut c = Connection::new(&crate::properties::Properties::default(), "test");
+        c.connect("loot.example.com");
+        c.jobs.clear();
+        c.state = State::Unreachable;
+        c.watch(1_000);
+        assert!(c.jobs.is_empty(), "not at once");
+        c.watch(1_000 + RECONNECT_MS - 1);
+        assert!(c.jobs.is_empty());
+        c.watch(1_000 + RECONNECT_MS);
+        assert_eq!(c.state, State::Connecting);
+        assert!(!c.jobs.is_empty(), "asked again");
     }
 }

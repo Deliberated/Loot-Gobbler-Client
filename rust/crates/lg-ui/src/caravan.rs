@@ -1543,7 +1543,12 @@ impl CaravanView {
         }
         let (caravan, message) = match &guild.caravan {
             // the last one known while the server cannot be reached (it is asked for again meanwhile)
-            Some(Ok(c)) if guild.caravan_offline || (!online && app.server.user.is_some()) => (Some(c), String::new()),
+            Some(Ok(c))
+                if guild.caravan_offline
+                    || matches!(app.server.state, lg_app::server::State::Unreachable | lg_app::server::State::Connecting) =>
+            {
+                (Some(c), String::new())
+            }
             _ if !online => (None, "Log in to a server in the Server tab to see your guild.".to_string()),
             None => (None, "Open this tab while logged in to a server to see your guild.".to_string()),
             Some(Err(e)) => (None, crate::guild::load_error_text(&app.profile.guild, e)),
