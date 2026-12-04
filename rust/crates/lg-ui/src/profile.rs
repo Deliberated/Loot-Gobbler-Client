@@ -996,19 +996,11 @@ fn fame_box(ui: &Ui, p: &Palette, app: &App, props: &lg_app::properties::Propert
     fame_icon(painter, egui::pos2(r.left() + 30.0, r.center().y), 30.0, p.gold);
     crate::jtext::draw(
         painter,
-        egui::pos2(r.left() + 66.0, r.center().y - 9.0),
+        egui::pos2(r.left() + 66.0, r.center().y),
         egui::Align2::LEFT_CENTER,
         &format!("Gain {} Fame", num(gain)),
         &widgets::head_px(24.0),
         if lit { p.gold } else { p.ink },
-    );
-    crate::jtext::draw(
-        painter,
-        egui::pos2(r.left() + 66.0, r.center().y + 14.0),
-        egui::Align2::LEFT_CENTER,
-        &format!("{} · {done}/{of} done · {}", set.name, set.bonus),
-        &text(14.0),
-        p.gold,
     );
     if resp.clicked() {
         crate::window::open_later(ui.ctx(), format!("Profile:fame:{}", set.name));
