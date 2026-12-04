@@ -414,8 +414,8 @@ impl Shell {
             self.inflate_at = Some(now + f64::from(crate::account::SLIDE_S) * 0.6);
         }
         self.was_open = self.account_open;
-        // hovered: the wreath's leaves coloured slowly from the bottom up, red to orange
-        let fire = ui.ctx().animate_bool_with_time(ui.scope_id().with("account-laurel"), acc.hovered(), 1.1);
+        // hovered: the wreath's leaves coloured slowly from the bottom up, red through orange to yellow
+        let fire = ui.ctx().animate_bool_with_time(ui.scope_id().with("account-laurel"), acc.hovered(), 0.55);
         if fire > 0.0 && fire < 1.0 {
             ui.ctx().request_repaint();
         }
@@ -1229,12 +1229,13 @@ fn bubble(
 /// A laurel wreath on the account bubble: on either side a stem along the rim from the bottom up, leaves in pairs
 /// along it (the right branch the left one mirrored). `at(a, r)`: the point at angle `a` from the top (clockwise) and
 /// radius `r` on the bubble (dented and stretched like it). `fire`: how far up the leaves are coloured, red at the
-/// bottom to orange at the top (each leaf blending in as the colour reaches it).
+/// bottom through orange to yellow at the top (each leaf blending in as the colour reaches it).
 fn laurel(painter: &egui::Painter, at: impl Fn(f32, f32) -> Pos2, r: f32, col: Color32, fire: f32) {
     let dark = mix(col, Color32::BLACK, 0.4);
     let light = mix(col, Color32::WHITE, 0.35);
     let fire = fire * fire * (3.0 - 2.0 * fire);
-    let (red, orange) = (Color32::from_rgb(0xD0, 0x2E, 0x1C), Color32::from_rgb(0xF2, 0x8C, 0x22));
+    let (red, orange, yellow) =
+        (Color32::from_rgb(0xD0, 0x2E, 0x1C), Color32::from_rgb(0xF0, 0x7A, 0x1E), Color32::from_rgb(0xF6, 0xD0, 0x2C));
     let rim = r + 1.5;
     for side in [-1.0f32, 1.0] {
         let stem: Vec<Pos2> = (0..=33).map(|k| at((172.0 - 4.0 * k as f32).to_radians() * side, rim)).collect();
@@ -1265,7 +1266,7 @@ fn laurel(painter: &egui::Painter, at: impl Fn(f32, f32) -> Pos2, r: f32, col: C
                 // its height along the branch (0 the bottom, 1 the top) and how coloured it is
                 let h = (166.0 - deg) / 116.0;
                 let k = ((fire * 1.25 - h) / 0.25).clamp(0.0, 1.0);
-                let hot = mix(red, orange, h);
+                let hot = if h < 0.5 { mix(red, orange, h * 2.0) } else { mix(orange, yellow, h * 2.0 - 1.0) };
                 let (leaf_col, leaf_dark, leaf_light) =
                     (mix(col, hot, k), mix(dark, mix(hot, Color32::BLACK, 0.4), k), mix(light, mix(hot, Color32::WHITE, 0.35), k));
                 painter.add(egui::Shape::convex_polygon(leaf(1.0), leaf_dark, Stroke::NONE));
