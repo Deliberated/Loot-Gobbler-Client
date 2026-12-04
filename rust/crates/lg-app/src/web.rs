@@ -18,6 +18,45 @@ pub trait Web {
     fn servers(&mut self, _token: &str, _testing: bool) -> Option<String> {
         None
     }
+
+    /// The game's servers for real: the app hands its requests out as [`Job`]s (run off the window's thread, the
+    /// answers back through `App::web_answered`) instead of waiting for them. Files and offline answer at once.
+    fn background(&self) -> bool {
+        false
+    }
+}
+
+/// A request to the game's web API to run off the window's thread (a slow answer froze the window meanwhile).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Job {
+    /// `missions/getClientSeasons` and `missions/getPlayerMissions`.
+    Missions,
+    /// `friends/getList`.
+    Friends,
+    /// `char/list` with the vault, failing that without; then what it was asked for.
+    CharList(Then),
+    /// `account/listPowerUpStats`.
+    Exalts,
+}
+
+/// Who asked for the character list: the login's fetch or the Characters tab's Refresh (each with the token it was
+/// asked with), or a map that asks without either.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Then {
+    Fetched(Option<String>),
+    Refresh(Option<String>),
+    Nothing,
+}
+
+/// The requests a job makes, in order: (type, extra parameters). The character list's second (without the vault)
+/// only when the first fails.
+pub fn job_requests(job: &Job) -> Vec<(&'static str, &'static str)> {
+    match job {
+        Job::Missions => vec![("missions/getClientSeasons", ""), ("missions/getPlayerMissions", "")],
+        Job::Friends => vec![("friends/getList", "")],
+        Job::CharList(_) => vec![("char/list", "&muleDump=true"), ("char/list", "")],
+        Job::Exalts => vec![("account/listPowerUpStats", "")],
+    }
 }
 
 /// No web at all: every request refused.

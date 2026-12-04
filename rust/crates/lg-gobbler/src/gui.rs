@@ -23,11 +23,16 @@ pub fn viewport(props: &lg_app::properties::Properties) -> egui::ViewportBuilder
     v.with_maximized(props.get("windowMaximized") == Some("true"))
 }
 
+/// A job for the game's web API and its answers.
+type WebAnswer = (lg_app::web::Job, Vec<Option<String>>);
+
 pub struct Gui {
     app: lg_app::App,
     /// Another account's records the window shows (the account bar's pick); `app` keeps the one played, fed by the
     /// sniffer. None: the window shows `app`.
     viewed: Option<lg_app::App>,
+    /// The game's web API asked off this thread: the answers coming back (job, answers).
+    web_answers: (std::sync::mpsc::Sender<WebAnswer>, std::sync::mpsc::Receiver<WebAnswer>),
     own: PathBuf,
     window: lg_ui::window::Window,
     feeder: Feeder,
@@ -73,6 +78,7 @@ impl Gui {
         let mut g = Gui {
             app,
             viewed: None,
+            web_answers: std::sync::mpsc::channel(),
             own,
             window: lg_ui::window::Window::new(&assets, props),
             feeder: feeder(),
@@ -816,6 +822,21 @@ impl eframe::App for Gui {
             packets = frames.len();
             for f in frames {
                 self.feeder.frame(&mut self.app, &self.own, f.link_type, (f.micros / 1000) as i64, &f.data);
+            }
+        }
+        // the game's web API: asked on threads of their own (a slow answer froze the window), taken in as they come
+        for (token, job) in std::mem::take(&mut self.app.web_jobs) {
+            let tx = self.web_answers.0.clone();
+            let ctx = ui.ctx().clone();
+            std::thread::spawn(move || {
+                let answers = lg_net::run_job(&token, &job);
+                let _ = tx.send((job, answers));
+                ctx.request_repaint();
+            });
+        }
+        while let Ok((job, answers)) = self.web_answers.1.try_recv() {
+            if let Some(line) = self.app.web_answered(&job, answers, now_ms()) {
+                self.window.characters.refresh_status = line;
             }
         }
         self.window.shell.sniffing = self.capture.is_some();

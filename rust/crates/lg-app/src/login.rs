@@ -51,22 +51,80 @@ impl App {
             return "Already fetching...".into();
         }
         let token = self.characters.login.fetched_token.clone();
+        if self.web.background()
+            && let Some(t) = self.token.clone()
+        {
+            self.web_jobs.push((t, crate::web::Job::CharList(crate::web::Then::Refresh(token))));
+            return "Fetching...".into();
+        }
         let n = self.char_list_request(now);
         self.characters.fetched(n, token);
-        if n > 0 {
-            format!("Got {n} characters")
-        } else {
-            "Refused - open your character screen in-game, or go to the Daily Quest Room / Pet Yard, then press Refresh again".into()
-        }
+        refresh_line(n)
     }
 
     /// `CharacterStore.fetchAll`'s thread: the list, and the token it was asked with if it came.
     pub(crate) fn fetch_char_list(&mut self, now: i64) {
         let token = self.characters.login.fetched_token.clone();
+        if self.web.background()
+            && let Some(t) = self.token.clone()
+        {
+            self.web_jobs.push((t, crate::web::Job::CharList(crate::web::Then::Fetched(token))));
+            return;
+        }
         let n = self.char_list_request(now);
         self.characters.fetched(n, token);
     }
 
+    /// An answer to a request run off the window's thread (see [`crate::web::Web::background`]): taken in as it would
+    /// have been where it was asked. The Characters tab's line, for its Refresh.
+    pub fn web_answered(&mut self, job: &crate::web::Job, answers: Vec<Option<String>>, now: i64) -> Option<String> {
+        use crate::web::{Job, Then};
+        let mut a = answers.into_iter();
+        match job {
+            Job::Missions => {
+                let (seasons, player) = (a.next().flatten(), a.next().flatten());
+                self.missions.answered(seasons, player, now);
+                self.missions.fetching = false;
+                None
+            }
+            Job::Friends => {
+                if let Some(xml) = a.next().flatten() {
+                    self.friends_answer(&xml);
+                }
+                None
+            }
+            Job::CharList(then) => {
+                let n = self.char_list_answer(a.next().flatten(), now);
+                match then {
+                    Then::Fetched(t) => self.characters.fetched(n, t.clone()),
+                    Then::Refresh(t) => {
+                        self.characters.fetched(n, t.clone());
+                        return Some(refresh_line(n));
+                    }
+                    Then::Nothing => {}
+                }
+                None
+            }
+            Job::Exalts => {
+                if self.exalts_answered(a.next().flatten(), now).is_err() {
+                    crate::applog::err("the exaltations' answer could not be read");
+                }
+                None
+            }
+        }
+    }
+}
+
+/// The Characters tab's line after its Refresh.
+fn refresh_line(n: i32) -> String {
+    if n > 0 {
+        format!("Got {n} characters")
+    } else {
+        "Refused - open your character screen in-game, or go to the Daily Quest Room / Pet Yard, then press Refresh again".into()
+    }
+}
+
+impl App {
     /// Java `charListHttpRequest`: the whole list (with the vault; failing that, without), read into the records.
     /// How many characters came (0: none, refused, or Java threw while reading it).
     pub(crate) fn char_list_request(&mut self, now: i64) -> i32 {
@@ -76,6 +134,11 @@ impl App {
             Some(f) if !f.contains("<Error") => Some(f),
             _ => self.web.request(&token, "char/list", ""),
         };
+        self.char_list_answer(answer, now)
+    }
+
+    /// The character list's answer read into the records: how many characters came.
+    fn char_list_answer(&mut self, answer: Option<String>, now: i64) -> i32 {
         let Some(answer) = answer else { return 0 };
         let list = match realm_character::char_list(&answer, &mut self.realm_exalts) {
             Ok(Some(l)) if !l.is_empty() => l,
@@ -129,7 +192,17 @@ impl App {
             return Ok(());
         }
         self.updated_exalts = true;
-        let Some(answer) = self.web.request(token, "account/listPowerUpStats", "") else {
+        if self.web.background() {
+            self.web_jobs.push((token.to_string(), crate::web::Job::Exalts));
+            return Ok(());
+        }
+        let answer = self.web.request(token, "account/listPowerUpStats", "");
+        self.exalts_answered(answer, now)
+    }
+
+    /// The exaltations' answer taken in.
+    fn exalts_answered(&mut self, answer: Option<String>, now: i64) -> Result<(), Abort> {
+        let Some(answer) = answer else {
             return Err(Abort("a refused exaltation answer (Java parses null)"));
         };
         let ok =
@@ -162,11 +235,19 @@ impl App {
             return;
         }
         self.friends_asked = now;
-        let Some(xml) = self.web.request(token, "friends/getList", "") else { return };
-        if crate::java::is_blank(&xml) || xml.contains("<Error") {
+        if self.web.background() {
+            self.web_jobs.push((token.to_string(), crate::web::Job::Friends));
             return;
         }
-        self.friends.answered(&xml);
+        let Some(xml) = self.web.request(token, "friends/getList", "") else { return };
+        self.friends_answer(&xml);
+    }
+
+    fn friends_answer(&mut self, xml: &str) {
+        if crate::java::is_blank(xml) || xml.contains("<Error") {
+            return;
+        }
+        self.friends.answered(xml);
     }
 
     /// The Quests page's Refresh (Java `Missions.fetch` from its button): asked again now, if the game's login is known.
@@ -182,6 +263,10 @@ impl App {
         }
         self.missions.fetching = true;
         self.missions.asked = now;
+        if self.web.background() {
+            self.web_jobs.push((t, crate::web::Job::Missions));
+            return;
+        }
         let seasons = self.web.request(&t, "missions/getClientSeasons", "");
         let player = self.web.request(&t, "missions/getPlayerMissions", "");
         self.missions.answered(seasons, player, now);
@@ -231,6 +316,40 @@ pub type RealmExalts = Exalts;
 
 #[cfg(test)]
 mod refresh_tests {
+    /// The live web: nothing asked on the window's thread.
+    struct Background;
+    impl crate::web::Web for Background {
+        fn request(&mut self, _: &str, kind: &str, _: &str) -> Option<String> {
+            panic!("{kind} asked on the window's thread")
+        }
+        fn requests(&self) -> &[String] {
+            &[]
+        }
+        fn background(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn the_live_web_is_asked_off_the_window_thread() {
+        use crate::web::{Job, Then};
+        let mut a = crate::App::new(lg_world::World::new(lg_gamedata::GameData::default()), 0);
+        a.web = Box::new(Background);
+        a.hello("t", 1_000_000_000).unwrap();
+        let jobs: Vec<Job> = a.web_jobs.iter().map(|(_, j)| j.clone()).collect();
+        assert!(jobs.contains(&Job::Missions) && jobs.contains(&Job::Friends) && jobs.contains(&Job::Exalts));
+        assert!(jobs.iter().any(|j| matches!(j, Job::CharList(Then::Fetched(_)))));
+        assert!(a.missions.fetching);
+        // the answers come later: taken in then
+        a.web_answered(&Job::Missions, vec![None, None], 1);
+        assert!(!a.missions.fetching);
+        a.web_answered(&Job::CharList(Then::Fetched(None)), vec![None], 2);
+        assert!(!a.characters.login.fetching);
+        a.characters.login.last_fetch = -100_000;
+        assert_eq!(a.refresh_characters(true, 20_000), "Fetching...");
+        assert!(a.web_answered(&Job::CharList(Then::Refresh(None)), vec![None], 2).unwrap().starts_with("Refused"));
+    }
+
     #[test]
     fn refresh_says_what_java_says() {
         let mut a = crate::App::new(lg_world::World::new(lg_gamedata::GameData::default()), 0);

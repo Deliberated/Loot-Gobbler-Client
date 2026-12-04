@@ -112,6 +112,9 @@ pub struct App {
     pub realm_exalts: realm_character::Exalts,
     /// The game's web API (answers from files in a replay).
     pub web: Box<dyn web::Web>,
+    /// Requests for the game's web API waiting to be run off the window's thread (token, job), when the web
+    /// answers in the background.
+    pub web_jobs: Vec<(String, web::Job)>,
     /// The login token last sent (Java: `TomatoData.token`).
     pub token: Option<String>,
     /// The exaltations were asked for once (Java: `updatedExaltStats`).
@@ -207,6 +210,7 @@ impl App {
             chat: chat::Chat::default(),
             realm_exalts: realm_character::Exalts::new(),
             web: Box::new(web::Offline::default()),
+            web_jobs: Vec::new(),
             token: None,
             updated_exalts: false,
             loot_shown: false,
@@ -541,7 +545,13 @@ impl App {
                 self.world.packet(p)?;
                 self.events(now);
                 if self.world.map.as_ref().is_some_and(|m| m.display_name == "Pet Yard" || m.display_name == "Daily Quest Room") {
-                    self.char_list_request(now);
+                    if self.web.background() {
+                        if let Some(t) = self.token.clone() {
+                            self.web_jobs.push((t, web::Job::CharList(web::Then::Nothing)));
+                        }
+                    } else {
+                        self.char_list_request(now);
+                    }
                 }
             }
             Decoded::ExaltationUpdate(x) => {

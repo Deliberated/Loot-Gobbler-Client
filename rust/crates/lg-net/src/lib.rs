@@ -134,6 +134,26 @@ impl Web for Online {
     fn requests(&self) -> &[String] {
         &self.log
     }
+
+    fn background(&self) -> bool {
+        true
+    }
+}
+
+/// A job's requests made (on the caller's thread: run it on one of its own), the answers in order. The character
+/// list's second request (without the vault) only when the first fails; its one answer is the one that counts.
+pub fn run_job(token: &str, job: &lg_app::web::Job) -> Vec<Option<String>> {
+    let mut web = Online::new();
+    let asks = lg_app::web::job_requests(job);
+    if matches!(job, lg_app::web::Job::CharList(_)) {
+        let full = web.request(token, asks[0].0, asks[0].1);
+        let answer = match full {
+            Some(f) if !f.contains("<Error") => Some(f),
+            _ => web.request(token, asks[1].0, asks[1].1),
+        };
+        return vec![answer];
+    }
+    asks.iter().map(|(kind, extra)| web.request(token, kind, extra)).collect()
 }
 
 #[cfg(test)]
