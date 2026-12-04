@@ -871,8 +871,8 @@ impl Scene<'_> {
         let mut stones: Vec<usize> = m.items.iter().filter(|it| it.enchants > 0).map(|it| it.enchants.min(4) as usize).collect();
         stones.sort_unstable();
         block(p, t, x, y, STEP_W, 7.0, WOOD);
-        p.rect_filled(t.r(x + 2.0, y + 6.0, 3.0, 8.0), 0.0, INK);
-        p.rect_filled(t.r(x + STEP_W - 5.0, y + 6.0, 3.0, 8.0), 0.0, INK);
+        p.rect_filled(t.r(x + 2.0, y + 6.0, 3.0, 16.0), 0.0, INK);
+        p.rect_filled(t.r(x + STEP_W - 5.0, y + 6.0, 3.0, 16.0), 0.0, INK);
         if stones.is_empty() {
             return;
         }
@@ -900,8 +900,7 @@ impl Scene<'_> {
         }
         let gold = per == 10;
         let (body, band, lock) = if gold { (GOLD_BODY, GOLD_BAND, BONE) } else { (WOOD, INK, GOLD_BODY) };
-        // the chest a little taller than wide-and-flat, so it stands out at the back
-        let (w, h) = (38.0, 27.0);
+        let (w, h) = (38.0, 20.0);
         let (bx, rim) = (cx - w / 2.0, y - h);
         block(p, t, bx + 2.0, rim - 15.0, w - 4.0, 15.0, if gold { GOLD_BAND } else { WOOD_DARK });
         p.rect_filled(t.r(bx + 8.0, rim - 12.0, 3.0, 12.0), 0.0, band);
@@ -1007,7 +1006,8 @@ impl Scene<'_> {
                 jtext::draw(p, at, Align2::RIGHT_BOTTOM, &c.to_string(), &f, Color32::WHITE);
             }
         }
-        self.step(p, t, m, x + WAGON_W, bed_y + BED_H - 4.0, left);
+        // the step up above the bar to the next wagon (the chest and its stones not crossed by it)
+        self.step(p, t, m, x + WAGON_W, bed_y + BED_H - 12.0, left);
         if up.is_empty() {
             self.driver(ui, icons, p, m, t.r(x - 4.0, bed_y - DRIVER + 14.0 + bob, DRIVER, DRIVER), Color32::WHITE);
         }
@@ -1761,10 +1761,16 @@ impl CaravanView {
                         xx += OX_W;
                         let plate_w =
                             scene.riders.iter().map(|m| jtext::width(&p2, &scene.plate(m), &text(19.0)) + 10.0).fold(0.0, f32::max);
-                        for (i, m) in scene.riders.iter().enumerate() {
+                        // the bars between the wagons first: behind the steps and chests over them
+                        let mut bx = xx;
+                        for i in 0..scene.riders.len() {
                             let bar = if i == 0 { BAR } else { STEP_W + BAR };
-                            p2.rect_filled(t.r(xx, ground - 40.0, bar, 4.0), 0.0, INK);
-                            xx += bar;
+                            p2.rect_filled(t.r(bx, ground - 40.0, bar, 4.0), 0.0, INK);
+                            bx += bar + WAGON_W;
+                        }
+                        for i in 0..scene.riders.len() {
+                            let m = &scene.riders[i];
+                            xx += if i == 0 { BAR } else { STEP_W + BAR };
                             scene.wagon(ui, icons, &p2, &t, m, i, xx, ground, plate_w, &mut hits);
                             xx += WAGON_W;
                         }
