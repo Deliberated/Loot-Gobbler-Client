@@ -2523,7 +2523,7 @@ impl InventoryView {
                                 }
                             );
                             let resp = ui
-                                .interact(tr, ui.scope_id().with(("st-piece", *id, k)), Sense::click())
+                                .interact(tr, ui.scope_id().with(("st-piece", &s.name, *id, k)), Sense::click())
                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                                 .on_hover_text(tip);
                             if resp.hovered() {
@@ -2538,10 +2538,11 @@ impl InventoryView {
                             if resp.clicked() {
                                 pick = Some(Some(s.name.clone()));
                                 if two_rows {
-                                    // its row active (it stays so), the piece highlighted; the same piece again: let go
+                                    // its row not active yet: made active; then a click highlights the piece (again: lets it go), the row
+                                    // staying active
                                     row_pick = Some(Some(false));
                                     piece_pick =
-                                        Some(if selected && st_row == Some(false) && st_piece == Some(*id) { None } else { Some(*id) });
+                                        Some(if !(selected && st_row == Some(false)) || st_piece == Some(*id) { None } else { Some(*id) });
                                 } else {
                                     piece_pick = Some(if selected && st_piece == Some(*id) { None } else { Some(*id) });
                                 }
@@ -2613,16 +2614,17 @@ impl InventoryView {
                                 let name = data.items.item(*id).map_or(String::new(), |i| i.name.clone());
                                 // a click: the shiny version picked (again: neither)
                                 if ui
-                                    .interact(tr, ui.scope_id().with(("shiny-piece", *id, k)), Sense::click())
+                                    .interact(tr, ui.scope_id().with(("shiny-piece", &s.name, *id, k)), Sense::click())
                                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                                     .on_hover_text(format!("{name} (shiny){}", if have { "" } else { " - missing" }))
                                     .clicked()
                                 {
-                                    // its row active (it stays so), the piece highlighted; the same piece again: let go
+                                    // its row not active yet: made active; then a click highlights the piece (again: lets it go), the row
+                                    // staying active
                                     pick = Some(Some(s.name.clone()));
                                     row_pick = Some(Some(true));
                                     piece_pick =
-                                        Some(if selected && st_row == Some(true) && st_piece == Some(*id) { None } else { Some(*id) });
+                                        Some(if !(selected && st_row == Some(true)) || st_piece == Some(*id) { None } else { Some(*id) });
                                 }
                                 if selected && st_piece == Some(*id) {
                                     painter.rect_stroke(tr.expand(2.0), 0.0, Stroke::new(3.0, p.gold_hover), StrokeKind::Inside);
@@ -4292,7 +4294,8 @@ fn st_bar(
     // a piece clicked: its column shows every copy with where it is in words (scrolled when they do not fit), the
     // others darkened
     // (a shiny piece highlighted: its plain piece's column)
-    let one = piece.and_then(|id| if set.pieces.contains(&id) { Some(id) } else { set.pieces.iter().copied().find(|p| shiny_of(*p) == Some(id)) });
+    let one = piece
+        .and_then(|id| if set.pieces.contains(&id) { Some(id) } else { set.pieces.iter().copied().find(|p| shiny_of(*p) == Some(id)) });
     let pieces: Vec<i32> = set.pieces.to_vec();
     let (f18, f16, fs) = (text(18.0), text(16.0), text(14.0));
     let lh16 = jtext::height(&painter, &f16);
