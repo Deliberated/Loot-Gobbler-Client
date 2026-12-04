@@ -930,6 +930,9 @@ pub struct GuildState {
     pub(crate) caravan_loading: bool,
     pub(crate) caravan_again: bool,
     pub caravan_stale: bool,
+    /// The server could not be reached for the caravan (no answer, or it is down): the last one known stays shown,
+    /// and is asked for again as usual until an answer comes.
+    pub caravan_offline: bool,
     /// The quest maps (Java `QuestMapView`): None until loaded; the server's clock minus ours.
     pub quest_maps: Option<Result<QuestMaps, crate::server::Error>>,
     pub(crate) maps_loading: bool,

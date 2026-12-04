@@ -1288,6 +1288,16 @@ impl Connection {
 
     fn caravan_done(&mut self, mut c: Result<crate::guild::Caravan, Error>) {
         self.guild.caravan_loading = false;
+        // the server down or out of reach: the last caravan known kept (new data shown once it answers again)
+        let unreachable = matches!(&c, Err(e) if e.status() == 0 || e.status() >= 500);
+        self.guild.caravan_offline = unreachable;
+        if unreachable && matches!(self.guild.caravan, Some(Ok(_))) {
+            self.guild.version += 1;
+            if std::mem::take(&mut self.guild.caravan_again) {
+                self.caravan_load();
+            }
+            return;
+        }
         if let Ok(c) = &mut c {
             self.guild.caravan_raw = Some(c.clone());
             self.guild.log.fill(c);
@@ -1627,5 +1637,35 @@ impl Connection {
                 Some(d)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod caravan_offline_tests {
+    use super::*;
+
+    fn err(status: u16) -> Error {
+        Error::Server { status, code: String::new(), message: String::new(), current: None }
+    }
+
+    #[test]
+    fn the_last_caravan_stays_while_the_server_is_down_and_new_data_replaces_it() {
+        let mut c = Connection::new(&crate::properties::Properties::default(), "test");
+        let old = crate::guild::Caravan { guild: "Old".into(), ..Default::default() };
+        c.guild.caravan = Some(Ok(old));
+        // down (a gateway error, or no answer): kept, marked offline
+        c.caravan_done(Err(err(530)));
+        assert!(matches!(&c.guild.caravan, Some(Ok(k)) if k.guild == "Old"));
+        assert!(c.guild.caravan_offline);
+        c.caravan_done(Err(Error::Net("refused".into())));
+        assert!(matches!(&c.guild.caravan, Some(Ok(k)) if k.guild == "Old"));
+        // it answers again: the new one shown
+        c.caravan_done(Ok(crate::guild::Caravan { guild: "New".into(), ..Default::default() }));
+        assert!(matches!(&c.guild.caravan, Some(Ok(k)) if k.guild == "New"));
+        assert!(!c.guild.caravan_offline);
+        // the server's own refusal (not being down): shown as such
+        c.caravan_done(Err(err(403)));
+        assert!(matches!(&c.guild.caravan, Some(Err(_))));
+        assert!(!c.guild.caravan_offline);
     }
 }

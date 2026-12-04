@@ -1542,6 +1542,8 @@ impl CaravanView {
             self.asked_at = c.now;
         }
         let (caravan, message) = match &guild.caravan {
+            // the last one known while the server cannot be reached (it is asked for again meanwhile)
+            Some(Ok(c)) if guild.caravan_offline || (!online && app.server.user.is_some()) => (Some(c), String::new()),
             _ if !online => (None, "Log in to a server in the Server tab to see your guild.".to_string()),
             None => (None, "Open this tab while logged in to a server to see your guild.".to_string()),
             Some(Err(e)) => (None, crate::guild::load_error_text(&app.profile.guild, e)),
@@ -1570,6 +1572,7 @@ impl CaravanView {
         let focus_apply = self.focus_to.take();
         let mut focus_found: Option<egui::Vec2> = None;
         let title = caravan.map_or("Loot Caravan".to_string(), |c| format!("Loot Caravan - {}", c.guild));
+        let offline = caravan.is_some() && (guild.caravan_offline || !online);
         let refresh = std::cell::Cell::new(false);
         let toggle_custom = std::cell::Cell::new(false);
         // mockup: open from the start (the pictures show it)
@@ -1604,7 +1607,24 @@ impl CaravanView {
                 let f = text(18.0);
                 let tx =
                     head.left() + 10.0 - 1.0 + 8.0 + 8.0 + jtext::width(painter, &title.to_uppercase(), &crate::theme::head(17.0)) + 12.0;
-                jtext::draw(painter, pos2(tx, head.center().y + 1.0), Align2::LEFT_CENTER, "Ctrl + mouse wheel zooms", &f, fixed::MUTED);
+                let hint = jtext::draw(
+                    painter,
+                    pos2(tx, head.center().y + 1.0),
+                    Align2::LEFT_CENTER,
+                    "Ctrl + mouse wheel zooms",
+                    &f,
+                    fixed::MUTED,
+                );
+                if offline {
+                    jtext::draw(
+                        painter,
+                        pos2(hint.right() + 16.0, head.center().y + 1.0),
+                        Align2::LEFT_CENTER,
+                        "Server offline: showing the last known caravan",
+                        &f,
+                        Color32::from_rgb(0xE0, 0x6A, 0x4A),
+                    );
+                }
                 let w = jtext::width(painter, "Refresh", &widgets::small()) + 40.0;
                 let r = Rect::from_min_size(pos2(head.right() - 5.0 - w, head.top()), vec2(w, head.height()));
                 // mockup: the customization's gear
