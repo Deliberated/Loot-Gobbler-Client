@@ -349,22 +349,6 @@ impl AccountBar {
         jtext::draw(&painter, pos2(tx, y + 14.0), Align2::LEFT_TOP, &name, &crate::theme::head(30.0), p.ink);
         jtext::draw(&painter, pos2(tx, y + 54.0), Align2::LEFT_TOP, &format!("{} fame", crate::profile::num(fame)), &text(22.0), p.gold);
         jtext::draw(&painter, pos2(tx, y + 80.0), Align2::LEFT_TOP, "all your characters", &text(16.0), fixed::MUTED);
-        // the arrow closing the bar, at the right of the picture's row
-        let ar = Rect::from_center_size(pos2(x + bw - 8.0, pic.center().y), vec2(28.0, 40.0));
-        let resp = ui
-            .interact(ar, ui.scope_id().with("account-close"), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text("Close");
-        let ac = ar.center();
-        let col = if resp.hovered() { p.gold_hover } else { p.gold };
-        painter.add(egui::Shape::convex_polygon(
-            vec![pos2(ac.x + 5.0, ac.y - 9.0), pos2(ac.x + 5.0, ac.y + 9.0), pos2(ac.x - 6.0, ac.y)],
-            col,
-            Stroke::NONE,
-        ));
-        if resp.clicked() {
-            self.open = false;
-        }
         y = pic.bottom() + 12.0;
         // the picker: your living characters, a click shows one
         let pick_t = ui.ctx().animate_bool_with_time(ui.scope_id().with("account-picking"), self.picking, OPEN_S);
