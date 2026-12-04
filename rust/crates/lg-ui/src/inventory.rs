@@ -20,6 +20,9 @@ const WHITE_BAG: i32 = 1292;
 const RECENT: usize = 8;
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
+/// The setting keeping whether the Sets page shows the themed sets ("true") or the ST sets.
+const SETS_THEMED_KEY: &str = "setsThemed";
+
 #[derive(Default)]
 pub struct InventoryView {
     /// "Copy as image" under way: the grid drawn over the window a piece at a time, each piece grabbed.
@@ -57,8 +60,10 @@ pub struct InventoryView {
     pub melt: bool,
     /// Where the melt goes when it ends: 0 back to Items, 1 on to the sets (the items slide out left).
     pub melt_exit: usize,
-    /// The Sets page (and the melt) shows the themed sets, else the ST sets: the toggle in its head flips them.
+    /// The Sets page (and the melt) shows the themed sets, else the ST sets: the toggle in its head flips them (kept:
+    /// the one open last opens first).
     pub sets_themed: bool,
+    sets_themed_read: bool,
     /// How far melted (0 apart, 1 one), moving towards `melt`.
     melt_t: f32,
     /// Parting from the melt: the moving edge the page it goes to is shown up to (its layout as it will stand).
@@ -649,6 +654,9 @@ pub fn button(ui: &Ui, p: &Palette, r: Rect, label: &str, danger: bool, id: &str
 
 impl InventoryView {
     pub fn show(&mut self, ui: &mut Ui, c: &mut Ctx, rarity: &Rarity) {
+        if !std::mem::replace(&mut self.sets_themed_read, true) {
+            self.sets_themed = c.props.get(SETS_THEMED_KEY) == Some("true");
+        }
         let p = *c.p;
         let app = c.app;
         let data = app.world.data();
@@ -2530,8 +2538,10 @@ impl InventoryView {
                             if resp.clicked() {
                                 pick = Some(Some(s.name.clone()));
                                 if two_rows {
-                                    piece_pick = Some(None);
-                                    row_pick = Some(if selected && st_row == Some(false) { None } else { Some(false) });
+                                    // its row active (it stays so), the piece highlighted; the same piece again: let go
+                                    row_pick = Some(Some(false));
+                                    piece_pick =
+                                        Some(if selected && st_row == Some(false) && st_piece == Some(*id) { None } else { Some(*id) });
                                 } else {
                                     piece_pick = Some(if selected && st_piece == Some(*id) { None } else { Some(*id) });
                                 }
@@ -2564,8 +2574,16 @@ impl InventoryView {
                                 let tr = Rect::from_min_size(pos2(tx + k as f32 * (TILE + 6.0), ty + TILE + 6.0), vec2(TILE, TILE));
                                 if *id == 0 {
                                     no_shiny(&painter, tr);
-                                    ui.interact(tr, ui.scope_id().with(("no-shiny", &s.name, k)), Sense::hover())
-                                        .on_hover_text("No shiny version of this piece");
+                                    // a click still makes the shiny row active (a row without every piece too)
+                                    if ui
+                                        .interact(tr, ui.scope_id().with(("no-shiny", &s.name, k)), Sense::click())
+                                        .on_hover_text("No shiny version of this piece")
+                                        .clicked()
+                                    {
+                                        pick = Some(Some(s.name.clone()));
+                                        row_pick = Some(Some(true));
+                                        piece_pick = Some(None);
+                                    }
                                     continue;
                                 }
                                 let have = shiny_have(*id);
@@ -2600,9 +2618,14 @@ impl InventoryView {
                                     .on_hover_text(format!("{name} (shiny){}", if have { "" } else { " - missing" }))
                                     .clicked()
                                 {
+                                    // its row active (it stays so), the piece highlighted; the same piece again: let go
                                     pick = Some(Some(s.name.clone()));
-                                    piece_pick = Some(None);
-                                    row_pick = Some(if selected && st_row == Some(true) { None } else { Some(true) });
+                                    row_pick = Some(Some(true));
+                                    piece_pick =
+                                        Some(if selected && st_row == Some(true) && st_piece == Some(*id) { None } else { Some(*id) });
+                                }
+                                if selected && st_piece == Some(*id) {
+                                    painter.rect_stroke(tr.expand(2.0), 0.0, Stroke::new(3.0, p.gold_hover), StrokeKind::Inside);
                                 }
                             }
                         }
@@ -2704,6 +2727,7 @@ impl InventoryView {
             && t != self.sets_themed
         {
             self.sets_themed = t;
+            c.asks.push(crate::window::Ask::Set(SETS_THEMED_KEY.into(), t.to_string()));
             self.st_selected = None;
             self.st_piece = None;
             self.st_show = None;
@@ -4267,7 +4291,8 @@ fn st_bar(
     let plan = if mode == Mode::Off { Vec::new() } else { stock.plan(data, set, &|i| has(i)) };
     // a piece clicked: its column shows every copy with where it is in words (scrolled when they do not fit), the
     // others darkened
-    let one = piece.filter(|id| set.pieces.contains(id));
+    // (a shiny piece highlighted: its plain piece's column)
+    let one = piece.and_then(|id| if set.pieces.contains(&id) { Some(id) } else { set.pieces.iter().copied().find(|p| shiny_of(*p) == Some(id)) });
     let pieces: Vec<i32> = set.pieces.to_vec();
     let (f18, f16, fs) = (text(18.0), text(16.0), text(14.0));
     let lh16 = jtext::height(&painter, &f16);
