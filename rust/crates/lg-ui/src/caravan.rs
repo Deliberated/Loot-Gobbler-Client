@@ -871,8 +871,12 @@ impl Scene<'_> {
         let mut stones: Vec<usize> = m.items.iter().filter(|it| it.enchants > 0).map(|it| it.enchants.min(4) as usize).collect();
         stones.sort_unstable();
         block(p, t, x, y, STEP_W, 7.0, WOOD);
-        p.rect_filled(t.r(x + 2.0, y + 6.0, 3.0, 16.0), 0.0, INK);
-        p.rect_filled(t.r(x + STEP_W - 5.0, y + 6.0, 3.0, 16.0), 0.0, INK);
+        // held off the wagon's back: a brace from low on the wagon up under the step, and a bracket at the joint
+        let brace = [t.p(x - 2.0, y + 21.0), t.p(x + 1.0, y + 21.0), t.p(x + 20.0, y + 6.0), t.p(x + 15.0, y + 6.0)];
+        p.add(egui::Shape::convex_polygon(brace.to_vec(), INK, Stroke::NONE));
+        p.rect_filled(t.r(x - 2.0, y + 1.0, 5.0, 10.0), 0.0, INK);
+        p.rect_filled(t.r(x, y + 3.0, 1.0, 1.0), 0.0, GOLD_BODY);
+        p.rect_filled(t.r(x, y + 8.0, 1.0, 1.0), 0.0, GOLD_BODY);
         if stones.is_empty() {
             return;
         }
@@ -1006,8 +1010,8 @@ impl Scene<'_> {
                 jtext::draw(p, at, Align2::RIGHT_BOTTOM, &c.to_string(), &f, Color32::WHITE);
             }
         }
-        // the step up above the bar to the next wagon (the chest and its stones not crossed by it)
-        self.step(p, t, m, x + WAGON_W, bed_y + BED_H - 12.0, left);
+        // the step high up above the bar to the next wagon (the chest and its stones not crossed by it)
+        self.step(p, t, m, x + WAGON_W, bed_y + BED_H - 22.0, left);
         if up.is_empty() {
             self.driver(ui, icons, p, m, t.r(x - 4.0, bed_y - DRIVER + 14.0 + bob, DRIVER, DRIVER), Color32::WHITE);
         }
