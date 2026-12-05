@@ -6,8 +6,9 @@
 //! 4. Edges of one flow share a trunk and branch as late as possible (once apart, never together again); a flow's
 //!    edges from several sources into one target join and stay together (once together, never apart again).
 //! 5. No hops within a flow: its edges never cross each other (a branch is a junction).
-//! 6. Hops only where two different flows cross: exactly one, clear of corners and ends. A dotted line crossing a
-//!    solid or dashed one gives way (it hops, level or upright); otherwise the hop is on the level segment.
+//! 6. Hops only where two different flows cross: exactly one, clear of corners and ends. The less important line gives
+//!    way (it hops, level or upright): dashed to solid, dotted to both; between two of a kind the hop is on the level
+//!    segment.
 //! 7. The same input gives the same output (see the tests: [`crate::layout`] run twice).
 
 use crate::{Graph, Kind, Layout, Point, Rect};
@@ -16,12 +17,17 @@ use crate::{Graph, Kind, Layout, Point, Rect};
 pub const HOP_CLEAR: f64 = 10.0;
 const EPS: f64 = 0.5;
 
-/// Where edges `i` and `j` cross, which of them hops: a dotted line gives way to a solid or dashed one; between two of
-/// a kind, the one crossing on its level segment.
+/// Where edges `i` and `j` cross, which of them hops: the less important line gives way (dashed to solid, dotted to
+/// solid and dashed); between two of a kind, the one crossing on its level segment.
 pub(crate) fn hopper(g: &Graph, i: usize, j: usize, i_level: bool) -> usize {
-    let (di, dj) = (g.edges[i].kind == Kind::Dotted, g.edges[j].kind == Kind::Dotted);
-    if di != dj {
-        if di { i } else { j }
+    let rank = |k: Kind| match k {
+        Kind::Solid => 0,
+        Kind::Dashed => 1,
+        Kind::Dotted => 2,
+    };
+    let (ri, rj) = (rank(g.edges[i].kind), rank(g.edges[j].kind));
+    if ri != rj {
+        if ri > rj { i } else { j }
     } else if i_level {
         i
     } else {
@@ -250,6 +256,23 @@ pub fn check(g: &Graph, l: &Layout) -> Report {
 mod tests {
     use super::*;
     use crate::{Hop, Kind};
+
+    #[test]
+    fn the_less_important_line_hops() {
+        let e = |kind, flow| crate::Edge { from: 0, to: 1, kind, flow, tag: 0 };
+        let g = crate::Graph { nodes: Vec::new(), edges: vec![e(Kind::Solid, 0), e(Kind::Dashed, 1), e(Kind::Dotted, 2)] };
+        // whichever runs level there: the dashed gives way to the solid, the dotted to both
+        for level in [true, false] {
+            assert_eq!(hopper(&g, 0, 1, level), 1);
+            assert_eq!(hopper(&g, 1, 0, level), 1);
+            assert_eq!(hopper(&g, 0, 2, level), 2);
+            assert_eq!(hopper(&g, 1, 2, level), 2);
+        }
+        // two of a kind: the level one
+        let g = crate::Graph { nodes: Vec::new(), edges: vec![e(Kind::Dashed, 0), e(Kind::Dashed, 1)] };
+        assert_eq!(hopper(&g, 0, 1, true), 0);
+        assert_eq!(hopper(&g, 0, 1, false), 1);
+    }
 
     /// Two flows: A to B level, C to D upright through the middle of A-B's line.
     fn two() -> Graph {
