@@ -367,7 +367,8 @@ Off: show only what you click.",
                                 .filter(|my| if up { my + rh / 2.0 < off } else { my + rh / 2.0 > off + view.height() })
                                 .collect()
                         };
-                        let mut cy = if up { view.top() + 16.0 } else { view.bottom() - 16.0 };
+                        // the labels of this side, the edge one first; drawn close together on one shadow
+                        let mut labels: Vec<(String, Color32, f32, bool)> = Vec::new();
                         for sure in [false, true] {
                             let list = out_of_view(sure);
                             let Some(next) = (if up { list.last() } else { list.first() }).copied() else { continue };
@@ -377,11 +378,24 @@ Off: show only what you click.",
                             } else {
                                 (format!("{} MORE {side}", list.len()), orange)
                             };
+                            labels.push((t, colour, next, sure));
+                        }
+                        if labels.is_empty() {
+                            continue;
+                        }
+                        const STEP: f32 = 21.0;
+                        let first = if up { view.top() + 16.0 } else { view.bottom() - 16.0 };
+                        let ys: Vec<f32> = (0..labels.len()).map(|i| first + i as f32 * if up { STEP } else { -STEP }).collect();
+                        let widest = labels.iter().map(|l| crate::widgets::tag_width(&painter, &l.0)).fold(0.0, f32::max);
+                        let (y0, y1) = (ys.iter().copied().fold(f32::MAX, f32::min), ys.iter().copied().fold(f32::MIN, f32::max));
+                        let shadow = Rect::from_min_max(
+                            pos2(view.center().x - widest / 2.0, y0 - 12.0),
+                            pos2(view.center().x + widest / 2.0, y1 + 12.0),
+                        );
+                        painter.rect_filled(shadow.expand(4.0), 6.0, Color32::from_black_alpha(170));
+                        for ((t, colour, next, sure), cy) in labels.into_iter().zip(ys) {
                             let tw = crate::widgets::tag_width(&painter, &t);
-                            let at = pos2(view.center().x - tw / 2.0, cy);
-                            let r = Rect::from_min_size(pos2(at.x, cy - 12.0), vec2(tw, 24.0));
-                            painter.rect_filled(r.expand(3.0), 6.0, Color32::from_black_alpha(160));
-                            let tr = crate::widgets::tag(&painter, at, &t, colour);
+                            let tr = crate::widgets::tag(&painter, pos2(view.center().x - tw / 2.0, cy), &t, colour);
                             let resp = ui
                                 .interact(tr, ui.scope_id().with(("more-cheaters", up, sure)), Sense::click())
                                 .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -390,7 +404,6 @@ Off: show only what you click.",
                             if resp.clicked() {
                                 new_scroll.set(Some((next - view.height() / 2.0 + rh / 2.0).max(0.0)));
                             }
-                            cy += if up { 32.0 } else { -32.0 };
                         }
                     }
                 }
