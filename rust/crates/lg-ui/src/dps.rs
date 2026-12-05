@@ -524,19 +524,18 @@ fn history_row(
     let lh = jtext::height(painter, &text(18.0));
     let ty = rr.center().y - lh;
     let nr = jtext::draw(painter, pos2(tx, ty), Align2::LEFT_TOP, &r.dungeon, &text(18.0), if selected { p.gold } else { p.ink });
-    if let Some((t, c)) = &flag {
-        crate::widgets::tag(painter, pos2(nr.right() + 10.0, nr.center().y), t, *c);
-    }
     let when_text = format!("{}  \u{00B7}  {}", when(&app.zone, r.start), duration(r.duration_ms));
     jtext::draw(painter, pos2(tx, ty + lh), Align2::LEFT_TOP, &when_text, &text(18.0), if selected { p.gold } else { fixed::MUTED });
     // at the right: delete, your rank before it
     let mut rx = rr.right() - 6.0;
     let mut removed = false;
+    let mut rank_left = rx;
     if !current {
         let bw = 36.0;
         let br = Rect::from_min_size(pos2(rx - bw, rr.center().y - 18.0), vec2(bw, 36.0));
         removed = crate::inventory::button(ui, p, br, "x", true, &format!("run-x-{}", r.start));
         rx = br.left() - 8.0;
+        rank_left = rx;
     }
     if !r.guild_hall {
         let (t, color) = match r.main_boss().and_then(|b| b.players.iter().position(|x| x.me).map(|i| (i + 1, b.players.len()))) {
@@ -544,8 +543,18 @@ fn history_row(
             Some((place, of)) => (format!("#{place} of {of}"), if place == 1 { fixed::GOLD } else { p.ink_soft }),
         };
         let tr = jtext::draw(painter, pos2(rx, rr.center().y), Align2::RIGHT_CENTER, &t, &text(18.0), color);
+        rank_left = tr.left();
         if let Some(b) = r.main_boss().filter(|b| b.players.iter().any(|x| x.me)) {
             widgets::tip(ui, tr, ("run-rank", r.start), &format!("Your place by damage on {}", b.name.as_deref().unwrap_or("null")));
+        }
+    }
+    // the suspect's tag after the name, up to the rank (or the delete button): its initials when too long, else none
+    if let Some((t, c)) = &flag {
+        let end = rank_left - 8.0;
+        let short: String = t.split(' ').filter_map(|w| w.chars().next()).collect();
+        let x = nr.right() + 10.0;
+        if let Some(t) = [t.clone(), short].into_iter().find(|t| x + crate::widgets::tag_width(painter, t) <= end) {
+            crate::widgets::tag(painter, pos2(x, nr.center().y), &t, *c);
         }
     }
     // "Show cheaters" on and none in this run: greyed out
