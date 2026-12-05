@@ -944,10 +944,25 @@ fn flow_new(
         }
         let _ = std::fs::write(path, t);
     }
-    // the layout, kept while the graph and the sizes stay the same
+    // the gaps between the columns wide enough that the route takes about 2/3 of the room (110 at least; steps of
+    // 20 px, so a slightly resized window keeps its layout)
+    let opts = {
+        let layers = fg.nodes.iter().map(|n| n.layer.unwrap_or(0) as usize + 1).max().unwrap_or(1);
+        let mut widest = vec![0.0f64; layers];
+        for n in &fg.nodes {
+            let l = n.layer.unwrap_or(0) as usize;
+            widest[l] = widest[l].max(n.w);
+        }
+        let boxes: f64 = widest.iter().sum();
+        let target = f64::from(ui.available_width()) * 2.0 / 3.0;
+        let gap = ((target - boxes) / (layers.max(2) - 1) as f64 / 20.0).floor() * 20.0;
+        fl::Options { layer_gap: gap.max(fl::Options::default().layer_gap), ..fl::Options::default() }
+    };
+    // the layout, kept while the graph, the sizes and the gaps stay the same
     let key = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
+        opts.layer_gap.to_bits().hash(&mut h);
         for n in &fg.nodes {
             (n.w.to_bits(), n.h.to_bits(), n.layer, &n.name).hash(&mut h);
         }
@@ -977,16 +992,16 @@ fn flow_new(
         Some((k, l)) if k == key => l,
         // LG_LAYOUT_SYNC (set by ui-shot): the best layout at once, as a picture needs it
         _ if std::env::var_os("LG_LAYOUT_SYNC").is_some() => {
-            let l = laid(fl::layout(&fg, &fl::Options::default()));
+            let l = laid(fl::layout(&fg, &opts));
             ui.data_mut(|d| d.insert_temp(id, (key, l.clone())));
             l
         }
         _ => {
-            let l = laid(fl::layout_quick(&fg, &fl::Options::default()));
+            let l = laid(fl::layout_quick(&fg, &opts));
             ui.data_mut(|d| d.insert_temp(id, (key, l.clone())));
             let (g2, ctx, slot) = (fg.clone(), ui.ctx().clone(), done.clone());
             std::thread::spawn(move || {
-                let l = fl::layout(&g2, &fl::Options::default());
+                let l = fl::layout(&g2, &opts);
                 let runs = fl::shared::runs(&g2, &l);
                 if let Ok(mut s) = slot.lock() {
                     *s = Some((key, std::sync::Arc::new((l, runs))));
