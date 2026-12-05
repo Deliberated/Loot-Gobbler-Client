@@ -9,6 +9,9 @@ use crate::missions::{Missions, Status, View};
 use crate::quest_route::{done, key, name, range, waits};
 use std::collections::{BTreeMap, HashMap};
 
+/// Where a dungeon counts besides its mission: the bonuses and the difficulties (their indices).
+type Counts = (Vec<usize>, Vec<usize>);
+
 /// What a bundle asks.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Bundle {
@@ -218,7 +221,7 @@ pub fn graph(
                     let r = (0..range_at.len()).filter(|&i| range_at[i].0 == n.level && fits(d, range_at[i].1, range_at[i].2)).collect();
                     (b, r)
                 };
-                let mut groups: Vec<((Vec<usize>, Vec<usize>), Vec<(String, i32)>)> = Vec::new();
+                let mut groups: Vec<(Counts, Vec<(String, i32)>)> = Vec::new();
                 for x in v {
                     let k = counts(&x.0);
                     match groups.iter_mut().find(|g| g.0 == k) {
