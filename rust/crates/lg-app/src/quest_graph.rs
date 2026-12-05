@@ -362,6 +362,19 @@ pub fn graph(
                 }
                 continue;
             }
+            // another tracked bonus needs it too: a block of its own, run once for both (the next bonus finds it
+            // run by the route, above)
+            if bonuses.iter().filter(|(_, l)| l.iter().any(|x| plain(x) == p)).count() > 1 {
+                g.nodes.push(Node {
+                    bundle: Bundle::All(vec![(d.clone(), 1)]),
+                    mission: bkey.clone(),
+                    name: bname.clone(),
+                    level: 0,
+                    sub: 0,
+                });
+                g.to_goal.push((g.nodes.len() - 1, bkey.clone()));
+                continue;
+            }
             rest.push(d.clone());
         }
         if left.is_empty() {
@@ -528,6 +541,23 @@ mod tests {
         assert_eq!(g.either, vec![(own, "Spectral Penitentiary".to_string())]);
         let without = graph(&frostbound(), &goals, &difficulty(), &pool, &picks, &[], 0);
         assert_eq!(g.runs(), without.runs() + 1, "the Hive's run added, the Spectral's counted once");
+    }
+
+    #[test]
+    fn a_dungeon_two_bonuses_need_is_run_once_for_both() {
+        let bonuses = vec![
+            ("Tunnel Rat".to_string(), vec!["Forbidden Jungle".to_string(), "Snake Pit".to_string()]),
+            ("Jungle Fever".to_string(), vec!["Forbidden Jungle".to_string(), "Pirate Cave".to_string()]),
+        ];
+        let g = graph(&frostbound(), &[], &difficulty(), &[], &HashMap::new(), &bonuses, 0);
+        let jungle = (0..g.nodes.len()).find(|&i| g.nodes[i].bundle == Bundle::All(vec![("Forbidden Jungle".into(), 1)]));
+        let jungle = jungle.expect("Forbidden Jungle in a block of its own");
+        assert!(g.to_goal.contains(&(jungle, "bonus:Tunnel Rat".into())));
+        assert!(g.counts_for.contains(&(jungle, "bonus:Jungle Fever".into())));
+        // in neither bonus's own block
+        assert!(g.nodes.iter().any(|n| n.bundle == Bundle::Bonus(vec!["Snake Pit".into()])));
+        assert!(g.nodes.iter().any(|n| n.bundle == Bundle::Bonus(vec!["Pirate Cave".into()])));
+        assert_eq!(g.runs(), 3, "the jungle counted once");
     }
 
     #[test]
