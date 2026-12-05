@@ -597,8 +597,10 @@ pub fn suggested(
     let small_f = crate::theme::head(14.0);
     let name_f = text(22.0);
     for (slot, pk) in picks.iter().enumerate() {
+        // a spacer to the item before: a thin line in a gap
         if slot > 0 {
-            iy += 6.0;
+            painter.rect_filled(Rect::from_min_size(pos2(ix, iy + 7.0), vec2(iw, 1.0)), 0.0, p.line);
+            iy += 15.0;
         }
         let it = data.items.item(pk.id);
         // the text first, to centre it on the icon's height
@@ -817,6 +819,9 @@ pub fn suggested(
         let (text_h1, h1) = text_h_of(chips.len());
         let (text_h, h) = (text_h0 + (text_h1 - text_h0) * reveal, h0 + (h1 - h0) * reveal);
         ctx.data_mut(|d| d.insert_temp(reveal_id, h));
+        // room for at least four enchantment lines below the item's own lines, so the items line up alike
+        let room = jtext::height(&painter, &name_f) + (lines.len() as f32 - 1.0) * small_h + 4.0 * small_h + 2.0;
+        let block_h = h.max(room);
         let icon_r = Rect::from_min_size(pos2(ix, iy + (h - 52.0) / 2.0), vec2(60.0, 52.0));
         if pk.id > 0 {
             let t = icons.object(&ctx, data, pk.id, 48);
@@ -936,7 +941,7 @@ pub fn suggested(
             }
             ty += line_h;
         }
-        iy += h;
+        iy += block_h;
     }
     let _ = c;
     (stats_h.max(iy - r.top()), change)
