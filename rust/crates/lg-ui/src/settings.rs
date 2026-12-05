@@ -137,6 +137,7 @@ fn preview(key: &str, value: &str) -> Option<String> {
         "blueBagSound" => "bluebag.wav",
         "tradePing" => "trade.wav",
         "soundVolume" => "pm.wav",
+        "dupeAlertVolume" => return Some("dupe:alert".into()),
         "startupSound" => return Some(format!("startup:{value}")),
         k => {
             let item = k.strip_suffix("Volume").unwrap_or(k);
@@ -379,21 +380,25 @@ fn body(
     let mut ty = r.top();
     match name {
         "Sound & Pings" => {
-            let cy = ty + 4.0 + 15.0;
-            let lr = jtext::draw(&painter, pos2(x + 6.0, cy), Align2::LEFT_CENTER, "Volume", &f, p.ink);
-            let vol = props.get("soundVolume").and_then(|v| v.parse::<i32>().ok()).unwrap_or(DEFAULT_VOLUME);
-            let sx = lr.right() + 6.0 + 24.0 + 6.0;
-            let sw = (right - 6.0 - sx).min(300.0);
-            slider(&painter, &p, sx, cy, sw, vol as f32 / 100.0);
-            zones.borrow_mut().push(Zone::Slider(
-                Rect::from_min_size(pos2(sx, cy - 15.0), vec2(sw, 30.0)),
-                "soundVolume".into(),
-                sx + 15.0,
-                sx + sw - 15.0,
-                0,
-                100,
-            ));
-            ty += 30.0 + 8.0;
+            // the one volume, and the duplicated dungeon alert's share of it
+            let label_w = ["Volume", "Dupe alert"].iter().map(|l| jtext::width(&painter, l, &f)).fold(0.0, f32::max);
+            for (label, key, by_default) in [("Volume", "soundVolume", DEFAULT_VOLUME), ("Dupe alert", "dupeAlertVolume", 100)] {
+                let cy = ty + 4.0 + 15.0;
+                jtext::draw(&painter, pos2(x + 6.0, cy), Align2::LEFT_CENTER, label, &f, p.ink);
+                let vol = props.get(key).and_then(|v| v.parse::<i32>().ok()).unwrap_or(by_default);
+                let sx = x + 6.0 + label_w + 6.0 + 24.0 + 6.0;
+                let sw = (right - 6.0 - sx).min(300.0);
+                slider(&painter, &p, sx, cy, sw, vol as f32 / 100.0);
+                zones.borrow_mut().push(Zone::Slider(
+                    Rect::from_min_size(pos2(sx, cy - 15.0), vec2(sw, 30.0)),
+                    key.into(),
+                    sx + 15.0,
+                    sx + sw - 15.0,
+                    0,
+                    100,
+                ));
+                ty += 30.0 + 8.0;
+            }
             let toggles = [
                 ("PM ping", "chatPing", false),
                 ("Party ping", "chatPingParty", false),

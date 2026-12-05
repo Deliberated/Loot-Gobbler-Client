@@ -28,8 +28,8 @@ fn settings_clicks_ask_to_save() {
     );
     h.run_steps(2);
     let _ = h.state_mut().take_asks();
-    // the "PM ping" check box, first in the Sound & Pings grid
-    click(&mut h, Pos2::new(40.0, 193.0));
+    // the "PM ping" check box, first in the Sound & Pings grid (below the two volume sliders)
+    click(&mut h, Pos2::new(40.0, 231.0));
     let asks = h.state_mut().take_asks();
     assert!(asks.contains(&Ask::Set("chatPing".into(), "true".into())), "{asks:?}");
     assert_eq!(h.state().props.get("chatPing"), Some("true"));

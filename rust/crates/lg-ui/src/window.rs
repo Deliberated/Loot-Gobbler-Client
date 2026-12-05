@@ -14,8 +14,6 @@ pub struct DupeAlert {
     pub modifiers: Vec<String>,
     /// How many visits of it in a row have them, this one included.
     pub in_a_row: usize,
-    /// How many times it was done before.
-    pub done: usize,
 }
 
 /// What a view asks the app to do (the views only read the records and the settings).
@@ -609,71 +607,62 @@ impl Window {
         let mut close = false;
         let mut show = false;
         let modal = egui::Modal::new(egui::Id::unique("dupe-alert")).frame(egui::Frame::NONE).show(ctx, |ui| {
+            // the look of the guide's cards: paper, a gold edge, a soft shadow
             use crate::jtext;
-            use egui::{Align2, pos2, vec2};
+            use egui::{Align2, Stroke, StrokeKind, pos2, vec2};
             let painter = ui.painter().clone();
-            let f = crate::widgets::text(18.0);
+            let f = crate::theme::body(18.0);
             let mf = crate::widgets::text(16.0);
-            let (lh, mh) = (jtext::height(&painter, &f), jtext::height(&painter, &mf));
+            let tf = crate::guide::title_font();
+            let (lh, mh, th) = (jtext::height(&painter, &f), jtext::height(&painter, &mf), jtext::height(&painter, &tf));
             let nf = crate::widgets::text(26.0);
             let nh = jtext::height(&painter, &nf);
-            let ordinal = |n: usize| {
-                let suffix = match (n % 10, n % 100) {
-                    (_, 11..=13) => "th",
-                    (1, _) => "st",
-                    (2, _) => "nd",
-                    (3, _) => "rd",
-                    _ => "th",
-                };
-                format!("{n}{suffix}")
-            };
-            let done = format!("Your {} {}  ·  {} in a row with these modifiers", ordinal(a.done + 1), a.dungeon, a.in_a_row);
-            let text_w = jtext::width(&painter, &done, &f)
-                .max(effects.iter().map(|e| jtext::width(&painter, e, &mf)).fold(0.0, f32::max))
-                .max(jtext::width(&painter, &a.dungeon, &nf) + 130.0);
-            let w = (64.0 + 18.0 + text_w + 48.0).max(460.0);
-            let body_h = (nh + lh + 8.0 + effects.len() as f32 * mh).max(64.0);
-            let h = 34.0 + 20.0 + body_h + 20.0 + 36.0 + 16.0;
-            let (r, _) = ui.allocate_exact_size(vec2(w, h), egui::Sense::hover());
-            painter.rect(r, 0.0, p.paper, egui::Stroke::new(1.0, p.line), egui::StrokeKind::Inside);
-            let head = egui::Rect::from_min_size(r.min, vec2(w, 34.0));
-            painter.rect_filled(head, 0.0, p.title);
-            jtext::draw(
-                &painter,
-                pos2(head.left() + 12.0, head.center().y),
-                Align2::LEFT_CENTER,
-                "Oh ooh! A duplicated dungeon",
-                &f,
-                p.title_fg,
-            );
-            let top = head.bottom() + 20.0;
+            let title = "Oh ooh!";
+            let lines = ["This dungeon might be duped.".to_string(), format!("You have done {} of them with these modifiers.", a.in_a_row)];
+            let text_w = lines
+                .iter()
+                .map(|l| jtext::width(&painter, l, &f))
+                .chain(effects.iter().map(|e| jtext::width(&painter, e, &mf)))
+                .fold(jtext::width(&painter, &a.dungeon, &nf) + 130.0, f32::max);
+            let (pad_x, pad_y, gap) = (18.0, 14.0, 16.0);
+            let buttons_w = crate::guide::button_w(&painter, "SHOW DUPES") + 8.0 + crate::guide::button_w(&painter, "OK");
+            let w = (pad_x + 64.0 + gap + text_w).max(pad_x + buttons_w) + pad_x;
+            let body_h = (nh + 2.0 * lh + 8.0 + effects.len() as f32 * mh).max(64.0);
+            let h = pad_y + th + 10.0 + body_h + 14.0 + 34.0 + pad_y;
+            let (r, _) = ui.allocate_exact_size(vec2(w, h), egui::Sense::click());
+            painter.rect_filled(r.translate(vec2(4.0, 6.0)), 7.0, egui::Color32::from_black_alpha(90));
+            painter.rect_filled(r, 7.0, p.paper);
+            painter.rect_stroke(r.shrink(1.0), 7.0, Stroke::new(2.0, p.gold), StrokeKind::Middle);
+            let x = r.left() + pad_x;
+            let mut y = r.top() + pad_y;
+            jtext::draw(&painter, pos2(x, y), Align2::LEFT_TOP, title, &tf, p.gold);
+            y += th + 10.0;
             if let Some(t) = &icon {
-                painter.image(
-                    t.id(),
-                    egui::Rect::from_min_size(pos2(r.left() + 24.0, top), vec2(64.0, 64.0)),
-                    crate::detail::uv(),
-                    egui::Color32::WHITE,
-                );
+                painter.image(t.id(), egui::Rect::from_min_size(pos2(x, y), vec2(64.0, 64.0)), crate::detail::uv(), egui::Color32::WHITE);
             }
-            let tx = r.left() + 24.0 + 64.0 + 18.0;
-            let name = jtext::draw(&painter, pos2(tx, top), Align2::LEFT_TOP, &a.dungeon, &nf, p.ink);
+            let tx = x + 64.0 + gap;
+            let name = jtext::draw(&painter, pos2(tx, y), Align2::LEFT_TOP, &a.dungeon, &nf, p.ink);
             let (t, c) = crate::suspects::tag_of(level, "DUPE");
             crate::widgets::tag(&painter, pos2(name.right() + 10.0, name.center().y), &t, c);
-            let mut y = top + nh;
-            jtext::draw(&painter, pos2(tx, y), Align2::LEFT_TOP, &done, &f, crate::theme::fixed::MUTED);
-            y += lh + 8.0;
-            for e in &effects {
-                jtext::draw(&painter, pos2(tx, y), Align2::LEFT_TOP, e, &mf, crate::battles::MODIFIER_GREEN);
-                y += mh;
+            let mut ty = y + nh;
+            for l in &lines {
+                jtext::draw(&painter, pos2(tx, ty), Align2::LEFT_TOP, l, &f, p.ink);
+                ty += lh;
             }
-            let small = crate::widgets::small();
-            let bw = |t: &str| (jtext::width(&painter, &t.to_uppercase(), &small) + 32.0).max(108.0);
-            let ok = egui::Rect::from_min_size(pos2(r.right() - 16.0 - bw("OK"), r.bottom() - 16.0 - 36.0), vec2(bw("OK"), 36.0));
-            let sr = egui::Rect::from_min_size(pos2(ok.left() - 8.0 - bw("Show dupes"), ok.top()), vec2(bw("Show dupes"), 36.0));
-            if crate::inventory::button(ui, &p, sr, "Show dupes", false, "dupe-alert-show") {
+            ty += 8.0;
+            for e in &effects {
+                jtext::draw(&painter, pos2(tx, ty), Align2::LEFT_TOP, e, &mf, crate::battles::MODIFIER_GREEN);
+                ty += mh;
+            }
+            let by = r.bottom() - pad_y - 34.0;
+            let ow = crate::guide::button_w(&painter, "OK");
+            let sw = crate::guide::button_w(&painter, "SHOW DUPES");
+            let ok = egui::Rect::from_min_size(pos2(r.right() - pad_x - ow, by), vec2(ow, 34.0));
+            let sr = egui::Rect::from_min_size(pos2(ok.left() - 8.0 - sw, by), vec2(sw, 34.0));
+            if crate::guide::button(ui, &p, sr, "SHOW DUPES", false, true) {
                 show = true;
             }
-            if crate::inventory::button(ui, &p, ok, "OK", false, "dupe-alert-ok") {
+            if crate::guide::button(ui, &p, ok, "OK", true, true) {
                 close = true;
             }
         });

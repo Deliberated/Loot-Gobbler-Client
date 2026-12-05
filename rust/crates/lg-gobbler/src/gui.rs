@@ -486,13 +486,9 @@ impl Gui {
                 && let Some(d) = lg_app::suspects::dupe_on_entry(&self.app.dungeon_visits.visits, v)
             {
                 lg_app::applog::line("dupes", &format!("{} entered with the modifiers of the {} before", v.dungeon, d.in_a_row - 1));
-                s.play("uh_oh.wav");
-                self.window.dupe_alert = Some(lg_ui::window::DupeAlert {
-                    dungeon: v.dungeon.clone(),
-                    modifiers: v.modifiers.clone(),
-                    in_a_row: d.in_a_row,
-                    done: d.done,
-                });
+                s.dupe_alert();
+                self.window.dupe_alert =
+                    Some(lg_ui::window::DupeAlert { dungeon: v.dungeon.clone(), modifiers: v.modifiers.clone(), in_a_row: d.in_a_row });
             }
         }
         let saves = self.app.amulet_saves.count();
@@ -1013,6 +1009,7 @@ impl eframe::App for Gui {
                     match what.split_once(':') {
                         Some(("item", key)) => s.item(key),
                         Some(("startup", id)) => s.startup(id),
+                        Some(("dupe", _)) => s.dupe_alert(),
                         Some(("ping", key)) => s.ping(match key {
                             "pingSound.enchant" => crate::sound::Ping::Enchant,
                             "pingSound.dungeon" => crate::sound::Ping::Dungeon,

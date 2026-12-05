@@ -784,7 +784,7 @@ fn body_width() -> f32 {
     CARD_W - 2.0 * PAD_X - 8.0
 }
 
-fn title_font() -> egui::FontId {
+pub(crate) fn title_font() -> egui::FontId {
     theme::head(30.0)
 }
 
@@ -792,7 +792,7 @@ fn body_galley(painter: &egui::Painter, p: &Palette, body: &str) -> std::sync::A
     painter.layout(body.to_string(), theme::body(18.0), p.ink, body_width())
 }
 
-fn button_w(painter: &egui::Painter, t: &str) -> f32 {
+pub(crate) fn button_w(painter: &egui::Painter, t: &str) -> f32 {
     jtext::width(painter, t, &crate::widgets::small()) + 32.0
 }
 
@@ -815,7 +815,7 @@ fn card_size(painter: &egui::Painter, p: &Palette, v: &View, back: bool, skip: b
 }
 
 /// A card button (FlatLaf's: gold when primary, greyed when off); true when clicked.
-fn button(ui: &mut Ui, p: &Palette, r: Rect, t: &str, primary: bool, on: bool) -> bool {
+pub(crate) fn button(ui: &mut Ui, p: &Palette, r: Rect, t: &str, primary: bool, on: bool) -> bool {
     let resp = ui.interact(r, ui.scope_id().with(("guide-button", t)), if on { Sense::click() } else { Sense::hover() });
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, on, t));
     let painter = ui.painter();

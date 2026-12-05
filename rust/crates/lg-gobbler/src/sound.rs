@@ -58,7 +58,7 @@ bundled!(
     "matrix_break_shatter.wav",
     "matrix_break_brownout.wav",
     "matrix_break_reactor.wav",
-    "uh_oh.wav",
+    "uh_oh_2.wav",
 );
 
 /// A decoded sound: 16-bit mono samples at their rate.
@@ -569,6 +569,12 @@ impl Sounds<'_> {
         let own = self.0.get(&format!("{key}Volume")).and_then(|v| v.trim().parse::<i32>().ok()).map_or(100, |v| v.clamp(0, 100));
         // Java adds the dB of both: the amplitudes multiply
         play(&file, self.volume() * own / 100);
+    }
+
+    /// The duplicated dungeon alert's "oh ooh", at its own volume (a share of the one volume, all by default).
+    pub fn dupe_alert(&self) {
+        let own = self.0.get("dupeAlertVolume").and_then(|v| v.trim().parse::<i32>().ok()).map_or(100, |v| v.clamp(0, 100));
+        play("uh_oh_2.wav", self.volume() * own / 100);
     }
 
     /// Java `StartupSound.play`.
