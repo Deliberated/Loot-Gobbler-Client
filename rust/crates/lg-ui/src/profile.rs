@@ -973,6 +973,7 @@ fn nice_to_know(ui: &mut Ui, p: &Palette, app: &App, now: i64, w: f32, gap: f32)
     ];
     for (k, (title, potential, sure, one, other, open, names)) in boxes.into_iter().enumerate() {
         let r = egui::Rect::from_min_size(pos2(top.x + k as f32 * (w + gap), top.y), vec2(w, h));
+        crate::guide::mark(ui, if k == 0 { "profile.nice.cheaters" } else { "profile.nice.dupes" }, r);
         let resp = ui.interact(r, ui.scope_id().with(("nice", k)), Sense::click());
         let lit = open.is_some() && resp.hovered();
         let painter = ui.painter();

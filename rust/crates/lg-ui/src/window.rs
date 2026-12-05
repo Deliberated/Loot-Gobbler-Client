@@ -14,6 +14,8 @@ pub struct DupeAlert {
     pub modifiers: Vec<String>,
     /// How many visits of it in a row have them, this one included.
     pub in_a_row: usize,
+    /// A test (the What's New tour's): with the loudness slider, over the window without blocking it.
+    pub test: bool,
 }
 
 /// What a view asks the app to do (the views only read the records and the settings).
@@ -393,6 +395,17 @@ impl Window {
     }
 
     pub fn open(&mut self, spec: &str) {
+        // a test of the duplicated dungeon alert over the page shown (and its sound)
+        if spec == "Alert:dupe-test" {
+            self.dupe_alert = Some(DupeAlert {
+                dungeon: "Lost Halls".into(),
+                modifiers: vec!["FEEBLEMINIONS_2".into(), "FEEBLEBOSS_3".into()],
+                in_a_row: 3,
+                test: true,
+            });
+            self.asks.push(Ask::Play("dupe:alert".into()));
+            return;
+        }
         let (tab, page) = spec.split_once(':').map_or((spec, ""), |(t, p)| (t, p));
         self.shell.selected = tab.to_string();
         match (tab, page) {
@@ -606,7 +619,10 @@ impl Window {
         let level = if a.in_a_row >= 3 { lg_app::suspects::Level::Sure } else { lg_app::suspects::Level::Potential };
         let mut close = false;
         let mut show = false;
-        let modal = egui::Modal::new(egui::Id::unique("dupe-alert")).frame(egui::Frame::NONE).show(ctx, |ui| {
+        let test = a.test;
+        let vol = self.props.get("dupeAlertVolume").and_then(|v| v.trim().parse::<i32>().ok()).unwrap_or(100).clamp(0, 100);
+        let mut set_vol: Option<i32> = None;
+        let draw = |ui: &mut egui::Ui| {
             // the look of the guide's cards: paper, a gold edge, a soft shadow
             use crate::jtext;
             use egui::{Align2, Stroke, StrokeKind, pos2, vec2};
@@ -628,7 +644,11 @@ impl Window {
             let buttons_w = crate::guide::button_w(&painter, "SHOW DUPES") + 8.0 + crate::guide::button_w(&painter, "OK");
             let w = (pad_x + 64.0 + gap + text_w).max(pad_x + buttons_w) + pad_x;
             let body_h = (nh + 2.0 * lh + 8.0 + effects.len() as f32 * mh).max(64.0);
-            let h = pad_y + th + 10.0 + body_h + 14.0 + 34.0 + pad_y;
+            // a test: the loudness slider and where to find it later
+            let hint = "You can change it later in Settings > Sound & Pings.";
+            let test_h = if test { 14.0 + 30.0 + mh } else { 0.0 };
+            let w = w.max(pad_x + jtext::width(&painter, hint, &mf) + pad_x);
+            let h = pad_y + th + 10.0 + body_h + test_h + 14.0 + 34.0 + pad_y;
             let (r, _) = ui.allocate_exact_size(vec2(w, h), egui::Sense::click());
             painter.rect_filled(r.translate(vec2(4.0, 6.0)), 7.0, egui::Color32::from_black_alpha(90));
             painter.rect_filled(r, 7.0, p.paper);
@@ -654,22 +674,60 @@ impl Window {
                 jtext::draw(&painter, pos2(tx, ty), Align2::LEFT_TOP, e, &mf, crate::battles::MODIFIER_GREEN);
                 ty += mh;
             }
+            crate::guide::mark(ui, "dupe.alert", r);
+            if test {
+                let cy = r.top() + pad_y + th + 10.0 + body_h + 14.0 + 15.0;
+                let lr = jtext::draw(&painter, pos2(x, cy), Align2::LEFT_CENTER, "Loudness", &f, p.ink);
+                let sx = lr.right() + 12.0;
+                let sw = r.right() - pad_x - sx;
+                let zone = egui::Rect::from_min_size(pos2(sx, cy - 15.0), vec2(sw, 30.0));
+                let resp = ui.interact(zone, ui.scope_id().with("dupe-alert-loudness"), egui::Sense::click_and_drag());
+                let (from, to) = (sx + 15.0, sx + sw - 15.0);
+                let at = |q: egui::Pos2| ((q.x - from) / (to - from)).clamp(0.0, 1.0);
+                // while dragged the knob follows the pointer; let go (or a click): saved and heard
+                let shown = match resp.interact_pointer_pos() {
+                    Some(q) if resp.dragged() => at(q),
+                    _ => vol as f32 / 100.0,
+                };
+                crate::settings::slider(&painter, &p, sx, cy, sw, shown);
+                if (resp.clicked() || resp.drag_stopped())
+                    && let Some(q) = resp.interact_pointer_pos()
+                {
+                    set_vol = Some((at(q) * 100.0).round() as i32);
+                }
+                jtext::draw(&painter, pos2(x, cy + 15.0), Align2::LEFT_TOP, hint, &mf, crate::theme::fixed::MUTED);
+            }
             let by = r.bottom() - pad_y - 34.0;
             let ow = crate::guide::button_w(&painter, "OK");
             let sw = crate::guide::button_w(&painter, "SHOW DUPES");
             let ok = egui::Rect::from_min_size(pos2(r.right() - pad_x - ow, by), vec2(ow, 34.0));
             let sr = egui::Rect::from_min_size(pos2(ok.left() - 8.0 - sw, by), vec2(sw, 34.0));
-            if crate::guide::button(ui, &p, sr, "SHOW DUPES", false, true) {
+            if !test && crate::guide::button(ui, &p, sr, "SHOW DUPES", false, true) {
                 show = true;
             }
+            crate::guide::mark(ui, "dupe.alert.ok", ok);
             if crate::guide::button(ui, &p, ok, "OK", true, true) {
                 close = true;
             }
-        });
+        };
+        // the real one asks first; a test stays beside the tour's card
+        let closed = if test {
+            egui::Area::new(egui::Id::unique("dupe-alert-test"))
+                .order(egui::Order::Middle)
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .show(ctx, draw);
+            false
+        } else {
+            egui::Modal::new(egui::Id::unique("dupe-alert")).frame(egui::Frame::NONE).show(ctx, draw).should_close()
+        };
+        if let Some(v) = set_vol {
+            self.asks.push(Ask::Set("dupeAlertVolume".into(), v.to_string()));
+            self.asks.push(Ask::Play("dupe:alert".into()));
+        }
         if show {
             self.open("Battles:dupes");
         }
-        if close || show || modal.should_close() {
+        if close || show || closed {
             self.dupe_alert = None;
         }
     }
@@ -1016,6 +1074,10 @@ impl Window {
         let mut out = self.guide.show(ui.ctx(), &self.palette, &seen, &mut self.asks);
         self.flash_tab(ui, app, now);
         let tour = self.tour.show(ui.ctx(), &self.palette, &self.props, &mut self.asks);
+        // the tour's test alert goes with the tour
+        if self.dupe_alert.as_ref().is_some_and(|a| a.test) && !self.tour.running() {
+            self.dupe_alert = None;
+        }
         out.open.extend(tour.open);
         for spec in &out.open {
             match spec.strip_prefix("tab:") {

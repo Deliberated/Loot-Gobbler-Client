@@ -164,6 +164,7 @@ Off: show only what you click.",
         // the boss damage and the run history beside it
         let (main, _) = widgets::side_split(ui, c.p, c.props, "dps", below, 400.0, 220.0, 200.0, None);
         let side = Rect::from_min_max(pos2(main.right() + 10.0, below.top()), pos2(below.right() - 8.0, below.bottom()));
+        crate::guide::mark(ui, "dps.history", side);
         let icons = &mut *c.icons;
         let data = app.world.data();
         let mut toggle: Option<String> = None;

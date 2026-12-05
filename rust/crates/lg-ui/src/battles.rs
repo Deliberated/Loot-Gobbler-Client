@@ -263,6 +263,7 @@ impl BattlesView {
         let reveal = std::mem::take(&mut self.reveal);
         let dupes = crate::suspects::dupes(ui.ctx(), c.app);
         let icons = &mut *c.icons;
+        crate::guide::mark(ui, "battles.dungeons", main);
         widgets::section(
             ui,
             &p,

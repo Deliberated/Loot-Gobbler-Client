@@ -487,8 +487,12 @@ impl Gui {
             {
                 lg_app::applog::line("dupes", &format!("{} entered with the modifiers of the {} before", v.dungeon, d.in_a_row - 1));
                 s.dupe_alert();
-                self.window.dupe_alert =
-                    Some(lg_ui::window::DupeAlert { dungeon: v.dungeon.clone(), modifiers: v.modifiers.clone(), in_a_row: d.in_a_row });
+                self.window.dupe_alert = Some(lg_ui::window::DupeAlert {
+                    dungeon: v.dungeon.clone(),
+                    modifiers: v.modifiers.clone(),
+                    in_a_row: d.in_a_row,
+                    test: false,
+                });
             }
         }
         let saves = self.app.amulet_saves.count();

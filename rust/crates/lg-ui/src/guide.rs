@@ -1080,6 +1080,55 @@ Fame bonuses can join the route too. Click Fame Bonuses.",
                 Vec::new(),
             ),
         ],
+    }, Tour {
+        id: "v0.1.3",
+        steps: vec![
+            step(
+                "Cheaters",
+                "New on your Overview: Nice to know. The players caught cheating in your dungeons this week: orange the potential cheaters, red the cheaters. Hover it for their names.
+
+Click it to see who they are.",
+                Some("Profile"),
+                vec!["profile.nice.cheaters"],
+                vec!["profile.nice.cheaters"],
+            ),
+            step(
+                "Your runs with them",
+                "With Show cheaters on, every run with one of them in its boss fights is tagged, the others greyed out.
+
+How many more are above or below shows at the edges: click it to scroll there.",
+                Some("Battles:cheaters"),
+                vec!["dps.history"],
+                Vec::new(),
+            ),
+            step(
+                "Duped dungeons",
+                "Dungeons opened with a copied key have the same modifiers each time. The ones you did this week: lavender the potential dupes, purple the dupes.
+
+Click it.",
+                Some("Profile"),
+                vec!["profile.nice.dupes"],
+                vec!["profile.nice.dupes"],
+            ),
+            step(
+                "Your duped dungeons",
+                "With Show dupes on, the dungeons that don't look duped are greyed out. Click a dungeon: its modifiers stand beside its name.",
+                Some("Battles:dupes"),
+                vec!["battles.dungeons"],
+                Vec::new(),
+            ),
+            step(
+                "Oh ooh!",
+                "When you enter a dungeon with the modifiers of your last visit of it, this alert pops up with its sound.
+
+Set how loud it is here. You can change it later in Settings > Sound & Pings.
+
+Click OK.",
+                Some("Alert:dupe-test"),
+                vec!["dupe.alert"],
+                vec!["dupe.alert.ok"],
+            ),
+        ],
     }]
 }
 

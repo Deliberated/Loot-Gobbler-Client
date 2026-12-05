@@ -792,6 +792,7 @@ fn main() {
                 dungeon: "Lost Halls".into(),
                 modifiers: vec!["FEEBLEMINIONS_2".into(), "FEEBLEBOSS_3".into(), "|S".into()],
                 in_a_row: 3,
+                test: false,
             });
         }
         match tab.strip_prefix("Battles:run:").and_then(|t| t.parse::<i64>().ok()) {
