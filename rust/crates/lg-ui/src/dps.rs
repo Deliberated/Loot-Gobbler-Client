@@ -386,13 +386,26 @@ Off: show only what you click.",
                         const STEP: f32 = 21.0;
                         let first = if up { view.top() + 16.0 } else { view.bottom() - 16.0 };
                         let ys: Vec<f32> = (0..labels.len()).map(|i| first + i as f32 * if up { STEP } else { -STEP }).collect();
-                        let widest = labels.iter().map(|l| crate::widgets::tag_width(&painter, &l.0)).fold(0.0, f32::max);
-                        let (y0, y1) = (ys.iter().copied().fold(f32::MAX, f32::min), ys.iter().copied().fold(f32::MIN, f32::max));
-                        let shadow = Rect::from_min_max(
-                            pos2(view.center().x - widest / 2.0, y0 - 12.0),
-                            pos2(view.center().x + widest / 2.0, y1 + 12.0),
-                        );
-                        painter.rect_filled(shadow.expand(4.0), 6.0, Color32::from_black_alpha(170));
+                        // one shadow hugging each label: a band per label as wide as it, the bands meeting halfway
+                        // between them; rounded where a band stands out past its neighbour
+                        let pad = 4.0;
+                        let half = (jtext::height(&painter, &text(16.0)) + 2.0) / 2.0 + pad;
+                        let mut bands: Vec<(f32, f32)> =
+                            labels.iter().zip(&ys).map(|(l, y)| (*y, crate::widgets::tag_width(&painter, &l.0) + 2.0 * pad)).collect();
+                        bands.sort_by(|a, b| a.0.total_cmp(&b.0));
+                        let shade = Color32::from_black_alpha(170);
+                        for (i, (y, w)) in bands.iter().enumerate() {
+                            let top = if i == 0 { y - half } else { (bands[i - 1].0 + y) / 2.0 };
+                            let bottom = if i + 1 == bands.len() { y + half } else { (y + bands[i + 1].0) / 2.0 };
+                            let wider_than = |j: Option<&(f32, f32)>| j.is_none_or(|o| *w > o.1 + 0.5);
+                            let (up_r, down_r) = (
+                                if wider_than(i.checked_sub(1).and_then(|j| bands.get(j))) { 6 } else { 0 },
+                                if wider_than(bands.get(i + 1)) { 6 } else { 0 },
+                            );
+                            let corners = egui::CornerRadius { nw: up_r, ne: up_r, sw: down_r, se: down_r };
+                            let r = Rect::from_min_max(pos2(view.center().x - w / 2.0, top), pos2(view.center().x + w / 2.0, bottom));
+                            painter.rect_filled(r, corners, shade);
+                        }
                         for ((t, colour, next, sure), cy) in labels.into_iter().zip(ys) {
                             let tw = crate::widgets::tag_width(&painter, &t);
                             let tr = crate::widgets::tag(&painter, pos2(view.center().x - tw / 2.0, cy), &t, colour);
