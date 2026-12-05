@@ -194,8 +194,8 @@ pub fn graph(
             .collect();
         of_mission.insert(k.clone(), ids);
     }
-    // a mission's dungeons where one of them counts elsewhere too (a difficulty beside it, a fame bonus): each a block of
-    // its own, so the lines leave from the one that counts
+    // a mission's dungeons where one of them counts elsewhere too (a difficulty beside it, a fame bonus): split by
+    // where they count (the ones counting for the same, together), so the lines leave from the ones that count
     let bonus_dungeons: Vec<String> = bonuses.iter().flat_map(|(_, l)| l.iter().map(|d| plain(d))).collect();
     let range_at: Vec<(usize, f64, f64)> = g
         .nodes
@@ -212,9 +212,23 @@ pub fn graph(
     for n in old {
         match &n.bundle {
             Bundle::All(v) if v.len() > 1 && v.iter().any(|(d, _)| shared(d, n.level)) => {
-                let mut ids = Vec::new();
+                // where a dungeon counts: the bonuses whose sets have it, the difficulties beside it it fits
+                let counts = |d: &str| -> (Vec<usize>, Vec<usize>) {
+                    let b = (0..bonuses.len()).filter(|&i| bonuses[i].1.iter().any(|x| plain(x) == plain(d))).collect();
+                    let r = (0..range_at.len()).filter(|&i| range_at[i].0 == n.level && fits(d, range_at[i].1, range_at[i].2)).collect();
+                    (b, r)
+                };
+                let mut groups: Vec<((Vec<usize>, Vec<usize>), Vec<(String, i32)>)> = Vec::new();
                 for x in v {
-                    g.nodes.push(Node { bundle: Bundle::All(vec![x.clone()]), ..n.clone() });
+                    let k = counts(&x.0);
+                    match groups.iter_mut().find(|g| g.0 == k) {
+                        Some(g) => g.1.push(x.clone()),
+                        None => groups.push((k, vec![x.clone()])),
+                    }
+                }
+                let mut ids = Vec::new();
+                for (_, part) in groups {
+                    g.nodes.push(Node { bundle: Bundle::All(part), ..n.clone() });
                     ids.push(g.nodes.len() - 1);
                 }
                 remap.push(ids);
@@ -554,6 +568,18 @@ mod tests {
         assert_eq!(g.either, vec![(own, "Spectral Penitentiary".to_string())]);
         let without = graph(&frostbound(), &goals, &difficulty(), &pool, &picks, &[], 0);
         assert_eq!(g.runs(), without.runs() + 1, "the Hive's run added, the Spectral's counted once");
+    }
+
+    #[test]
+    fn a_missions_dungeons_counting_for_the_same_bonus_stay_together() {
+        // Nightmares' two dungeons both in the bonus: one block, leading to the mission and counting for the bonus
+        let goals = vec!["59:5".to_string()];
+        let bonus = vec![("Both".to_string(), vec!["Abyss of Demons".to_string(), "Puppet Master's Theatre".to_string()])];
+        let g = graph(&frostbound(), &goals, &difficulty(), &[], &HashMap::new(), &bonus, 0);
+        let night: Vec<usize> = (0..g.nodes.len()).filter(|&i| g.nodes[i].mission == "59:5").collect();
+        assert_eq!(night.len(), 1, "{:?}", g.nodes);
+        assert!(g.counts_for.contains(&(night[0], "bonus:Both".into())));
+        assert!(g.to_goal.contains(&(night[0], "59:5".into())));
     }
 
     #[test]
