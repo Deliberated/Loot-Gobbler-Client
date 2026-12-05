@@ -39,10 +39,17 @@ pub fn cheaters(ctx: &egui::Context, app: &App) -> Cheaters {
     c
 }
 
-/// A level's tag: its words and colour ("POT. DUPE" or "POTENTIAL CHEATER" lavender, "DUPE" purple).
+/// The colours of the potential and the sure ones: cheaters orange and red, dupes lavender and purple.
+pub fn colours(what: &str) -> (egui::Color32, egui::Color32) {
+    use crate::widgets::tag_colour::{LAVENDER, ORANGE, PURPLE, RED};
+    if what == "CHEATER" { (ORANGE, RED) } else { (LAVENDER, PURPLE) }
+}
+
+/// A level's tag: its words and colour ("POT. DUPE" or "POTENTIAL CHEATER", "DUPE" or "CHEATER").
 pub fn tag_of(level: Level, what: &str) -> (String, egui::Color32) {
+    let (potential, sure) = colours(what);
     match level {
-        Level::Potential => (format!("{} {what}", if what == "DUPE" { "POT." } else { "POTENTIAL" }), crate::widgets::tag_colour::LAVENDER),
-        Level::Sure => (what.to_string(), crate::widgets::tag_colour::PURPLE),
+        Level::Potential => (format!("{} {what}", if what == "DUPE" { "POT." } else { "POTENTIAL" }), potential),
+        Level::Sure => (what.to_string(), sure),
     }
 }

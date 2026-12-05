@@ -925,7 +925,7 @@ fn portal(painter: &egui::Painter, m: &Member, at: Rect, count_f: &egui::FontId,
 const SUGGESTIONS: usize = 4;
 
 /// "Nice to know": the cheaters seen in the last week and the dungeons that looked duped in it, each a bar of the
-/// potential ones (lavender) and the sure ones (purple); hovered, who and which. A click shows them under Battles.
+/// potential ones and the sure ones (cheaters orange and red, dupes lavender and purple); hovered, who and which. A click shows them under Battles.
 fn nice_to_know(ui: &mut Ui, p: &Palette, app: &App, now: i64, w: f32, gap: f32) {
     use lg_app::suspects::{Level, WEEK_MS, counts};
     let since = now - WEEK_MS;
@@ -989,9 +989,9 @@ fn nice_to_know(ui: &mut Ui, p: &Palette, app: &App, now: i64, w: f32, gap: f32)
         let bar = egui::Rect::from_min_max(pos2(r.left() + 14.0, r.bottom() - 22.0), pos2(r.right() - 14.0, r.bottom() - 10.0));
         painter.rect_filled(bar, 3.0, Color32::from_black_alpha(70));
         let total = potential + sure;
+        let (lav, pur) = crate::suspects::colours(if k == 0 { "CHEATER" } else { "DUPE" });
         if total > 0 {
             let split = bar.left() + bar.width() * potential as f32 / total as f32;
-            let (lav, pur) = (crate::widgets::tag_colour::LAVENDER, crate::widgets::tag_colour::PURPLE);
             if potential > 0 {
                 painter.rect_filled(egui::Rect::from_min_max(bar.min, pos2(split, bar.bottom())), 3.0, lav);
             }
@@ -1002,7 +1002,7 @@ fn nice_to_know(ui: &mut Ui, p: &Palette, app: &App, now: i64, w: f32, gap: f32)
         // the counts at the right of the title, each in its colour
         let f = text(16.0);
         let mut x = r.right() - 14.0;
-        for (n, c) in [(sure, crate::widgets::tag_colour::PURPLE), (potential, crate::widgets::tag_colour::LAVENDER)] {
+        for (n, c) in [(sure, pur), (potential, lav)] {
             let t = crate::jtext::draw_bold(painter, pos2(x, r.top() + 12.0), egui::Align2::RIGHT_TOP, &n.to_string(), &f, c);
             x = t.left() - 10.0;
         }

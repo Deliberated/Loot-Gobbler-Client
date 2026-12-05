@@ -1306,6 +1306,10 @@ pub mod tag_colour {
     pub const LAVENDER: Color32 = Color32::from_rgb(0xCD, 0xB4, 0xFF);
     /// Cheater, dupe.
     pub const PURPLE: Color32 = Color32::from_rgb(0x9A, 0x4D, 0xE0);
+    /// A potential cheater.
+    pub const ORANGE: Color32 = Color32::from_rgb(0xFF, 0x9A, 0x3C);
+    /// A cheater.
+    pub const RED: Color32 = Color32::from_rgb(0xFF, 0x4A, 0x4A);
     pub const DIED: Color32 = Color32::from_rgb(0xD8, 0x46, 0x3F);
     pub const OBSERVED: Color32 = Color32::from_rgb(0xC4, 0xC9, 0xD0);
     pub const SNIFFED: Color32 = Color32::from_rgb(0xE8, 0xC5, 0x52);

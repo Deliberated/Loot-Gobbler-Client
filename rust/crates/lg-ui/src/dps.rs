@@ -357,12 +357,12 @@ Off: show only what you click.",
                     }
                     // per side: the potential cheaters' count at the edge, the cheaters' just inside it (each only with
                     // some there); a click scrolls to the nearest of its kind
-                    let purple = crate::widgets::tag_colour::PURPLE;
+                    let (orange, red) = crate::suspects::colours("CHEATER");
                     for up in [true, false] {
                         let out_of_view = |sure: bool| -> Vec<f32> {
                             marks
                                 .iter()
-                                .filter(|m| (m.1 == purple) == sure)
+                                .filter(|m| (m.1 == red) == sure)
                                 .map(|m| m.0)
                                 .filter(|my| if up { my + rh / 2.0 < off } else { my + rh / 2.0 > off + view.height() })
                                 .collect()
@@ -373,9 +373,9 @@ Off: show only what you click.",
                             let Some(next) = (if up { list.last() } else { list.first() }).copied() else { continue };
                             let side = if up { "ABOVE" } else { "BELOW" };
                             let (t, colour) = if sure {
-                                (format!("{} CHEATER{} {side}", list.len(), if list.len() == 1 { "" } else { "S" }), purple)
+                                (format!("{} CHEATER{} {side}", list.len(), if list.len() == 1 { "" } else { "S" }), red)
                             } else {
-                                (format!("{} MORE {side}", list.len()), crate::widgets::tag_colour::LAVENDER)
+                                (format!("{} MORE {side}", list.len()), orange)
                             };
                             let tw = crate::widgets::tag_width(&painter, &t);
                             let at = pos2(view.center().x - tw / 2.0, cy);
