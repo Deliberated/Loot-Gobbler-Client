@@ -526,9 +526,7 @@ fn tile(
     let portal = data.dungeons.portal_by_name.get(&v.dungeon).copied().unwrap_or(-1);
     // where you died, the portal darkened (its pixels only: the tint leaves the transparent ones as they are)
     let tint = if v.died_at >= 0 { Color32::from_gray(85) } else { Color32::WHITE };
-    if let Some(t) = icons.fitted(ui.ctx(), data, portal, 64, ICON as u32) {
-        painter.image(t.id(), Rect::from_min_size(pos2(x, y), vec2(ICON, ICON)), uv(), tint);
-    }
+    icons.draw_portal(ui.ctx(), painter, data, portal, Rect::from_min_size(pos2(x, y), vec2(ICON, ICON)), tint);
     // the rank and how long, then the potions
     let mx = x + ICON + 10.0;
     let run = dungeon_visits::run_of(v, &app.dps_history);
@@ -856,14 +854,8 @@ fn detail(ui: &mut Ui, c: &mut Ctx, v: &Visit, current: bool, side: Rect) -> Opt
                     }
                 }
                 let h = th.max(64.0).max(btn_h).max(mods_h);
-                if let Some(t) = icons.fitted(ui.ctx(), data, portal, 64, 64) {
-                    painter.image(
-                        t.id(),
-                        Rect::from_min_size(pos2(r.left(), r.top() + ((h - 64.0) / 2.0).floor()), vec2(64.0, 64.0)),
-                        uv(),
-                        Color32::WHITE,
-                    );
-                }
+                let room = Rect::from_min_size(pos2(r.left(), r.top() + ((h - 64.0) / 2.0).floor()), vec2(64.0, 64.0));
+                icons.draw_portal(ui.ctx(), &painter, data, portal, room, Color32::WHITE);
                 let mut ty = r.top() + ((h - th) / 2.0).floor();
                 for (t, font, color) in &lines {
                     let lr = jtext::draw(&painter, pos2(r.left() + 64.0 + 14.0, ty), Align2::LEFT_TOP, t, font, *color);

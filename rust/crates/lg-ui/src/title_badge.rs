@@ -70,11 +70,8 @@ pub fn show(ui: &mut Ui, icons: &mut Icons, app: &lg_app::App, now: i64, at: Pos
     let cy = r.center().y - 1.0;
     let mut x = r.left() + 22.0;
     let icon_r = Rect::from_min_size(pos2(x, (cy - ICON / 2.0).round()), vec2(ICON, ICON));
-    // a small portal drawn bigger than its room, as in Java
-    let k = crate::icons::portal_scale(name);
-    if let Some(t) = icons.fitted(&ctx, data, portal, 64, (ICON * k).round() as u32) {
-        painter.image(t.id(), Rect::from_center_size(icon_r.center(), icon_r.size() * k), crate::detail::uv(), Color32::WHITE);
-    }
+    // a small portal drawn bigger than its room
+    icons.draw_portal(&ctx, &painter, data, portal, icon_r, Color32::WHITE);
     x += ICON + 10.0;
     let base = (cy + asc(&f) / 2.0).round();
     let t = jtext::draw(&painter, pos2(x, base - asc(&f)), Align2::LEFT_TOP, "Duration: ", &f, TEXT);

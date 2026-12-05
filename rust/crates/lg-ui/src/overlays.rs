@@ -287,11 +287,8 @@ pub fn badge(painter: &Painter, ctx: &egui::Context, icons: &mut Icons, data: &G
         let top = (cy - h / 2.0).floor();
         match part {
             Part::Portal => {
-                let k = crate::icons::portal_scale(b.dungeon);
-                if let Some(t) = icons.fitted(ctx, data, portal, 64, (BADGE_ICON * k).round() as u32) {
-                    let room = Rect::from_min_size(pos2(x, top), vec2(BADGE_ICON, BADGE_ICON));
-                    painter.image(t.id(), Rect::from_center_size(room.center(), room.size() * k), crate::detail::uv(), Color32::WHITE);
-                }
+                let room = Rect::from_min_size(pos2(x, top), vec2(BADGE_ICON, BADGE_ICON));
+                icons.draw_portal(ctx, painter, data, portal, room, Color32::WHITE);
             }
             Part::Sep => {
                 painter.rect_filled(

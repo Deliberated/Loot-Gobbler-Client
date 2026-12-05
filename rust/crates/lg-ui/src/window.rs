@@ -605,7 +605,7 @@ impl Window {
         let p = self.palette;
         let data = app.world.data();
         let portal = data.dungeons.portal_by_name.get(&a.dungeon).copied().unwrap_or(-1);
-        let icon = self.icons.fitted(ctx, data, portal, 64, 64);
+        let icon = self.icons.portal(ctx, data, portal, 64.0);
         let effects: Vec<String> = a
             .modifiers
             .iter()
@@ -657,8 +657,14 @@ impl Window {
             let mut y = r.top() + pad_y;
             jtext::draw(&painter, pos2(x, y), Align2::LEFT_TOP, title, &tf, p.gold);
             y += th + 10.0;
-            if let Some(t) = &icon {
-                painter.image(t.id(), egui::Rect::from_min_size(pos2(x, y), vec2(64.0, 64.0)), crate::detail::uv(), egui::Color32::WHITE);
+            if let Some((t, k)) = &icon {
+                let room = egui::Rect::from_min_size(pos2(x, y), vec2(64.0, 64.0));
+                painter.image(
+                    t.id(),
+                    egui::Rect::from_center_size(room.center(), room.size() * *k),
+                    crate::detail::uv(),
+                    egui::Color32::WHITE,
+                );
             }
             let tx = x + 64.0 + gap;
             let name = jtext::draw(&painter, pos2(tx, y), Align2::LEFT_TOP, &a.dungeon, &nf, p.ink);

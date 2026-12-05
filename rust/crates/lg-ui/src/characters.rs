@@ -1353,7 +1353,7 @@ pub(crate) fn visit_marks(app: &lg_app::App, icons: &mut Icons, ctx: &egui::Cont
     let data = app.world.data();
     v.iter()
         .map(|x| charts::Mark {
-            icon: data.dungeons.portal_by_name.get(&x.dungeon).and_then(|id| icons.object(ctx, data, *id, 18)),
+            icon: data.dungeons.portal_by_name.get(&x.dungeon).and_then(|id| icons.fitted(ctx, data, *id, 64, 18)),
             start: x.start,
             end: x.start + x.duration_ms,
         })

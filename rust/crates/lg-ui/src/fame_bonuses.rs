@@ -558,9 +558,9 @@ fn bar(
             let grey = |c: Color32| if solved { c.gamma_multiply(0.4) } else { c };
             // the portal, the difficulty below it, the name below that
             let ic = pos2(tr.center().x, tr.top() + 6.0 + PORTAL / 2.0);
-            if let Some(t) = portal_id(data, name).and_then(|id| icons.object(ui.ctx(), data, id, PORTAL as u32)) {
-                let ir = Rect::from_center_size(ic, vec2(PORTAL, PORTAL) * crate::icons::portal_scale(name));
-                painter.image(t.id(), ir, crate::detail::uv(), if solved { Color32::from_gray(80) } else { Color32::WHITE });
+            if let Some(id) = portal_id(data, name) {
+                let tint = if solved { Color32::from_gray(80) } else { Color32::WHITE };
+                icons.draw_portal(ui.ctx(), &painter, data, id, Rect::from_center_size(ic, vec2(PORTAL, PORTAL)), tint);
             }
             let dr = Rect::from_center_size(pos2(tr.center().x, tr.top() + 6.0 + PORTAL + 12.0), vec2(30.0, 14.0));
             painter.rect_stroke(dr, 3.0, Stroke::new(1.0, grey(p.gold.gamma_multiply(0.9))), StrokeKind::Inside);

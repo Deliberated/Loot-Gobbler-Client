@@ -160,8 +160,8 @@ fn portal_at(
     size: f32,
     tint: Color32,
 ) {
-    if let Some(t) = crate::fame_bonuses::portal_id(data, name).and_then(|id| icons.object(ui.ctx(), data, id, size as u32)) {
-        painter.image(t.id(), Rect::from_center_size(c, vec2(size, size) * crate::icons::portal_scale(name)), crate::detail::uv(), tint);
+    if let Some(id) = crate::fame_bonuses::portal_id(data, name) {
+        icons.draw_portal(ui.ctx(), painter, data, id, Rect::from_center_size(c, vec2(size, size)), tint);
     }
 }
 
@@ -409,11 +409,9 @@ fn stack_panel(ui: &Ui, p: &Palette, data: &lg_gamedata::GameData, icons: &mut I
             let under = t > 0.99 && resp.hovered();
             let mag = aui.ctx().animate_value_with_time(id.with(("mag", k)), if under { 1.2 } else { 1.0 }, 0.08);
             let icon_c = pos2(cell.center().x, cell.top() + CELL / 2.0);
-            if let Some(tex) =
-                crate::fame_bonuses::portal_id(data, &en.name).and_then(|pid| icons.object(aui.ctx(), data, pid, ICON as u32))
-            {
-                let size = ICON * (0.6 + 0.4 * e) * mag * crate::icons::portal_scale(&en.name);
-                painter.image(tex.id(), Rect::from_center_size(icon_c, vec2(size, size)), crate::detail::uv(), Color32::WHITE);
+            if let Some(pid) = crate::fame_bonuses::portal_id(data, &en.name) {
+                let size = ICON * (0.6 + 0.4 * e) * mag;
+                icons.draw_portal(aui.ctx(), &painter, data, pid, Rect::from_center_size(icon_c, vec2(size, size)), Color32::WHITE);
             }
             if en.taken {
                 // the one taken: gold underneath

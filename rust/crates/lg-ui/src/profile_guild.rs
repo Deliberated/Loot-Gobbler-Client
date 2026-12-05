@@ -711,9 +711,8 @@ pub fn guild_card(
     match &q_lines {
         Some((a, b, complete, portal)) => {
             let cx = qx + q_w / 2.0;
-            if let Some(t) = icons.object(ui.ctx(), app.world.data(), *portal, 80) {
-                painter.image(t.id(), Rect::from_min_size(pos2(cx - 40.0, qy), vec2(80.0, 80.0)), uv(), Color32::WHITE);
-            }
+            let room = Rect::from_min_size(pos2(cx - 40.0, qy), vec2(80.0, 80.0));
+            icons.draw_portal(ui.ctx(), &painter, app.world.data(), *portal, room, Color32::WHITE);
             jtext::draw(&painter, pos2(cx, qy + 86.0), Align2::CENTER_TOP, a, &f, p.ink);
             jtext::draw(&painter, pos2(cx, qy + 86.0 + fh), Align2::CENTER_TOP, b, &f20, if *complete { fixed::GREEN } else { p.gold });
         }

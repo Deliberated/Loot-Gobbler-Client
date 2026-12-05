@@ -1362,11 +1362,8 @@ fn mock_portal(
     size: f32,
     tint: egui::Color32,
 ) {
-    if let Some(id) = data.dungeons.portal_by_name.get(name)
-        && let Some(t) = icons.object(ctx, data, *id, size as u32)
-    {
-        let r = egui::Rect::from_center_size(c, egui::vec2(size, size) * lg_ui::icons::portal_scale(name));
-        painter.image(t.id(), r, lg_ui::detail::uv(), tint);
+    if let Some(id) = data.dungeons.portal_by_name.get(name) {
+        icons.draw_portal(ctx, painter, data, *id, egui::Rect::from_center_size(c, egui::vec2(size, size)), tint);
     }
 }
 

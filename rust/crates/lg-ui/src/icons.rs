@@ -10,6 +10,8 @@ pub struct Icons {
     sprites: Sprites,
     cache: HashMap<(i32, u32), Option<TextureHandle>>,
     skins: HashMap<String, TextureHandle>,
+    /// [`Icons::portal_boost`] per portal.
+    boosts: HashMap<i32, f32>,
     /// Keys made before that came out empty.
     missing: std::collections::HashSet<String>,
 }
@@ -639,7 +641,13 @@ impl Icons {
     }
 
     pub fn new(assets: &std::path::Path) -> Icons {
-        Icons { sprites: Sprites::new(assets), cache: HashMap::new(), skins: HashMap::new(), missing: Default::default() }
+        Icons {
+            sprites: Sprites::new(assets),
+            cache: HashMap::new(),
+            skins: HashMap::new(),
+            boosts: HashMap::new(),
+            missing: Default::default(),
+        }
     }
 
     /// An object's outlined icon at a size (Java `CharactersView.sprite`), None without a sprite.
@@ -662,6 +670,47 @@ impl Icons {
         Some(tex)
     }
 
+    /// How much bigger than its room a portal is drawn so it looks as big as the others: a sprite whose pixels fill
+    /// little of its trimmed square (sparse, flat or thin) grows, up to 1.35x; 1 for the usual ones.
+    pub fn portal_boost(&mut self, data: &GameData, id: i32) -> f32 {
+        if let Some(k) = self.boosts.get(&id) {
+            return *k;
+        }
+        let k = self.sprites.object(data, id).map_or(1.0, |im| {
+            let Some((_, _, w, h)) = opaque_bounds(&im, 30) else { return 1.0 };
+            let opaque = im.rgba.chunks(4).filter(|p| p[3] >= 30).count() as f32;
+            // the side of a square as full as its pixels, against the trimmed square's side
+            let fill = opaque.sqrt() / w.max(h) as f32;
+            if fill < 0.8 { (0.85 / fill).min(1.35) } else { 1.0 }
+        });
+        self.boosts.insert(id, k);
+        k
+    }
+
+    /// A dungeon's portal for a `size` room: cut to its visible pixels (as [`Self::fitted`]), with the
+    /// [`Self::portal_boost`] it is to be drawn bigger by, from the room's centre.
+    pub fn portal(&mut self, ctx: &egui::Context, data: &GameData, id: i32, size: f32) -> Option<(TextureHandle, f32)> {
+        let k = self.portal_boost(data, id);
+        let t = self.fitted(ctx, data, id, 64, ((size * k).round() as u32).max(1))?;
+        Some((t, k))
+    }
+
+    /// [`Self::portal`] drawn into its room.
+    pub fn draw_portal(
+        &mut self,
+        ctx: &egui::Context,
+        painter: &egui::Painter,
+        data: &GameData,
+        id: i32,
+        room: egui::Rect,
+        tint: egui::Color32,
+    ) {
+        if let Some((t, k)) = self.portal(ctx, data, id, room.width()) {
+            let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+            painter.image(t.id(), egui::Rect::from_center_size(room.center(), room.size() * k), uv, tint);
+        }
+    }
+
     /// A sprite sheet's picture (`sheet`, `index`) as an outlined icon of `size`, as [`Self::object`] makes one (for
     /// an object's other texture, e.g. the seasonal vault chest).
     pub fn sprite(&mut self, ctx: &egui::Context, sheet: &str, index: i32, size: u32) -> Option<TextureHandle> {
@@ -679,12 +728,4 @@ impl Icons {
         self.skins.insert(key, tex.clone());
         Some(tex)
     }
-}
-
-/// Java `ProfileView.SMALL_PORTALS`: dungeons whose portal sprite is small, drawn this much bigger than their room
-/// (from its centre) so they look like the others.
-pub fn portal_scale(dungeon: &str) -> f32 {
-    const SMALL: [&str; 6] =
-        ["Plagued Nest", "Fungal Cavern", "Kogbold Steamworks", "Advanced Kogbold Steamworks", "Hidden Interregnum", "Stromwell's Rift II"];
-    if SMALL.contains(&dungeon) { 1.35 } else { 1.0 }
 }

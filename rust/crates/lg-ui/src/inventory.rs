@@ -3627,8 +3627,8 @@ fn key_details(ui: &Ui, p: &Palette, icons: &mut crate::icons::Icons, app: &lg_a
         line(&mut y, "No dungeon known for it.", &f16, fixed::MUTED, lh16);
         return y - at.y;
     };
-    if let Some(t) = data.dungeons.portal_by_name.get(dungeon).and_then(|pid| icons.object(ui.ctx(), data, *pid, 40)) {
-        painter.image(t.id(), Rect::from_min_size(pos2(x, y), vec2(40.0, 40.0)), uv(), Color32::WHITE);
+    if let Some(pid) = data.dungeons.portal_by_name.get(dungeon) {
+        icons.draw_portal(ui.ctx(), &painter, data, *pid, Rect::from_min_size(pos2(x, y), vec2(40.0, 40.0)), Color32::WHITE);
     }
     let nm = widgets::fit(&painter, dungeon, &f18, w - 48.0);
     jtext::draw(&painter, pos2(x + 48.0, y + 2.0), Align2::LEFT_TOP, &nm, &f18, p.gold);
