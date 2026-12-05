@@ -645,14 +645,8 @@ fn tile(
     }
     let not_done = !current && v.died_at < 0 && dungeon_visits::completed(v, &app.dps_history) == Some(false);
     if not_done {
-        rx -= 10.0;
-        let red = Color32::from_rgb(0xD8, 0x5A, 0x4A);
-        let ff = text(13.0);
-        let tw = jtext::bold_width(painter, "NOT COMPLETED", &ff) + 12.0 + 2.0;
-        let h = jtext::height(painter, &ff) + 4.0;
-        let br = Rect::from_min_size(pos2(rx - tw, name.center().y - h / 2.0), vec2(tw, h));
-        painter.rect(br, 0.0, Color32::from_black_alpha(90), Stroke::new(1.0, red), StrokeKind::Inside);
-        jtext::draw_bold(painter, br.center(), Align2::CENTER_CENTER, "NOT COMPLETED", &ff, red);
+        let tw = crate::widgets::tag_width(painter, "NOT COMPLETED");
+        let br = crate::widgets::tag(painter, pos2(rx - 10.0 - tw, name.center().y), "NOT COMPLETED", crate::widgets::tag_colour::DIED);
         widgets::tip(ui, br, ("open", v.start), "You left before its boss was killed");
     }
     // a death: the gravestone on the darkened portal, "DIED" at the bottom right
@@ -664,7 +658,7 @@ fn tile(
             painter.image(t.id(), gr, uv(), Color32::WHITE);
         }
         // at the right, where NOT COMPLETED stands otherwise (a death is never that too)
-        let tw = jtext::bold_width(painter, "DIED", &text(16.0)) + 10.0;
+        let tw = crate::widgets::tag_width(painter, "DIED");
         let br = crate::widgets::tag(painter, pos2(rx - 10.0 - tw, name.center().y), "DIED", crate::widgets::tag_colour::DIED);
         widgets::tip(ui, gr, ("died-grave", v.start), &tip);
         widgets::tip(ui, br, ("died", v.start), &tip);

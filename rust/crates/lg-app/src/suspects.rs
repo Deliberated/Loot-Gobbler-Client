@@ -6,7 +6,8 @@
 //!
 //! Cheaters: the god mode rule of the damage table (real damage dealt, 2 % or more of a boss fight of 10 s or longer,
 //! but under 100 taken). One fight proves little, so a player is a potential cheater once it held in three of the
-//! dungeons they were seen in, and a cheater once it held in five of them in a row.
+//! dungeons they were seen in. A cheater: no damage taken at all in three sniffed dungeons in a row (of those they
+//! dealt damage in); a dungeon in between where they took any breaks the row.
 
 use crate::dps_history::{Boss, PlayerRow, Run};
 use crate::dungeon_visits::Visit;
@@ -74,38 +75,58 @@ pub struct Suspect {
     pub last: i64,
 }
 
-/// Every player the rule makes a suspect of (by name, lowercase), over the runs given (any order). A run counts
-/// for a player when they were in one of its boss fights of 10 s or longer; the rule held in it when it held in any.
+/// Every player the rules make a suspect of (by name, lowercase), over the runs given (any order). A run counts
+/// for a player when they were in one of its boss fights of 10 s or longer: the god mode rule held in it when it
+/// held in any, and they took nothing in it when they took 0 in all of them (and dealt some damage).
 pub fn cheaters(runs: &[Run]) -> HashMap<String, Suspect> {
     let mut sorted: Vec<&Run> = runs.iter().filter(|r| !r.hidden && !r.guild_hall).collect();
     sorted.sort_by_key(|r| r.start);
-    // per player: the runs they counted in, oldest first (start, the rule held)
-    let mut seen: HashMap<String, Vec<(i64, bool)>> = HashMap::new();
+    // per player: the runs they counted in, oldest first
+    struct Seen {
+        start: i64,
+        god: bool,
+        taken: i64,
+        dealt: i64,
+    }
+    let mut seen: HashMap<String, Vec<Seen>> = HashMap::new();
     for r in sorted {
         let m = r.merged();
-        let mut held: HashMap<String, bool> = HashMap::new();
+        let mut here: HashMap<String, Seen> = HashMap::new();
         for b in m.bosses.iter().filter(|b| b.fight_ms >= 10_000) {
             for p in b.players.iter().filter(|p| !p.me) {
-                *held.entry(p.name.to_lowercase()).or_default() |= god_mode(b, p);
+                let s = here.entry(p.name.to_lowercase()).or_insert(Seen { start: r.start, god: false, taken: 0, dealt: 0 });
+                s.god |= god_mode(b, p);
+                s.taken += i64::from(p.taken.max(0));
+                s.dealt += i64::from(p.damage);
             }
         }
-        for (name, h) in held {
-            seen.entry(name).or_default().push((r.start, h));
+        for (name, s) in here {
+            seen.entry(name).or_default().push(s);
         }
     }
     let mut out = HashMap::new();
     for (name, list) in seen {
-        let held: Vec<i64> = list.iter().filter(|(_, h)| *h).map(|(t, _)| *t).collect();
-        if held.len() < 3 {
+        let held = list.iter().filter(|s| s.god).count();
+        // the longest row of runs without a hit taken; a run with a hit breaks it, one without damage dealt is skipped
+        let (mut row, mut best, mut last_zero) = (0, 0, 0);
+        for s in &list {
+            if s.taken > 0 {
+                row = 0;
+            } else if s.dealt > 0 {
+                row += 1;
+                best = best.max(row);
+                last_zero = s.start;
+            }
+        }
+        let level = if best >= 3 {
+            Level::Sure
+        } else if held >= 3 {
+            Level::Potential
+        } else {
             continue;
-        }
-        let (mut row, mut best) = (0, 0);
-        for (_, h) in &list {
-            row = if *h { row + 1 } else { 0 };
-            best = best.max(row);
-        }
-        let level = if best >= 5 { Level::Sure } else { Level::Potential };
-        out.insert(name, Suspect { level, last: *held.last().unwrap_or(&0) });
+        };
+        let last_god = list.iter().filter(|s| s.god).map(|s| s.start).max().unwrap_or(0);
+        out.insert(name, Suspect { level, last: last_god.max(if best >= 3 { last_zero } else { 0 }) });
     }
     out
 }
@@ -147,7 +168,7 @@ mod tests {
         assert!(dupes(&[visit("Pirate Cave", 1, &[]), visit("Pirate Cave", 2, &[])]).is_empty());
     }
 
-    fn run(start: i64, god: bool) -> Run {
+    fn run(start: i64, taken: i32) -> Run {
         let p = |name: &str, damage, taken, me| PlayerRow {
             name: name.into(),
             class_type: 0,
@@ -175,19 +196,23 @@ mod tests {
                 end_hp: 0,
                 fight_ms: 20_000,
                 fight_start: start,
-                players: vec![p("Me", 500, 300, true), p("Sus", 500, if god { 0 } else { 400 }, false)],
+                players: vec![p("Me", 500, 300, true), p("Sus", 500, taken, false)],
             }],
         }
     }
 
     #[test]
-    fn three_runs_potential_five_in_a_row_sure() {
-        let runs: Vec<Run> = [true, false, true, true].iter().enumerate().map(|(i, g)| run(i as i64, *g)).collect();
-        assert_eq!(cheaters(&runs).get("sus").map(|s| s.level), Some(Level::Potential));
-        let runs: Vec<Run> = [true, true].iter().enumerate().map(|(i, g)| run(i as i64, *g)).collect();
-        assert!(cheaters(&runs).is_empty(), "two are not enough");
-        let runs: Vec<Run> = (0..5).map(|i| run(i, true)).collect();
-        assert_eq!(cheaters(&runs).get("sus").map(|s| s.level), Some(Level::Sure));
-        assert!(!cheaters(&runs).contains_key("me"));
+    fn three_god_mode_runs_potential_three_without_a_hit_in_a_row_sure() {
+        // taken: under 100 makes the god mode rule hold; 0 is no hit at all
+        let of = |taken: &[i32]| -> Vec<Run> { taken.iter().enumerate().map(|(i, t)| run(i as i64, *t)).collect() };
+        let level = |runs: &[Run]| cheaters(runs).get("sus").map(|s| s.level);
+        assert_eq!(level(&of(&[50, 400, 50, 50])), Some(Level::Potential));
+        assert_eq!(level(&of(&[50, 50])), None, "two are not enough");
+        assert_eq!(level(&of(&[0, 0, 0])), Some(Level::Sure));
+        // a hit in between breaks the row: the god mode rule still makes them a potential one
+        assert_eq!(level(&of(&[0, 0, 5, 0])), Some(Level::Potential));
+        assert_eq!(level(&of(&[0, 400, 0, 0, 400])), Some(Level::Potential));
+        assert_eq!(level(&of(&[400, 0, 0, 0, 400])), Some(Level::Sure));
+        assert!(!cheaters(&of(&[0, 0, 0])).contains_key("me"));
     }
 }
