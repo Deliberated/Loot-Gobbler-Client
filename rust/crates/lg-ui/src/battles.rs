@@ -829,7 +829,7 @@ fn detail(ui: &mut Ui, c: &mut Ctx, v: &Visit, current: bool, side: Rect) -> Opt
                     .iter()
                     .filter(|m| !m.starts_with('|'))
                     .map(|m| match data.dungeons.modifier_text.get(m) {
-                        Some((name, about)) if !about.is_empty() => format!("{name}  \u{00B7}  {about}"),
+                        Some((_, about)) if !about.is_empty() => about.clone(),
                         Some((name, _)) => name.clone(),
                         None => m.clone(),
                     })

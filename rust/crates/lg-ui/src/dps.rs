@@ -355,23 +355,42 @@ Off: show only what you click.",
                         let ty = view.top() + view.height() * (my + rh / 2.0) / content_h;
                         painter.rect_filled(Rect::from_center_size(pos2(view.right() - 3.0, ty), vec2(6.0, 4.0)), 1.0, *c);
                     }
-                    let above: Vec<f32> = marks.iter().map(|m| m.0).filter(|my| my + rh / 2.0 < off).collect();
-                    let below: Vec<f32> = marks.iter().map(|m| m.0).filter(|my| my + rh / 2.0 > off + view.height()).collect();
-                    for (list, up) in [(above, true), (below, false)] {
-                        let Some(next) = (if up { list.last() } else { list.first() }).copied() else { continue };
-                        let t = format!("{} MORE {}", list.len(), if up { "ABOVE" } else { "BELOW" });
-                        let tw = crate::widgets::tag_width(&painter, &t);
-                        let cy = if up { view.top() + 16.0 } else { view.bottom() - 16.0 };
-                        let at = pos2(view.center().x - tw / 2.0, cy);
-                        let r = Rect::from_min_size(pos2(at.x, cy - 12.0), vec2(tw, 24.0));
-                        painter.rect_filled(r.expand(3.0), 6.0, Color32::from_black_alpha(160));
-                        let tr = crate::widgets::tag(&painter, at, &t, crate::widgets::tag_colour::LAVENDER);
-                        let resp = ui
-                            .interact(tr, ui.scope_id().with(("more-cheaters", up)), Sense::click())
-                            .on_hover_cursor(egui::CursorIcon::PointingHand);
-                        widgets::tip(ui, tr, ("more-cheaters-tip", up), "Click: scroll to the next one");
-                        if resp.clicked() {
-                            new_scroll.set(Some((next - view.height() / 2.0 + rh / 2.0).max(0.0)));
+                    // per side: the potential cheaters' count at the edge, the cheaters' just inside it (each only with
+                    // some there); a click scrolls to the nearest of its kind
+                    let purple = crate::widgets::tag_colour::PURPLE;
+                    for up in [true, false] {
+                        let out_of_view = |sure: bool| -> Vec<f32> {
+                            marks
+                                .iter()
+                                .filter(|m| (m.1 == purple) == sure)
+                                .map(|m| m.0)
+                                .filter(|my| if up { my + rh / 2.0 < off } else { my + rh / 2.0 > off + view.height() })
+                                .collect()
+                        };
+                        let mut cy = if up { view.top() + 16.0 } else { view.bottom() - 16.0 };
+                        for sure in [false, true] {
+                            let list = out_of_view(sure);
+                            let Some(next) = (if up { list.last() } else { list.first() }).copied() else { continue };
+                            let side = if up { "ABOVE" } else { "BELOW" };
+                            let (t, colour) = if sure {
+                                (format!("{} CHEATER{} {side}", list.len(), if list.len() == 1 { "" } else { "S" }), purple)
+                            } else {
+                                (format!("{} MORE {side}", list.len()), crate::widgets::tag_colour::LAVENDER)
+                            };
+                            let tw = crate::widgets::tag_width(&painter, &t);
+                            let at = pos2(view.center().x - tw / 2.0, cy);
+                            let r = Rect::from_min_size(pos2(at.x, cy - 12.0), vec2(tw, 24.0));
+                            painter.rect_filled(r.expand(3.0), 6.0, Color32::from_black_alpha(160));
+                            let tr = crate::widgets::tag(&painter, at, &t, colour);
+                            let resp = ui
+                                .interact(tr, ui.scope_id().with(("more-cheaters", up, sure)), Sense::click())
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                            let what = if sure { "cheater" } else { "potential cheater" };
+                            widgets::tip(ui, tr, ("more-cheaters-tip", up, sure), &format!("Click: scroll to the next {what}"));
+                            if resp.clicked() {
+                                new_scroll.set(Some((next - view.height() / 2.0 + rh / 2.0).max(0.0)));
+                            }
+                            cy += if up { 32.0 } else { -32.0 };
                         }
                     }
                 }
