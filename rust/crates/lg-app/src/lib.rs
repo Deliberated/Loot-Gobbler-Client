@@ -46,6 +46,7 @@ pub mod resources;
 pub mod same_run;
 pub mod server;
 pub mod st_forge;
+pub mod suspects;
 pub mod sync;
 pub mod tinkerer;
 pub mod upe;

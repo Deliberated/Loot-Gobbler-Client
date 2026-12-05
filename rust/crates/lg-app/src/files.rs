@@ -414,6 +414,7 @@ pub(crate) fn visit(v: &crate::dungeon_visits::Visit) -> String {
             .bool("judged", v.judged)
             .bool("victory", v.victory)
             .raw("look", look)
+            .raw("modifiers", (!v.modifiers.is_empty()).then(|| array(v.modifiers.iter().map(|m| crate::gson_out::string(m)))))
             .end()
     }
 }

@@ -50,6 +50,8 @@ pub struct BattlesView {
     /// The Newcomer's Guide: an example dungeon (Pirate Cave) while none is logged, shown only, never stored.
     pub example: bool,
     pub example_visit: Option<Visit>,
+    /// Opened from the Overview's Duped Dungeons: the visits that look duped framed in gold.
+    pub highlight_dupes: bool,
 }
 
 /// What a day adds up to (Java `DaySum`).
@@ -234,6 +236,7 @@ impl BattlesView {
         let pending = std::cell::RefCell::new(Vec::new());
         let collapsed = self.collapsed.clone();
         let reveal = std::mem::take(&mut self.reveal);
+        let dupes = crate::suspects::dupes(ui.ctx(), c.app);
         let icons = &mut *c.icons;
         widgets::section(
             ui,
@@ -338,6 +341,17 @@ impl BattlesView {
                         if !(if current { now_its(v) } else { its(v) }) {
                             painter.rect_filled(tr, 0.0, Color32::from_black_alpha(150));
                         }
+                        // asked for from the Overview: the visits that look duped, framed in gold
+                        if self.highlight_dupes && dupes.contains_key(&v.start) {
+                            for k in 0..3 {
+                                painter.rect_stroke(
+                                    tr.expand(1.0 + k as f32 * 2.0),
+                                    2.0,
+                                    Stroke::new(2.0, p.gold.gamma_multiply(1.0 - k as f32 * 0.3)),
+                                    StrokeKind::Outside,
+                                );
+                            }
+                        }
                         if reveal && shown == Some(v.start) {
                             ui.scroll_to_rect(tr, Some(egui::Align::Center));
                         }
@@ -374,6 +388,9 @@ impl BattlesView {
             }
         }
         c.asks.extend(pending.take());
+        if picked.is_some() {
+            self.highlight_dupes = false;
+        }
         if let Some(s) = picked {
             self.selected = s;
         }
@@ -591,6 +608,17 @@ fn tile(
     let nf = text(20.0);
     let ny = r.bottom() - 8.0 - jtext::height(painter, &nf);
     let name = jtext::draw(painter, pos2(x, ny), Align2::LEFT_TOP, &v.dungeon, &nf, if current { fixed::GOLD } else { p.ink });
+    // the same dungeon with the same modifiers as the visit of it before or after: a key copied, maybe
+    if !current && let Some(level) = crate::suspects::dupes(ui.ctx(), app).get(&v.start) {
+        let (t, c) = crate::suspects::tag_of(*level, "DUPE");
+        let tr = crate::widgets::tag(painter, pos2(name.right() + 10.0, name.center().y), &t, c);
+        let why = if *level == lg_app::suspects::Level::Sure {
+            "Three or more visits of this dungeon in a row had the same modifiers: a copied key, likely"
+        } else {
+            "The visit of this dungeon before or after it had the same modifiers: a copied key, maybe"
+        };
+        widgets::tip(ui, tr, ("dupe", v.start), why);
+    }
     let base = name.top() + (20.0f32 * 1050.0 / 1350.0).ceil();
     let mut rx = r.right() - 10.0;
     if let Some(d) = data.difficulty.get(&v.dungeon) {
@@ -627,21 +655,17 @@ fn tile(
         jtext::draw_bold(painter, br.center(), Align2::CENTER_CENTER, "NOT COMPLETED", &ff, red);
         widgets::tip(ui, br, ("open", v.start), "You left before its boss was killed");
     }
-    // a death: the gravestone on the darkened portal, "DIED" in red at the bottom middle
+    // a death: the gravestone on the darkened portal, "DIED" at the bottom right
     if v.died_at >= 0 {
         let killer = v.killed_by.as_deref().unwrap_or("something");
         let tip = format!("Died here after {}, killed by {killer}", duration(i64::from(v.died_at)));
-        let red = Color32::from_rgb(0xD8, 0x5A, 0x4A);
         let gr = Rect::from_min_size(pos2(x + ICON - 40.0, y + ICON - 44.0), vec2(46.0, 46.0));
         if let Some(t) = grave_icon(ui.ctx()) {
             painter.image(t.id(), gr, uv(), Color32::WHITE);
         }
-        let ff = text(13.0);
-        let tw = jtext::bold_width(painter, "DIED", &ff) + 14.0;
-        let h = jtext::height(painter, &ff) + 4.0;
-        let br = Rect::from_min_size(pos2(r.center().x - tw / 2.0, name.center().y - h / 2.0), vec2(tw, h));
-        painter.rect(br, 0.0, Color32::from_black_alpha(90), Stroke::new(1.0, red), StrokeKind::Inside);
-        jtext::draw_bold(painter, br.center(), Align2::CENTER_CENTER, "DIED", &ff, red);
+        // at the right, where NOT COMPLETED stands otherwise (a death is never that too)
+        let tw = jtext::bold_width(painter, "DIED", &text(16.0)) + 10.0;
+        let br = crate::widgets::tag(painter, pos2(rx - 10.0 - tw, name.center().y), "DIED", crate::widgets::tag_colour::DIED);
         widgets::tip(ui, gr, ("died-grave", v.start), &tip);
         widgets::tip(ui, br, ("died", v.start), &tip);
     }
@@ -732,6 +756,9 @@ pub fn hit_source(data: &lg_gamedata::GameData, enemy: i32) -> String {
 /// The column on the right (Java `showDetail`): the dungeon, its boss fights, the damage graph, your death, the
 /// exaltation progress.
 /// Gives the run whose boss damage was asked for (None inside: the one in progress), with the boss clicked.
+/// The modifiers' colour in a dungeon's detail.
+const MODIFIER_GREEN: Color32 = Color32::from_rgb(0x6F, 0xCF, 0x73);
+
 fn detail(ui: &mut Ui, c: &mut Ctx, v: &Visit, current: bool, side: Rect) -> Option<(Option<i64>, Option<usize>)> {
     let asked = std::cell::RefCell::new(None);
     let c_asks = std::cell::RefCell::new(Vec::new());
@@ -787,6 +814,19 @@ fn detail(ui: &mut Ui, c: &mut Ctx, v: &Visit, current: bool, side: Rect) -> Opt
                         fixed::MUTED,
                     ));
                 }
+                // its modifiers, as the game names them: green, to the right of the name
+                let mods: Vec<String> = v
+                    .modifiers
+                    .iter()
+                    .filter(|m| !m.starts_with('|'))
+                    .map(|m| match data.dungeons.modifier_text.get(m) {
+                        Some((name, about)) if !about.is_empty() => format!("{name}  \u{00B7}  {about}"),
+                        Some((name, _)) => name.clone(),
+                        None => m.clone(),
+                    })
+                    .collect();
+                let mf = text(16.0);
+                let mods_h = jtext::height(&painter, &mf) * mods.len() as f32;
                 let th: f32 = lines.iter().map(|l| jtext::height(&painter, &l.1)).sum();
                 let mut btn_h = 0.0;
                 if !current {
@@ -805,7 +845,7 @@ fn detail(ui: &mut Ui, c: &mut Ctx, v: &Visit, current: bool, side: Rect) -> Opt
                         });
                     }
                 }
-                let h = th.max(64.0).max(btn_h);
+                let h = th.max(64.0).max(btn_h).max(mods_h);
                 if let Some(t) = icons.fitted(ui.ctx(), data, portal, 64, 64) {
                     painter.image(
                         t.id(),
@@ -817,6 +857,13 @@ fn detail(ui: &mut Ui, c: &mut Ctx, v: &Visit, current: bool, side: Rect) -> Opt
                 let mut ty = r.top() + ((h - th) / 2.0).floor();
                 for (t, font, color) in &lines {
                     let lr = jtext::draw(&painter, pos2(r.left() + 64.0 + 14.0, ty), Align2::LEFT_TOP, t, font, *color);
+                    if std::ptr::eq(t, &lines[0].0) {
+                        let mut my = lr.top();
+                        for m in &mods {
+                            jtext::draw(&painter, pos2(lr.right() + 18.0, my), Align2::LEFT_TOP, m, &mf, MODIFIER_GREEN);
+                            my += jtext::height(&painter, &mf);
+                        }
+                    }
                     if t.starts_with("Lantern:") {
                         widgets::tip(
                             ui,

@@ -386,6 +386,11 @@ fn player_card(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, props: &l
     }
     let rows = SUGGESTIONS.div_ceil(2) as f32;
     ui.allocate_exact_size(vec2(2.0 * w + gap, rows * (h + gap) - gap), Sense::hover());
+    // statistics worth knowing, two by two as the suggestions
+    ui.add_space(16.0);
+    caption(ui, p, "NICE TO KNOW");
+    ui.add_space(6.0);
+    nice_to_know(ui, p, app, now, w, gap);
     // the Newcomer's Guide frames all of the card
     let m = ui.max_rect();
     crate::guide::mark(
@@ -918,6 +923,80 @@ fn portal(painter: &egui::Painter, m: &Member, at: Rect, count_f: &egui::FontId,
 /// One number with its caption and a line below (Java `tile`).
 /// How many suggestion boxes the overview shows.
 const SUGGESTIONS: usize = 4;
+
+/// "Nice to know": the cheaters seen in the last week and the dungeons that looked duped in it, each a bar of the
+/// potential ones (lavender) and the sure ones (purple). A click on the dupes shows them under Battles.
+fn nice_to_know(ui: &mut Ui, p: &Palette, app: &App, now: i64, w: f32, gap: f32) {
+    use lg_app::suspects::{Level, WEEK_MS, counts};
+    let since = now - WEEK_MS;
+    let cheaters = crate::suspects::cheaters(ui.ctx(), app);
+    let (pc, sc) = counts(cheaters.values().filter(|s| s.last >= since).map(|s| &s.level));
+    let dupes = crate::suspects::dupes(ui.ctx(), app);
+    let recent: Vec<&Level> = app.dungeon_visits.visits.iter().filter(|v| v.start >= since).filter_map(|v| dupes.get(&v.start)).collect();
+    let (pd, sd) = counts(recent);
+    let h = 64.0;
+    let top = ui.cursor().min;
+    let boxes = [
+        ("Cheaters in the last week", pc, sc, "potential cheater", "cheater", None),
+        ("Duped dungeons in the last week", pd, sd, "potential dupe", "dupe", Some("Battles:dupes")),
+    ];
+    for (k, (title, potential, sure, one, other, open)) in boxes.into_iter().enumerate() {
+        let r = egui::Rect::from_min_size(pos2(top.x + k as f32 * (w + gap), top.y), vec2(w, h));
+        let resp = ui.interact(r, ui.scope_id().with(("nice", k)), Sense::click());
+        let lit = open.is_some() && resp.hovered();
+        let painter = ui.painter();
+        painter.rect(r, 0.0, p.header, egui::Stroke::new(1.0, if lit { p.gold_hover } else { p.line }), egui::StrokeKind::Inside);
+        crate::jtext::draw(
+            painter,
+            pos2(r.left() + 14.0, r.top() + 10.0),
+            egui::Align2::LEFT_TOP,
+            title,
+            &text(18.0),
+            if lit { p.gold } else { p.ink },
+        );
+        // the bar: the potential ones, then the sure ones, side by side by their share
+        let bar = egui::Rect::from_min_max(pos2(r.left() + 14.0, r.bottom() - 22.0), pos2(r.right() - 14.0, r.bottom() - 10.0));
+        painter.rect_filled(bar, 3.0, Color32::from_black_alpha(70));
+        let total = potential + sure;
+        if total > 0 {
+            let split = bar.left() + bar.width() * potential as f32 / total as f32;
+            let (lav, pur) = (crate::widgets::tag_colour::LAVENDER, crate::widgets::tag_colour::PURPLE);
+            if potential > 0 {
+                painter.rect_filled(egui::Rect::from_min_max(bar.min, pos2(split, bar.bottom())), 3.0, lav);
+            }
+            if sure > 0 {
+                painter.rect_filled(egui::Rect::from_min_max(pos2(split, bar.top()), bar.max), 3.0, pur);
+            }
+        }
+        // the counts at the right of the title, each in its colour
+        let f = text(16.0);
+        let mut x = r.right() - 14.0;
+        for (n, c) in [(sure, crate::widgets::tag_colour::PURPLE), (potential, crate::widgets::tag_colour::LAVENDER)] {
+            let t = crate::jtext::draw_bold(painter, pos2(x, r.top() + 12.0), egui::Align2::RIGHT_TOP, &n.to_string(), &f, c);
+            x = t.left() - 10.0;
+        }
+        let plural = |n: usize, s: &str| format!("{n} {s}{}", if n == 1 { "" } else { "s" });
+        let mut tip = if total == 0 {
+            "None seen in the last 7 days".to_string()
+        } else {
+            format!("{} and {} in the last 7 days", plural(potential, one), plural(sure, other))
+        };
+        if open.is_some() {
+            tip += "
+Click: show them under Battles";
+        }
+        widgets::tip(ui, r, ("nice-tip", k), &tip);
+        if let Some(spec) = open {
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if resp.clicked() {
+                crate::window::open_later(ui.ctx(), spec.to_string());
+            }
+        }
+    }
+    ui.allocate_exact_size(vec2(2.0 * w + gap, h), Sense::hover());
+}
 
 /// The first suggestion box: Inventory Optimization (the optimization icon); a click opens Inventory > Items.
 fn optimization_box(ui: &Ui, p: &Palette, r: egui::Rect) {

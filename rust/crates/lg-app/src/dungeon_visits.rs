@@ -110,6 +110,9 @@ pub struct Visit {
     pub judged: bool,
     pub victory: bool,
     pub look: Option<Look>,
+    /// The dungeon's modifiers (mods.xml ids, e.g. "STRENGTHENED_3"); empty: none, or not known (the sniffer started
+    /// inside it, or a visit from before they were kept).
+    pub modifiers: Vec<String>,
 }
 
 impl Visit {
@@ -165,6 +168,7 @@ impl Visit {
             judged: true,
             victory: false,
             look: None,
+            modifiers: Vec::new(),
         }
     }
 }
@@ -276,6 +280,9 @@ fn read_visit(v: &lg_world::json::Json) -> Result<Visit, crate::java::Thrown> {
     }
     if let Some(n) = gson::string(v.get("killedBy"))? {
         x.killed_by = n;
+    }
+    if let Some(lg_world::json::Json::Array(a)) = v.get("modifiers") {
+        x.modifiers = a.iter().filter_map(|m| m.as_string().ok()).collect();
     }
     if let Some(e) = gson::objects(v.get("exalts"), |e| {
         let e = gson::object(e)?;
@@ -452,7 +459,10 @@ impl DungeonVisits {
     pub fn entered(&mut self, data: &lg_gamedata::GameData, map: Option<&Map>, chars: &Characters, dps: &DpsHistory, now: i64) {
         self.finish_current(chars, dps, now);
         if is_dungeon(data, map) {
-            self.current = Some(Visit::new(&map.expect("a dungeon").name, now));
+            let map = map.expect("a dungeon");
+            let mut v = Visit::new(&map.name, now);
+            v.modifiers = map.modifiers.clone();
+            self.current = Some(v);
             self.last_x = f32::NAN;
             self.unsaved = 0.0;
         }

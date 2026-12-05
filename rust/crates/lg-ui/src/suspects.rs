@@ -1,0 +1,48 @@
+//! The dupes and cheaters the records point at ([`lg_app::suspects`]), worked out again only when the visits or
+//! runs change.
+
+use lg_app::App;
+use lg_app::suspects::{Level, Suspect};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+type Dupes = Arc<HashMap<i64, Level>>;
+type Cheaters = Arc<HashMap<String, Suspect>>;
+
+/// Each visit that looks duped, by its start.
+pub fn dupes(ctx: &egui::Context, app: &App) -> Dupes {
+    let v = &app.dungeon_visits.visits;
+    let stamp = (v.len(), v.first().map_or(0, |x| x.start), v.iter().filter(|x| x.hidden).count());
+    let id = egui::Id::unique("suspects-dupes");
+    if let Some((s, d)) = ctx.data(|d| d.get_temp::<((usize, i64, usize), Dupes)>(id))
+        && s == stamp
+    {
+        return d;
+    }
+    let d: Dupes = Arc::new(lg_app::suspects::dupes(v));
+    ctx.data_mut(|x| x.insert_temp(id, (stamp, d.clone())));
+    d
+}
+
+/// The players the god mode rule makes suspects of, by lowercase name.
+pub fn cheaters(ctx: &egui::Context, app: &App) -> Cheaters {
+    let r = &app.dps_history.runs;
+    let stamp = (r.len(), r.first().map_or(0, |x| x.start), r.iter().filter(|x| x.hidden).count());
+    let id = egui::Id::unique("suspects-cheaters");
+    if let Some((s, c)) = ctx.data(|d| d.get_temp::<((usize, i64, usize), Cheaters)>(id))
+        && s == stamp
+    {
+        return c;
+    }
+    let c: Cheaters = Arc::new(lg_app::suspects::cheaters(r));
+    ctx.data_mut(|x| x.insert_temp(id, (stamp, c.clone())));
+    c
+}
+
+/// A level's tag: its words and colour ("POTENTIAL DUPE" lavender, "DUPE" purple).
+pub fn tag_of(level: Level, what: &str) -> (String, egui::Color32) {
+    match level {
+        Level::Potential => (format!("POTENTIAL {what}"), crate::widgets::tag_colour::LAVENDER),
+        Level::Sure => (what.to_string(), crate::widgets::tag_colour::PURPLE),
+    }
+}

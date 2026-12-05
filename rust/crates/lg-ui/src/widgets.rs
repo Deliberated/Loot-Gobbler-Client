@@ -1296,3 +1296,36 @@ pub fn golden_mist_inside(painter: &egui::Painter, c: egui::Pos2, r: f32, share:
         painter.circle_filled(c, k as f32, egui::Color32::from_rgba_unmultiplied(255, 200, 40, (a * 255.0).round() as u8));
     }
 }
+
+/// The tags' colours (GUILD, FRIEND, the suspects, DIED, how damage was come by).
+pub mod tag_colour {
+    use egui::Color32;
+    pub const GUILD: Color32 = Color32::from_rgb(0x4C, 0xAF, 0x50);
+    pub const FRIEND: Color32 = Color32::from_rgb(0x4A, 0x90, 0xE2);
+    /// Potential cheater, potential dupe.
+    pub const LAVENDER: Color32 = Color32::from_rgb(0xB0, 0x8C, 0xF5);
+    /// Cheater, dupe.
+    pub const PURPLE: Color32 = Color32::from_rgb(0x9A, 0x4D, 0xE0);
+    pub const DIED: Color32 = Color32::from_rgb(0xD8, 0x46, 0x3F);
+    pub const OBSERVED: Color32 = Color32::from_rgb(0xC4, 0xC9, 0xD0);
+    pub const SNIFFED: Color32 = Color32::from_rgb(0xE8, 0xC5, 0x52);
+}
+
+/// A tag: its text in bold in a rounded box of its colour, the inside a dark tint of it; drawn with its left middle
+/// at `at`. Where it stands.
+/// How wide [`tag`] draws `t`.
+pub fn tag_width(painter: &egui::Painter, t: &str) -> f32 {
+    jtext::bold_width(painter, t, &text(16.0)) + 10.0
+}
+
+pub fn tag(painter: &egui::Painter, at: egui::Pos2, t: &str, colour: Color32) -> Rect {
+    let f = text(16.0);
+    let h = jtext::height(painter, &f) + 2.0;
+    let w = jtext::bold_width(painter, t, &f) + 10.0;
+    let r = Rect::from_min_size(pos2(at.x, at.y - h / 2.0), vec2(w, h));
+    let fill =
+        Color32::from_rgb((f32::from(colour.r()) * 0.22) as u8, (f32::from(colour.g()) * 0.22) as u8, (f32::from(colour.b()) * 0.22) as u8);
+    painter.rect(r, 4.0, fill, Stroke::new(1.2, colour), StrokeKind::Inside);
+    jtext::draw_bold(painter, pos2(r.left() + 5.0, at.y), Align2::LEFT_CENTER, t, &f, colour);
+    r
+}

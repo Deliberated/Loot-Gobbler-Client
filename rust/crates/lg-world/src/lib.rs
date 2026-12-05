@@ -253,6 +253,8 @@ pub struct Map {
     pub width: i32,
     pub height: i32,
     pub seed: i32,
+    /// The dungeon's modifiers as the game names them in mods.xml (e.g. "STRENGTHENED_3"), in its order.
+    pub modifiers: Vec<String>,
 }
 
 /// The world (Java: `TomatoData`).
@@ -565,7 +567,20 @@ impl World {
         if m.display_name == "{s.nexus}" {
             self.events.push(Event::EnteredNexus);
         }
-        self.map = Some(Map { name: m.name.clone(), display_name: m.display_name.clone(), width: m.width, height: m.height, seed: m.fp });
+        let modifiers = [&m.dungeon_modifiers, &m.dungeon_modifiers2, &m.dungeon_modifiers3, &m.dungeon_modifiers4]
+            .into_iter()
+            .flatten()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        self.map = Some(Map {
+            name: m.name.clone(),
+            display_name: m.display_name.clone(),
+            width: m.width,
+            height: m.height,
+            seed: m.fp,
+            modifiers,
+        });
         let vault = m.display_name == "{s.vault}";
         self.events.push(Event::Entered { vault, map: map_name(self.map.as_ref()) });
     }
@@ -818,7 +833,8 @@ impl World {
             }
             let corrected = self.map_guessed;
             self.map_guessed = true;
-            self.map = Some(Map { name: "Nexus".into(), display_name: "Nexus".into(), width: 0, height: 0, seed: -1 });
+            self.map =
+                Some(Map { name: "Nexus".into(), display_name: "Nexus".into(), width: 0, height: 0, seed: -1, modifiers: Vec::new() });
             self.events.push(if corrected { Event::GuessCorrected } else { Event::Guessed });
             return;
         }
@@ -836,7 +852,7 @@ impl World {
             return;
         }
         self.map_guessed = true;
-        self.map = Some(Map { name: dungeon.clone(), display_name: dungeon, width: 0, height: 0, seed: -1 });
+        self.map = Some(Map { name: dungeon.clone(), display_name: dungeon, width: 0, height: 0, seed: -1, modifiers: Vec::new() });
         self.events.push(Event::Guessed);
     }
 

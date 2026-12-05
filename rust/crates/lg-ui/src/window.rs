@@ -447,6 +447,11 @@ impl Window {
                 self.battles.page = 0;
                 self.battles.selected = p[6..].parse().unwrap_or(0);
             }
+            // from the Overview's Duped Dungeons: the dungeons, those that look duped framed in gold
+            ("Battles", "dupes") => {
+                self.battles.page = 0;
+                self.battles.highlight_dupes = true;
+            }
             ("Battles", p) => self.battles.page = ["", "dps", "overlay"].iter().position(|x| *x == p).unwrap_or(0),
             ("Social", p) => self.social.page = ["", "discord"].iter().position(|x| *x == p).unwrap_or(0),
             ("Guild", p) => self.guild.page = GUILD_PAGES.iter().position(|x| *x == p).unwrap_or(0),
@@ -677,6 +682,10 @@ impl Window {
             self.icons.skin(ui.ctx(), data, skin, ch.tex1, ch.tex2, 40).map(|t| t.id())
         });
         self.shell.account_open = self.account.open;
+        // the dupes framed in gold only until you leave the Battles tab
+        if self.shell.selected != "Battles" {
+            self.battles.highlight_dupes = false;
+        }
         // "Mark current" on: missions that open to you are tracked too (checked every two seconds)
         if now - self.marked_at >= 2_000 {
             self.marked_at = now;

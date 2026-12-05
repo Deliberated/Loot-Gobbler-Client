@@ -607,7 +607,7 @@ mod tests {
 
     #[test]
     fn guild_halls() {
-        let m = |d: &str, n: &str| Map { name: n.into(), display_name: d.into(), width: 0, height: 0, seed: 0 };
+        let m = |d: &str, n: &str| Map { name: n.into(), display_name: d.into(), width: 0, height: 0, seed: 0, modifiers: Vec::new() };
         assert!(is_guild_hall(Some(&m("{s.guildhall}", "x"))));
         assert!(is_guild_hall(Some(&m("x", "My Guild Hall"))));
         assert!(!is_guild_hall(Some(&m("{s.nexus}", "Nexus"))));

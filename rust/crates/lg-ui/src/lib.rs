@@ -41,6 +41,7 @@ pub mod settings;
 pub mod shell;
 pub mod social;
 pub mod suggested;
+pub mod suspects;
 pub mod theme;
 pub mod title_badge;
 pub mod welcome;

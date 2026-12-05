@@ -14,6 +14,9 @@ pub struct Dungeons {
     pub portal_by_name: HashMap<String, i32>,
     pub modifier_names: HashMap<i16, String>,
     pub modifier_by_name: HashMap<String, i32>,
+    /// A modifier's id (e.g. "STRENGTHENED_3") -> its shown name and description ("Strengthened III", "Players have
+    /// +6 ATT").
+    pub modifier_text: HashMap<String, (String, String)>,
     /// Enemy type -> the one dungeon it belongs to by the game's files.
     pub enemies: HashMap<i32, String>,
     /// The objects only a Nexus has (its holiday and event looks included): seeing one, you are in the Nexus.
@@ -104,6 +107,9 @@ impl Dungeons {
                 }
                 // Java's maps take null too; a modifier without id is kept under no name
                 if let Some(name) = name {
+                    let shown = e.child("DisplayId").map(Element::text).filter(|t| !t.is_empty()).unwrap_or_else(|| name.clone());
+                    let about = e.child("Description").map(Element::text).unwrap_or_default();
+                    self.modifier_text.insert(name.clone(), (shown, about));
                     self.modifier_names.insert(id, name.clone());
                     self.modifier_by_name.insert(name, i32::from(id));
                 }

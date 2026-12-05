@@ -5,6 +5,7 @@ use crate::battles::duration;
 use crate::jtext;
 use crate::profile::{Ctx, num};
 use crate::theme::{Palette, fixed, mix};
+use crate::widgets::tag_colour;
 use crate::widgets::{self, small, text};
 use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use lg_app::dps_history::{Boss, PlayerRow, Run};
@@ -203,6 +204,7 @@ impl DpsView {
                 }
             },
             |ui, _| {
+                let suspects = crate::suspects::cheaters(ui.ctx(), app);
                 egui::ScrollArea::vertical().id_salt("boss-damage").show(ui, |ui| {
                     let top = ui.cursor().min;
                     let painter = ui.painter().clone();
@@ -238,7 +240,7 @@ impl DpsView {
                                 }
                                 let key = boss_key(run, is_live, b, i);
                                 let open = is_live != self.expanded.contains(&key);
-                                let who = (&app.server.mates.names, &app.friends);
+                                let who = (&app.server.mates.names, &app.friends, &*suspects);
                                 let (h, clicked) =
                                     boss_block(ui, &p, icons, data, run, b, open, pos2(x, y), w, &key, zone, visit, c_now, who);
                                 if clicked {
@@ -562,7 +564,9 @@ fn boss_block(
 
 /// The damage table (Java `bossTable` / `rangeTable`): #, player with a share bar, class, DPS, damage, taken, %.
 /// Your guildmates' names (lower case) and your friends, for the marks after a player's name.
-type Who<'a> = (&'a std::collections::HashSet<String>, &'a lg_app::friends::Friends);
+/// And the players the god mode rule makes suspects of.
+type Who<'a> =
+    (&'a std::collections::HashSet<String>, &'a lg_app::friends::Friends, &'a std::collections::HashMap<String, lg_app::suspects::Suspect>);
 
 #[allow(clippy::too_many_arguments)]
 fn table(
@@ -630,40 +634,41 @@ fn table(
                         );
                     }
                     let nr = jtext::draw(painter, pos2(cx, cy), Align2::LEFT_CENTER, t, &f, if pl.me { fixed::GOLD } else { p.ink });
-                    // Java `marks`: GUILD and FRIEND boxed, then DIED (red, no box)
+                    // the tags: GUILD, FRIEND, DIED, and a suspect by the god mode rule over the dungeons they were in
                     let mine = b.players.iter().find(|x| x.me).and_then(|m| m.guild.as_deref()).filter(|g| !g.is_empty());
                     let guildmate = mine.is_some_and(|g| pl.guild.as_deref() == Some(g)) || who.0.contains(&pl.name.to_lowercase());
-                    let mut marks: Vec<(&str, Color32, bool)> = Vec::new();
+                    let mut marks: Vec<(String, Color32)> = Vec::new();
+                    // a suspect first: the tag least to be left out
+                    if !pl.me
+                        && let Some(s) = who.2.get(&pl.name.to_lowercase())
+                    {
+                        marks.push(crate::suspects::tag_of(s.level, "CHEATER"));
+                    }
                     if !pl.me && guildmate {
-                        marks.push(("GUILD", Color32::from_rgb(0x4C, 0xAF, 0x50), true));
+                        marks.push(("GUILD".into(), tag_colour::GUILD));
                     }
                     if !pl.me && who.1.is_friend(&pl.name) {
-                        marks.push(("FRIEND", Color32::from_rgb(0x4A, 0x90, 0xE2), true));
+                        marks.push(("FRIEND".into(), tag_colour::FRIEND));
                     }
                     if pl.died {
-                        marks.push(("DIED", Color32::from_rgb(0xD8, 0x46, 0x3F), false));
+                        marks.push(("DIED".into(), tag_colour::DIED));
                     }
-                    // real damage dealt (2 % or more of a fight of 10 s or longer) but under 100 taken: a cheat (god
-                    // mode) maybe. Never you.
-                    if !range && !pl.me && b.fight_ms >= 10_000 && share(b, pl) >= 2.0 && (0..100).contains(&pl.taken) {
-                        marks.push(("POTENTIAL CHEATER", Color32::from_rgb(0xE8, 0x8A, 0x2C), true));
-                    }
-                    let mf = text(16.0);
-                    let mh = jtext::height(painter, &mf) + 2.0;
+                    // too long for the cell: each by its initials (G, F, D, PC, C); what still doesn't fit is left out
                     let mut mx = nr.right() + 8.0;
-                    for (t, c, boxed) in marks {
-                        let tw = jtext::bold_width(painter, t, &mf);
-                        let bw = tw + if boxed { 8.0 } else { 0.0 };
-                        if boxed {
-                            painter.rect_stroke(
-                                Rect::from_min_size(pos2(mx, cy - mh / 2.0), vec2(bw - 1.0, mh - 1.0)),
-                                3.0,
-                                Stroke::new(1.2, c),
-                                StrokeKind::Inside,
-                            );
+                    let end = x + widths[i] - 4.0;
+                    let fits = |m: &[(String, Color32)]| {
+                        mx + m.iter().map(|(t, _)| crate::widgets::tag_width(painter, t) + 6.0).sum::<f32>() - 6.0 <= end
+                    };
+                    if !fits(&marks) {
+                        for (t, _) in &mut marks {
+                            *t = t.split(' ').filter_map(|w| w.chars().next()).collect();
                         }
-                        jtext::draw_bold(painter, pos2(mx + if boxed { 4.0 } else { 0.0 }, cy), Align2::LEFT_CENTER, t, &mf, c);
-                        mx += bw + 6.0;
+                    }
+                    for (t, c) in marks {
+                        if mx + crate::widgets::tag_width(painter, &t) > end {
+                            break;
+                        }
+                        mx = crate::widgets::tag(painter, pos2(mx, cy), &t, c).right() + 6.0;
                     }
                 }
                 2 => {
@@ -676,17 +681,8 @@ fn table(
                     let tr = jtext::draw(painter, pos2(cx, cy), Align2::LEFT_CENTER, t, &f, if gold { fixed::GOLD } else { p.ink });
                     // the damage: how it was come by, yours sniffed (your own packets), the others' observed
                     if i == 4 {
-                        let (label, c) = if pl.me {
-                            ("SNIFFED", Color32::from_rgb(0x3F, 0xC4, 0xD6))
-                        } else {
-                            ("OBSERVED", Color32::from_rgb(0xB0, 0x8C, 0xF5))
-                        };
-                        let mf = text(16.0);
-                        let mh = jtext::height(painter, &mf) + 2.0;
-                        let bw = jtext::bold_width(painter, label, &mf) + 8.0;
-                        let br = Rect::from_min_size(pos2(tr.right() + 8.0, cy - mh / 2.0), vec2(bw - 1.0, mh - 1.0));
-                        painter.rect_stroke(br, 3.0, Stroke::new(1.2, c), StrokeKind::Inside);
-                        jtext::draw_bold(painter, pos2(br.left() + 4.0, cy), Align2::LEFT_CENTER, label, &mf, c);
+                        let (label, c) = if pl.me { ("SNIFFED", tag_colour::SNIFFED) } else { ("OBSERVED", tag_colour::OBSERVED) };
+                        crate::widgets::tag(painter, pos2(tr.right() + 8.0, cy), label, c);
                     }
                 }
             }
