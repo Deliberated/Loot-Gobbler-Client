@@ -39,10 +39,10 @@ pub fn cheaters(ctx: &egui::Context, app: &App) -> Cheaters {
     c
 }
 
-/// A level's tag: its words and colour ("POTENTIAL DUPE" lavender, "DUPE" purple).
+/// A level's tag: its words and colour ("POT. DUPE" or "POTENTIAL CHEATER" lavender, "DUPE" purple).
 pub fn tag_of(level: Level, what: &str) -> (String, egui::Color32) {
     match level {
-        Level::Potential => (format!("POTENTIAL {what}"), crate::widgets::tag_colour::LAVENDER),
+        Level::Potential => (format!("{} {what}", if what == "DUPE" { "POT." } else { "POTENTIAL" }), crate::widgets::tag_colour::LAVENDER),
         Level::Sure => (what.to_string(), crate::widgets::tag_colour::PURPLE),
     }
 }

@@ -68,11 +68,13 @@ pub fn god_mode(b: &Boss, p: &PlayerRow) -> bool {
     !p.me && b.fight_ms >= 10_000 && share >= 2.0 && (0..100).contains(&p.taken)
 }
 
-/// A player as the records judge them: their level, and the start of the last run the rule held in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A player as the records judge them: their level, the start of the last run a rule held in, their name as last
+/// seen.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Suspect {
     pub level: Level,
     pub last: i64,
+    pub name: String,
 }
 
 /// Every player the rules make a suspect of (by name, lowercase), over the runs given (any order). A run counts
@@ -84,6 +86,7 @@ pub fn cheaters(runs: &[Run]) -> HashMap<String, Suspect> {
     // per player: the runs they counted in, oldest first
     struct Seen {
         start: i64,
+        name: String,
         god: bool,
         taken: i64,
         dealt: i64,
@@ -94,7 +97,13 @@ pub fn cheaters(runs: &[Run]) -> HashMap<String, Suspect> {
         let mut here: HashMap<String, Seen> = HashMap::new();
         for b in m.bosses.iter().filter(|b| b.fight_ms >= 10_000) {
             for p in b.players.iter().filter(|p| !p.me) {
-                let s = here.entry(p.name.to_lowercase()).or_insert(Seen { start: r.start, god: false, taken: 0, dealt: 0 });
+                let s = here.entry(p.name.to_lowercase()).or_insert(Seen {
+                    start: r.start,
+                    name: p.name.clone(),
+                    god: false,
+                    taken: 0,
+                    dealt: 0,
+                });
                 s.god |= god_mode(b, p);
                 s.taken += i64::from(p.taken.max(0));
                 s.dealt += i64::from(p.damage);
@@ -126,7 +135,8 @@ pub fn cheaters(runs: &[Run]) -> HashMap<String, Suspect> {
             continue;
         };
         let last_god = list.iter().filter(|s| s.god).map(|s| s.start).max().unwrap_or(0);
-        out.insert(name, Suspect { level, last: last_god.max(if best >= 3 { last_zero } else { 0 }) });
+        let shown = list.last().map_or_else(|| name.clone(), |s| s.name.clone());
+        out.insert(name, Suspect { level, last: last_god.max(if best >= 3 { last_zero } else { 0 }), name: shown });
     }
     out
 }

@@ -50,8 +50,8 @@ pub struct BattlesView {
     /// The Newcomer's Guide: an example dungeon (Pirate Cave) while none is logged, shown only, never stored.
     pub example: bool,
     pub example_visit: Option<Visit>,
-    /// Opened from the Overview's Duped Dungeons: the visits that look duped framed in gold.
-    pub highlight_dupes: bool,
+    /// "Show dupes": the visits that don't look duped greyed out.
+    pub show_dupes: bool,
 }
 
 /// What a day adds up to (Java `DaySum`).
@@ -98,6 +98,16 @@ fn merged(v: &Visit) -> Vec<Exalt> {
     out
 }
 
+/// The settings bar on top of a Battles page (for now one switch): whether it was flipped, and the room below it.
+pub(crate) fn toggle_strip(ui: &Ui, p: &Palette, body: Rect, label: &str, on: bool, id: &str, tip: &str) -> (bool, Rect) {
+    let strip = Rect::from_min_size(body.min, vec2(body.width(), 50.0));
+    ui.painter().rect(strip, 0.0, p.paper, Stroke::new(1.0, p.line), StrokeKind::Inside);
+    let tip: Vec<widgets::TipLine> = vec![vec![(tip.to_string(), None, false)]];
+    let (_, flipped) =
+        crate::suggested::switch_row(ui, p, pos2(strip.left() + 14.0, strip.center().y - 15.0), 230.0, label, 2, usize::from(on), id, &tip);
+    (flipped, Rect::from_min_max(pos2(body.left(), strip.bottom() + 8.0), body.max))
+}
+
 impl BattlesView {
     pub fn show(&mut self, ui: &mut Ui, c: &mut Ctx, rarity: &Rarity) {
         let p = *c.p;
@@ -106,6 +116,9 @@ impl BattlesView {
             widgets::segmented(ui, &p, pos2(all.left() + 7.0, all.top()), 36.0, &["Dungeons", "DPS", "Overlay"], self.page, false, &[])
         {
             self.page = i;
+        }
+        if self.page == 1 {
+            self.dps.live_button(ui, &p, &c.app.dps_history, pos2(all.right() - 8.0, all.top()));
         }
         let body = Rect::from_min_max(pos2(all.left(), all.top() + 36.0 + 8.0), all.max);
         let (mut slid, body) = widgets::section_slide(ui, &p, self.page, true, body);
@@ -188,6 +201,18 @@ impl BattlesView {
 
     fn dungeons(&mut self, ui: &mut Ui, c: &mut Ctx, rarity: &Rarity, body: Rect) {
         let p = *c.p;
+        let (flipped, body) = toggle_strip(
+            ui,
+            &p,
+            body,
+            "Show dupes",
+            self.show_dupes,
+            "battles-show-dupes",
+            "On: the dungeons that don't look duped (the same modifiers as the visit of that dungeon before or after) greyed out",
+        );
+        if flipped {
+            self.show_dupes = !self.show_dupes;
+        }
         let app = c.app;
         let data = app.world.data();
         let zone = &app.zone;
@@ -341,16 +366,9 @@ impl BattlesView {
                         if !(if current { now_its(v) } else { its(v) }) {
                             painter.rect_filled(tr, 0.0, Color32::from_black_alpha(150));
                         }
-                        // asked for from the Overview: the visits that look duped, framed in gold
-                        if self.highlight_dupes && dupes.contains_key(&v.start) {
-                            for k in 0..3 {
-                                painter.rect_stroke(
-                                    tr.expand(1.0 + k as f32 * 2.0),
-                                    2.0,
-                                    Stroke::new(2.0, p.gold.gamma_multiply(1.0 - k as f32 * 0.3)),
-                                    StrokeKind::Outside,
-                                );
-                            }
+                        // "Show dupes" on: the visits that don't look duped greyed out
+                        if self.show_dupes && !current && !dupes.contains_key(&v.start) {
+                            painter.rect_filled(tr, 0.0, Color32::from_black_alpha(150));
                         }
                         if reveal && shown == Some(v.start) {
                             ui.scroll_to_rect(tr, Some(egui::Align::Center));
@@ -388,9 +406,6 @@ impl BattlesView {
             }
         }
         c.asks.extend(pending.take());
-        if picked.is_some() {
-            self.highlight_dupes = false;
-        }
         if let Some(s) = picked {
             self.selected = s;
         }

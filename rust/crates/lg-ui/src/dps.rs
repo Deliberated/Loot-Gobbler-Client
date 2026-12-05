@@ -51,11 +51,15 @@ pub struct DpsView {
     /// Toggled boss blocks: logged runs' opened ones, the live run's collapsed ones.
     pub expanded: HashSet<String>,
     held_opened: i64,
+    /// "Show cheaters": the runs without a suspect greyed out, those with one tagged.
+    pub show_cheaters: bool,
+    /// Where the run history scrolls to next (from the "more above / below" marks).
+    scroll_to: Option<f32>,
 }
 
 impl Default for DpsView {
     fn default() -> Self {
-        DpsView { selected: None, hold: true, expanded: HashSet::new(), held_opened: 0 }
+        DpsView { selected: None, hold: true, expanded: HashSet::new(), held_opened: 0, show_cheaters: false, scroll_to: None }
     }
 }
 
@@ -89,6 +93,41 @@ fn when(zone: &lg_app::localtime::Zone, t: i64) -> String {
 }
 
 impl DpsView {
+    /// The last run, kept in view while LIVE is on and the next run has dealt no damage yet.
+    fn held<'a>(&self, hist: &'a lg_app::dps_history::DpsHistory) -> Option<&'a Run> {
+        let live = hist.live.as_ref();
+        (self.selected.is_none() && self.hold && live.is_none_or(|l| l.bosses.is_empty()))
+            .then(|| hist.runs.iter().find(|r| !r.hidden))
+            .flatten()
+    }
+
+    /// LIVE, its right edge at `right_top` (in the row of the page buttons).
+    pub fn live_button(&mut self, ui: &Ui, p: &Palette, hist: &lg_app::dps_history::DpsHistory, right_top: egui::Pos2) {
+        let painter = ui.painter();
+        let live_on = self.selected.is_none() && self.hold;
+        let lw = jtext::width(painter, "LIVE", &small()) + 32.0;
+        let lr = Rect::from_min_size(pos2(right_top.x - lw, right_top.y), vec2(lw, 36.0));
+        painter.rect(lr, 0.0, if live_on { p.gold } else { p.header }, Stroke::new(1.5, Color32::BLACK), StrokeKind::Inside);
+        jtext::draw(painter, lr.center(), Align2::CENTER_CENTER, "LIVE", &small(), if live_on { p.on_accent } else { p.ink });
+        let live_resp = ui.interact(lr, ui.scope_id().with("dps-live"), Sense::click());
+        widgets::tip(
+            ui,
+            lr,
+            "live-tip",
+            "On: follow the dungeon you are in, and keep the last run open until the next one deals damage.
+Off: show only what you click.",
+        );
+        if live_resp.clicked() {
+            let on = self.selected.is_some() || !self.hold;
+            if !on && let Some(h) = self.held(hist) {
+                self.selected = Some(h.start);
+            } else if on {
+                self.selected = None;
+            }
+            self.hold = on;
+        }
+    }
+
     pub fn show(&mut self, ui: &mut Ui, c: &mut Ctx, body: Rect) {
         let p = *c.p;
         let app = c.app;
@@ -109,76 +148,26 @@ impl DpsView {
         let picked = self.selected.and_then(|s| runs.iter().copied().find(|r| r.start == s));
         let shown = picked.or(held).or(live);
         let shown_live = picked.is_none() && held.is_none();
-        // the strip on top: the run, your DPS and rank, LIVE
-        let painter = ui.painter().clone();
-        let strip_h = 70.0;
-        let strip = Rect::from_min_size(body.min, vec2(body.width(), strip_h));
-        painter.rect(strip, 0.0, p.paper, Stroke::new(1.0, p.line), StrokeKind::Inside);
-        let (title, your, rank) = match shown.filter(|r| !r.bosses.is_empty()) {
-            None => ((if self.selected.is_none() { "NO DUNGEON" } else { "NO BOSSES" }).to_string(), "0".to_string(), "-".to_string()),
-            Some(run) => {
-                let t = format!(
-                    "{}{}",
-                    run.dungeon.to_uppercase(),
-                    if held.is_some_and(|h| std::ptr::eq(h, run)) {
-                        "    (LAST RUN)"
-                    } else if self.selected.is_none() {
-                        "    (LIVE)"
-                    } else {
-                        "    (LOGGED RUN)"
-                    }
-                );
-                let main = if run.guild_hall { run.bosses.last() } else { run.main_boss() };
-                let me = main.and_then(|b| b.players.iter().position(|x| x.me).map(|i| (b, i)));
-                match me {
-                    None => (t, "0".into(), "-".into()),
-                    Some((b, i)) => (
-                        t,
-                        num(dps(b, &b.players[i]).round() as i64),
-                        if run.guild_hall { loadout_rank(run, b).to_string() } else { (i + 1).to_string() },
-                    ),
-                }
-            }
-        };
-        jtext::draw(&painter, pos2(strip.left() + 12.0, strip.center().y), Align2::LEFT_CENTER, &title, &small(), fixed::GOLD);
-        let live_on = self.selected.is_none() && self.hold;
-        let lw = jtext::width(&painter, "LIVE", &small()) + 32.0;
-        let lr = Rect::from_min_size(pos2(strip.right() - 1.0 - 12.0 - 18.0 - lw, strip.center().y - 18.0), vec2(lw, 36.0));
-        painter.rect(lr, 0.0, if live_on { p.gold } else { p.header }, Stroke::new(1.5, Color32::BLACK), StrokeKind::Inside);
-        jtext::draw(&painter, lr.center(), Align2::CENTER_CENTER, "LIVE", &small(), if live_on { p.on_accent } else { p.ink });
-        let live_resp = ui.interact(lr, ui.scope_id().with("dps-live"), Sense::click());
-        widgets::tip(
+        // the bar on top: the switches (for now: Show cheaters)
+        let (flipped, below) = crate::battles::toggle_strip(
             ui,
-            lr,
-            "live-tip",
-            "On: follow the dungeon you are in, and keep the last run open until the next one deals damage.\nOff: show only what you click.",
+            &p,
+            body,
+            "Show cheaters",
+            self.show_cheaters,
+            "dps-show-cheaters",
+            "On: the runs with a potential cheater or cheater in their boss fights tagged, the others greyed out",
         );
-        if live_resp.clicked() {
-            let on = self.selected.is_some() || !self.hold;
-            if !on && let Some(h) = held {
-                self.selected = Some(h.start);
-            } else if on {
-                self.selected = None;
-            }
-            self.hold = on;
-        }
-        let mut x = lr.left() - 18.0;
-        for (cap, val) in [("RANK", &rank), ("YOUR DPS", &your)] {
-            let w = jtext::width(&painter, cap, &small()).max(jtext::width(&painter, val, &text(26.0)));
-            let ch = jtext::height(&painter, &small());
-            let vh = jtext::height(&painter, &text(26.0));
-            let top = strip.center().y - ((ch + vh) / 2.0).floor();
-            jtext::draw(&painter, pos2(x - w / 2.0, top), Align2::CENTER_TOP, cap, &small(), p.ink_soft);
-            jtext::draw(&painter, pos2(x - w / 2.0, top + ch), Align2::CENTER_TOP, val, &text(26.0), fixed::GOLD);
-            x -= w + 18.0;
+        if flipped {
+            self.show_cheaters = !self.show_cheaters;
         }
         // the boss damage and the run history beside it
-        let below = Rect::from_min_max(pos2(body.left(), strip.bottom() + 8.0), body.max);
         let (main, _) = widgets::side_split(ui, c.p, c.props, "dps", below, 400.0, 220.0, 200.0, None);
         let side = Rect::from_min_max(pos2(main.right() + 10.0, below.top()), pos2(below.right() - 8.0, below.bottom()));
         let icons = &mut *c.icons;
         let data = app.world.data();
         let mut toggle: Option<String> = None;
+        let suspects = crate::suspects::cheaters(ui.ctx(), app);
         let pending = std::cell::RefCell::new(Vec::new());
         let c_now = c.now;
         let zone = &app.zone;
@@ -204,7 +193,6 @@ impl DpsView {
                 }
             },
             |ui, _| {
-                let suspects = crate::suspects::cheaters(ui.ctx(), app);
                 egui::ScrollArea::vertical().id_salt("boss-damage").show(ui, |ui| {
                     let top = ui.cursor().min;
                     let painter = ui.painter().clone();
@@ -260,6 +248,9 @@ impl DpsView {
             self.expanded.insert(k);
         }
         let mut pick: Option<Option<i64>> = None;
+        let show_cheaters = self.show_cheaters;
+        let scroll_to = self.scroll_to.take();
+        let new_scroll = std::cell::Cell::new(None);
         widgets::section(
             ui,
             &p,
@@ -286,7 +277,26 @@ impl DpsView {
                 }
             },
             |ui, _| {
-                egui::ScrollArea::vertical().id_salt("run-history").show(ui, |ui| {
+                // with "Show cheaters" on: each run's worst suspect (the others' rows greyed out), and where they lie
+                let flag = |r: &Run| -> Option<(String, Color32)> {
+                    if !show_cheaters {
+                        return None;
+                    }
+                    let level = r
+                        .bosses
+                        .iter()
+                        .flat_map(|b| b.players.iter())
+                        .filter(|x| !x.me)
+                        .filter_map(|x| suspects.get(&x.name.to_lowercase()).map(|s| s.level))
+                        .max()?;
+                    Some(crate::suspects::tag_of(level, "CHEATER"))
+                };
+                let mut marks: Vec<(f32, Color32)> = Vec::new();
+                let mut area = egui::ScrollArea::vertical().id_salt("run-history");
+                if let Some(to) = scroll_to {
+                    area = area.vertical_scroll_offset(to);
+                }
+                let out = area.show(ui, |ui| {
                     let top = ui.cursor().min;
                     let painter = ui.painter().clone();
                     let w = ui.available_width() - 16.0 - 1.0;
@@ -294,7 +304,12 @@ impl DpsView {
                     let mut y = top.y + 8.0;
                     if let Some(l) = live {
                         let sel = self.selected.is_none() && held.is_none();
-                        if history_row(ui, &p, icons, app, l, true, sel, pos2(x, y), w).0 {
+                        let f = flag(l);
+                        let dim = show_cheaters && f.is_none();
+                        if let Some((_, c)) = &f {
+                            marks.push((y - top.y, *c));
+                        }
+                        if history_row(ui, &p, icons, app, l, true, sel, pos2(x, y), w, f, dim).0 {
                             pick = Some(None);
                         }
                         y += row_height(&painter);
@@ -312,7 +327,12 @@ impl DpsView {
                     }
                     for run in &runs {
                         let sel = self.selected == Some(run.start) || held.is_some_and(|h| std::ptr::eq(h, *run));
-                        let (clicked, removed) = history_row(ui, &p, icons, app, run, false, sel, pos2(x, y), w);
+                        let f = flag(run);
+                        let dim = show_cheaters && f.is_none();
+                        if let Some((_, c)) = &f {
+                            marks.push((y - top.y, *c));
+                        }
+                        let (clicked, removed) = history_row(ui, &p, icons, app, run, false, sel, pos2(x, y), w, f, dim);
                         if clicked {
                             pick = Some(Some(run.start));
                         }
@@ -324,8 +344,43 @@ impl DpsView {
                     }
                     ui.allocate_exact_size(vec2(w + 16.0, y + 8.0 - top.y), Sense::hover());
                 });
+                // where the flagged runs lie: ticks along the scroll bar, and how many are above and below the view
+                if !marks.is_empty() {
+                    let view = out.inner_rect;
+                    let content_h = out.content_size.y.max(1.0);
+                    let off = out.state.clamped_offset().y;
+                    let rh = row_height(ui.painter());
+                    let painter = ui.painter().with_clip_rect(view.expand(2.0));
+                    for (my, c) in &marks {
+                        let ty = view.top() + view.height() * (my + rh / 2.0) / content_h;
+                        painter.rect_filled(Rect::from_center_size(pos2(view.right() - 3.0, ty), vec2(6.0, 4.0)), 1.0, *c);
+                    }
+                    let above: Vec<f32> = marks.iter().map(|m| m.0).filter(|my| my + rh / 2.0 < off).collect();
+                    let below: Vec<f32> = marks.iter().map(|m| m.0).filter(|my| my + rh / 2.0 > off + view.height()).collect();
+                    for (list, up) in [(above, true), (below, false)] {
+                        let Some(next) = (if up { list.last() } else { list.first() }).copied() else { continue };
+                        let t = format!("{} MORE {}", list.len(), if up { "ABOVE" } else { "BELOW" });
+                        let tw = crate::widgets::tag_width(&painter, &t);
+                        let cy = if up { view.top() + 16.0 } else { view.bottom() - 16.0 };
+                        let at = pos2(view.center().x - tw / 2.0, cy);
+                        let r = Rect::from_min_size(pos2(at.x, cy - 12.0), vec2(tw, 24.0));
+                        painter.rect_filled(r.expand(3.0), 6.0, Color32::from_black_alpha(160));
+                        let tr = crate::widgets::tag(&painter, at, &t, crate::widgets::tag_colour::LAVENDER);
+                        let resp = ui
+                            .interact(tr, ui.scope_id().with(("more-cheaters", up)), Sense::click())
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        widgets::tip(ui, tr, ("more-cheaters-tip", up), "Click: scroll to the next one");
+                        if resp.clicked() {
+                            new_scroll.set(Some((next - view.height() / 2.0 + rh / 2.0).max(0.0)));
+                        }
+                    }
+                }
             },
         );
+        if let Some(to) = new_scroll.get() {
+            self.scroll_to = Some(to);
+            ui.ctx().request_repaint();
+        }
         c.asks.extend(pending.take());
         if let Some(sel) = pick {
             self.selected = sel;
@@ -389,6 +444,8 @@ fn history_row(
     selected: bool,
     at: egui::Pos2,
     w: f32,
+    flag: Option<(String, Color32)>,
+    dim: bool,
 ) -> (bool, bool) {
     let painter = ui.painter();
     let data = app.world.data();
@@ -420,7 +477,10 @@ fn history_row(
     let tx = left + DUNGEON_ICON + 10.0;
     let lh = jtext::height(painter, &text(18.0));
     let ty = rr.center().y - lh;
-    jtext::draw(painter, pos2(tx, ty), Align2::LEFT_TOP, &r.dungeon, &text(18.0), if selected { p.gold } else { p.ink });
+    let nr = jtext::draw(painter, pos2(tx, ty), Align2::LEFT_TOP, &r.dungeon, &text(18.0), if selected { p.gold } else { p.ink });
+    if let Some((t, c)) = &flag {
+        crate::widgets::tag(painter, pos2(nr.right() + 10.0, nr.center().y), t, *c);
+    }
     let when_text = format!("{}  \u{00B7}  {}", when(&app.zone, r.start), duration(r.duration_ms));
     jtext::draw(painter, pos2(tx, ty + lh), Align2::LEFT_TOP, &when_text, &text(18.0), if selected { p.gold } else { fixed::MUTED });
     // at the right: delete, your rank before it
@@ -441,6 +501,10 @@ fn history_row(
         if let Some(b) = r.main_boss().filter(|b| b.players.iter().any(|x| x.me)) {
             widgets::tip(ui, tr, ("run-rank", r.start), &format!("Your place by damage on {}", b.name.as_deref().unwrap_or("null")));
         }
+    }
+    // "Show cheaters" on and none in this run: greyed out
+    if dim {
+        painter.rect_filled(rr, 0.0, Color32::from_black_alpha(150));
     }
     (row.clicked() && !removed, removed)
 }

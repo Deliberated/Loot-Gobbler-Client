@@ -925,7 +925,7 @@ fn portal(painter: &egui::Painter, m: &Member, at: Rect, count_f: &egui::FontId,
 const SUGGESTIONS: usize = 4;
 
 /// "Nice to know": the cheaters seen in the last week and the dungeons that looked duped in it, each a bar of the
-/// potential ones (lavender) and the sure ones (purple). A click on the dupes shows them under Battles.
+/// potential ones (lavender) and the sure ones (purple); hovered, who and which. A click shows them under Battles.
 fn nice_to_know(ui: &mut Ui, p: &Palette, app: &App, now: i64, w: f32, gap: f32) {
     use lg_app::suspects::{Level, WEEK_MS, counts};
     let since = now - WEEK_MS;
@@ -934,13 +934,44 @@ fn nice_to_know(ui: &mut Ui, p: &Palette, app: &App, now: i64, w: f32, gap: f32)
     let dupes = crate::suspects::dupes(ui.ctx(), app);
     let recent: Vec<&Level> = app.dungeon_visits.visits.iter().filter(|v| v.start >= since).filter_map(|v| dupes.get(&v.start)).collect();
     let (pd, sd) = counts(recent);
+    // who and what, for the tooltips: the sure ones first
+    let mut who: Vec<(&Level, &str)> = cheaters.values().filter(|s| s.last >= since).map(|s| (&s.level, s.name.as_str())).collect();
+    who.sort_by(|a, b| b.0.cmp(a.0).then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase())));
+    let who: Vec<String> = who.iter().map(|(l, n)| format!("{n}{}", if **l == Level::Sure { "  (cheater)" } else { "" })).collect();
+    let mut where_: Vec<(String, usize, usize)> = Vec::new();
+    for v in app.dungeon_visits.visits.iter().filter(|v| v.start >= since) {
+        let Some(l) = dupes.get(&v.start) else { continue };
+        let i = where_.iter().position(|w| w.0 == v.dungeon).unwrap_or_else(|| {
+            where_.push((v.dungeon.clone(), 0, 0));
+            where_.len() - 1
+        });
+        if *l == Level::Sure {
+            where_[i].2 += 1;
+        } else {
+            where_[i].1 += 1;
+        }
+    }
+    where_.sort_by_key(|w| std::cmp::Reverse((w.2, w.1)));
+    let where_: Vec<String> = where_
+        .iter()
+        .map(|(d, pot, sure)| {
+            let mut parts = Vec::new();
+            if *sure > 0 {
+                parts.push(format!("{sure} dupe{}", if *sure == 1 { "" } else { "s" }));
+            }
+            if *pot > 0 {
+                parts.push(format!("{pot} pot. dupe{}", if *pot == 1 { "" } else { "s" }));
+            }
+            format!("{d}: {}", parts.join(", "))
+        })
+        .collect();
     let h = 64.0;
     let top = ui.cursor().min;
     let boxes = [
-        ("Cheaters in the last week", pc, sc, "potential cheater", "cheater", None),
-        ("Duped dungeons in the last week", pd, sd, "potential dupe", "dupe", Some("Battles:dupes")),
+        ("Cheaters in the last week", pc, sc, "potential cheater", "cheater", Some("Battles:cheaters"), who),
+        ("Duped dungeons in the last week", pd, sd, "potential dupe", "dupe", Some("Battles:dupes"), where_),
     ];
-    for (k, (title, potential, sure, one, other, open)) in boxes.into_iter().enumerate() {
+    for (k, (title, potential, sure, one, other, open, names)) in boxes.into_iter().enumerate() {
         let r = egui::Rect::from_min_size(pos2(top.x + k as f32 * (w + gap), top.y), vec2(w, h));
         let resp = ui.interact(r, ui.scope_id().with(("nice", k)), Sense::click());
         let lit = open.is_some() && resp.hovered();
@@ -981,6 +1012,21 @@ fn nice_to_know(ui: &mut Ui, p: &Palette, app: &App, now: i64, w: f32, gap: f32)
         } else {
             format!("{} and {} in the last 7 days", plural(potential, one), plural(sure, other))
         };
+        // the names (or dungeons), up to 15
+        const NAMES: usize = 15;
+        for n in names.iter().take(NAMES) {
+            tip += &format!(
+                "
+  {n}"
+            );
+        }
+        if names.len() > NAMES {
+            tip += &format!(
+                "
+  and {} more",
+                names.len() - NAMES
+            );
+        }
         if open.is_some() {
             tip += "
 Click: show them under Battles";
