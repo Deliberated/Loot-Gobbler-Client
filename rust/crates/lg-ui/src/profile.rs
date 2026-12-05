@@ -625,6 +625,9 @@ fn fame_graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, points: &[
     let small = text(12.0);
     let mut tip: Option<String> = None;
     let hover = resp.hover_pos();
+    // the mouse anywhere on this page (an open stack's panel reaches out above the graph)
+    let free = ui.ctx().pointer_hover_pos().filter(|q| ui.ctx().layer_id_at(*q) == Some(ui.layer_id()) && ui.clip_rect().contains(*q));
+    let click_out = !resp.hovered() && free.is_some() && ui.input(|i| i.pointer.primary_clicked());
     for &(a, b, cx) in &breaks {
         let cx = cx.round();
         let base = r.top() + h;
@@ -789,7 +792,7 @@ fn fame_graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, points: &[
         let y = rest_y(x);
         let key = members[s.start].start;
         let rest = Rect::from_min_max(pos2(x - ICON / 2.0 - 6.0, y - 8.0), pos2(x + ICON / 2.0, y + ICON));
-        let keep = was_open == Some(key) && hover.is_some_and(|q| panel_of(s, x, y).0.union(rest).expand(4.0).contains(q));
+        let keep = was_open == Some(key) && free.is_some_and(|q| panel_of(s, x, y).0.union(rest).expand(4.0).contains(q));
         if keep || hover.is_some_and(|q| rest.contains(q)) {
             open = Some(key);
         }
@@ -828,7 +831,7 @@ fn fame_graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, points: &[
             }
         }
     }
-    if hover.is_some() {
+    if hover.is_some() || open.is_some() {
         // the growing follows the mouse
         ui.ctx().request_repaint();
     }
@@ -852,7 +855,7 @@ fn fame_graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, points: &[
             let m = &members[i];
             let c = cell_of(&s, panel, cols, k);
             let cell = Rect::from_min_max(pos2(c.x - cell_w / 2.0, c.y + ICON + 4.0 - ch), pos2(c.x + cell_w / 2.0, c.y + ICON + 4.0));
-            let under = t > 0.99 && hover.is_some_and(|q| cell.contains(q));
+            let under = t > 0.99 && free.is_some_and(|q| cell.contains(q));
             let mag = ui.ctx().animate_value_with_time(dock_id.with(("cell", m.start)), if under { 1.2 } else { 1.0 }, 0.08);
             let size = ICON * (0.6 + 0.4 * e) * mag;
             // from near the stack out to its cell
@@ -863,14 +866,18 @@ fn fame_graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, points: &[
             if under {
                 tip = Some(m.tip.clone());
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                if resp.clicked() {
+                if resp.clicked() || click_out {
                     clicked = Some(m.open);
                 }
             }
         }
     }
-    let resp = resp.on_hover_text(tip.unwrap_or_else(|| "Fame gained over the last 24 hours".into()));
-    let _ = resp;
+    if resp.hovered() {
+        let _ = resp.on_hover_text(tip.unwrap_or_else(|| "Fame gained over the last 24 hours".into()));
+    } else if let Some(t) = tip {
+        // over the panel, outside the graph
+        resp.show_tooltip_text(t);
+    }
     if let Some(start) = clicked {
         crate::window::open_later(ui.ctx(), format!("Battles:visit:{start}"));
     }
