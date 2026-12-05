@@ -1111,7 +1111,7 @@ Click it.",
                 vec!["profile.nice.dupes"],
             ),
             step(
-                "Your duped dungeons",
+                "Duped Dungeons",
                 "With Show dupes on, the dungeons that don't look duped are greyed out. Click a dungeon: its modifiers stand beside its name.",
                 Some("Battles:dupes"),
                 vec!["battles.dungeons"],
