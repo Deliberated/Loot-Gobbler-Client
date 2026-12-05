@@ -6,7 +6,7 @@
 //!
 //! Cheaters: the god mode rule of the damage table (real damage dealt, 2 % or more of a boss fight of 10 s or longer,
 //! but under 100 taken). One fight proves little, so a player is a potential cheater once it held in three of the
-//! dungeons they were seen in. A cheater: no damage taken at all in three sniffed dungeons in a row (of those they
+//! dungeons they were seen in. A cheater: no damage taken at all in five sniffed dungeons in a row (of those they
 //! dealt damage in); a dungeon in between where they took any breaks the row.
 
 use crate::dps_history::{Boss, PlayerRow, Run};
@@ -81,6 +81,9 @@ pub fn dupe_on_entry(visits: &[Visit], entered: &Visit) -> Option<DupeOnEntry> {
     (alike > 0).then_some(DupeOnEntry { in_a_row: alike + 1, done: before.len() })
 }
 
+/// How many sniffed dungeons in a row without a hit taken make a cheater.
+const SURE_ROW: usize = 5;
+
 /// The damage table's god mode rule: real damage dealt (2 % or more of a fight of 10 s or longer) but under 100
 /// taken. Never you.
 pub fn god_mode(b: &Boss, p: &PlayerRow) -> bool {
@@ -148,7 +151,7 @@ pub fn cheaters(runs: &[Run]) -> HashMap<String, Suspect> {
                 last_zero = s.start;
             }
         }
-        let level = if best >= 3 {
+        let level = if best >= SURE_ROW {
             Level::Sure
         } else if held >= 3 {
             Level::Potential
@@ -157,7 +160,7 @@ pub fn cheaters(runs: &[Run]) -> HashMap<String, Suspect> {
         };
         let last_god = list.iter().filter(|s| s.god).map(|s| s.start).max().unwrap_or(0);
         let shown = list.last().map_or_else(|| name.clone(), |s| s.name.clone());
-        out.insert(name, Suspect { level, last: last_god.max(if best >= 3 { last_zero } else { 0 }), name: shown });
+        out.insert(name, Suspect { level, last: last_god.max(if best >= SURE_ROW { last_zero } else { 0 }), name: shown });
     }
     out
 }
@@ -247,17 +250,19 @@ mod tests {
     }
 
     #[test]
-    fn three_god_mode_runs_potential_three_without_a_hit_in_a_row_sure() {
+    fn three_god_mode_runs_potential_five_without_a_hit_in_a_row_sure() {
         // taken: under 100 makes the god mode rule hold; 0 is no hit at all
         let of = |taken: &[i32]| -> Vec<Run> { taken.iter().enumerate().map(|(i, t)| run(i as i64, *t)).collect() };
         let level = |runs: &[Run]| cheaters(runs).get("sus").map(|s| s.level);
         assert_eq!(level(&of(&[50, 400, 50, 50])), Some(Level::Potential));
         assert_eq!(level(&of(&[50, 50])), None, "two are not enough");
-        assert_eq!(level(&of(&[0, 0, 0])), Some(Level::Sure));
-        // a hit in between breaks the row: the god mode rule still makes them a potential one
-        assert_eq!(level(&of(&[0, 0, 5, 0])), Some(Level::Potential));
-        assert_eq!(level(&of(&[0, 400, 0, 0, 400])), Some(Level::Potential));
-        assert_eq!(level(&of(&[400, 0, 0, 0, 400])), Some(Level::Sure));
-        assert!(!cheaters(&of(&[0, 0, 0])).contains_key("me"));
+        assert_eq!(level(&of(&[0, 0, 0, 0, 0])), Some(Level::Sure));
+        // four in a row are not enough: the god mode rule still makes them a potential one
+        assert_eq!(level(&of(&[0, 0, 0, 0])), Some(Level::Potential));
+        // a hit in between breaks the row
+        assert_eq!(level(&of(&[0, 0, 0, 5, 0, 0])), Some(Level::Potential));
+        assert_eq!(level(&of(&[0, 0, 400, 0, 0, 0, 0, 400])), Some(Level::Potential));
+        assert_eq!(level(&of(&[400, 0, 0, 0, 0, 0, 400])), Some(Level::Sure));
+        assert!(!cheaters(&of(&[0, 0, 0, 0, 0])).contains_key("me"));
     }
 }
