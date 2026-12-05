@@ -303,6 +303,8 @@ pub fn graph(
     // the fame bonuses: a dungeon the route runs counts there; the one a difficulty takes gets a run split off ahead
     // of it; the rest are run from the start. One the route runs only later is in the bonus's own block too: it can
     // be done now for the bonus alone, or later with the mission (dashed)
+    // the blocks of dungeons several bonuses need: which bonuses, the block
+    let mut shared_blocks: Vec<(Vec<&str>, usize)> = Vec::new();
     for (bname, left) in bonuses {
         let bkey = route_key(bname);
         g.goals.push((bkey.clone(), bname.clone()));
@@ -362,17 +364,28 @@ pub fn graph(
                 }
                 continue;
             }
-            // another tracked bonus needs it too: a block of its own, run once for both (the next bonus finds it
-            // run by the route, above)
-            if bonuses.iter().filter(|(_, l)| l.iter().any(|x| plain(x) == p)).count() > 1 {
-                g.nodes.push(Node {
-                    bundle: Bundle::All(vec![(d.clone(), 1)]),
-                    mission: bkey.clone(),
-                    name: bname.clone(),
-                    level: 0,
-                    sub: 0,
-                });
-                g.to_goal.push((g.nodes.len() - 1, bkey.clone()));
+            // other tracked bonuses need it too: a block of its own, run once for all of them, together with the
+            // others the same bonuses need (the next bonus finds it run by the route, above)
+            let needs: Vec<&str> = bonuses.iter().filter(|(_, l)| l.iter().any(|x| plain(x) == p)).map(|(n, _)| n.as_str()).collect();
+            if needs.len() > 1 {
+                match shared_blocks.iter().find(|(n, _)| *n == needs).map(|(_, i)| *i) {
+                    Some(i) => {
+                        if let Bundle::All(v) = &mut g.nodes[i].bundle {
+                            v.push((d.clone(), 1));
+                        }
+                    }
+                    None => {
+                        g.nodes.push(Node {
+                            bundle: Bundle::All(vec![(d.clone(), 1)]),
+                            mission: bkey.clone(),
+                            name: bname.clone(),
+                            level: 0,
+                            sub: 0,
+                        });
+                        g.to_goal.push((g.nodes.len() - 1, bkey.clone()));
+                        shared_blocks.push((needs, g.nodes.len() - 1));
+                    }
+                }
                 continue;
             }
             rest.push(d.clone());
@@ -546,18 +559,20 @@ mod tests {
     #[test]
     fn a_dungeon_two_bonuses_need_is_run_once_for_both() {
         let bonuses = vec![
-            ("Tunnel Rat".to_string(), vec!["Forbidden Jungle".to_string(), "Snake Pit".to_string()]),
-            ("Jungle Fever".to_string(), vec!["Forbidden Jungle".to_string(), "Pirate Cave".to_string()]),
+            ("Tunnel Rat".to_string(), vec!["Forbidden Jungle".to_string(), "Snake Pit".to_string(), "Spider Den".to_string()]),
+            ("Jungle Fever".to_string(), vec!["Forbidden Jungle".to_string(), "Pirate Cave".to_string(), "Spider Den".to_string()]),
         ];
         let g = graph(&frostbound(), &[], &difficulty(), &[], &HashMap::new(), &bonuses, 0);
-        let jungle = (0..g.nodes.len()).find(|&i| g.nodes[i].bundle == Bundle::All(vec![("Forbidden Jungle".into(), 1)]));
-        let jungle = jungle.expect("Forbidden Jungle in a block of its own");
+        // the two both need: one block
+        let both = Bundle::All(vec![("Forbidden Jungle".into(), 1), ("Spider Den".into(), 1)]);
+        let jungle = (0..g.nodes.len()).find(|&i| g.nodes[i].bundle == both);
+        let jungle = jungle.expect("Forbidden Jungle and Spider Den in a block of their own");
         assert!(g.to_goal.contains(&(jungle, "bonus:Tunnel Rat".into())));
         assert!(g.counts_for.contains(&(jungle, "bonus:Jungle Fever".into())));
         // in neither bonus's own block
         assert!(g.nodes.iter().any(|n| n.bundle == Bundle::Bonus(vec!["Snake Pit".into()])));
         assert!(g.nodes.iter().any(|n| n.bundle == Bundle::Bonus(vec!["Pirate Cave".into()])));
-        assert_eq!(g.runs(), 3, "the jungle counted once");
+        assert_eq!(g.runs(), 4, "the jungle and the den counted once");
     }
 
     #[test]
