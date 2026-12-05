@@ -60,6 +60,27 @@ pub fn dupes(visits: &[Visit]) -> HashMap<i64, Level> {
     out
 }
 
+/// What entering a dungeon tells when its modifiers are those of the visits of it before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DupeOnEntry {
+    /// How many visits of it in a row have these modifiers, this one included (2: a potential dupe, 3+: a dupe).
+    pub in_a_row: usize,
+    /// How many times you did this dungeon before (the visits kept).
+    pub done: usize,
+}
+
+/// The dungeon just entered against the visits of it before: alike when its modifiers are those of the last one.
+pub fn dupe_on_entry(visits: &[Visit], entered: &Visit) -> Option<DupeOnEntry> {
+    let k = key(entered);
+    if k.is_empty() {
+        return None;
+    }
+    let mut before: Vec<&Visit> = visits.iter().filter(|v| !v.hidden && v.dungeon == entered.dungeon && v.start < entered.start).collect();
+    before.sort_by_key(|v| v.start);
+    let alike = before.iter().rev().take_while(|v| key(v) == k).count();
+    (alike > 0).then_some(DupeOnEntry { in_a_row: alike + 1, done: before.len() })
+}
+
 /// The damage table's god mode rule: real damage dealt (2 % or more of a fight of 10 s or longer) but under 100
 /// taken. Never you.
 pub fn god_mode(b: &Boss, p: &PlayerRow) -> bool {
@@ -176,6 +197,20 @@ mod tests {
         assert_eq!(d.get(&6), Some(&Level::Potential));
         // no modifiers known: never alike
         assert!(dupes(&[visit("Pirate Cave", 1, &[]), visit("Pirate Cave", 2, &[])]).is_empty());
+    }
+
+    #[test]
+    fn entering_a_dungeon_with_the_last_ones_modifiers() {
+        let v = vec![
+            visit("Ice Citadel", 1, &["Y"]),
+            visit("Ice Citadel", 2, &["X", "Y"]),
+            visit("Pirate Cave", 3, &["X", "Y"]),
+            visit("Ice Citadel", 4, &["Y", "X"]),
+        ];
+        assert_eq!(dupe_on_entry(&v, &visit("Ice Citadel", 5, &["X", "Y", "|S"])), Some(DupeOnEntry { in_a_row: 3, done: 3 }));
+        assert_eq!(dupe_on_entry(&v, &visit("Pirate Cave", 5, &["X", "Y"])), Some(DupeOnEntry { in_a_row: 2, done: 1 }));
+        assert_eq!(dupe_on_entry(&v, &visit("Ice Citadel", 5, &["Z"])), None);
+        assert_eq!(dupe_on_entry(&v, &visit("Ice Citadel", 5, &[])), None);
     }
 
     fn run(start: i64, taken: i32) -> Run {

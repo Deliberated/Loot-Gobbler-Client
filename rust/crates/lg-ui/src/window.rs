@@ -6,6 +6,18 @@ use crate::{battles, characters, game_modes, guild, inventory, profile, shell, s
 use lg_app::properties::Properties;
 use std::path::Path;
 
+/// What the duplicated dungeon alert shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DupeAlert {
+    pub dungeon: String,
+    /// The modifiers (mods.xml ids).
+    pub modifiers: Vec<String>,
+    /// How many visits of it in a row have them, this one included.
+    pub in_a_row: usize,
+    /// How many times it was done before.
+    pub done: usize,
+}
+
 /// What a view asks the app to do (the views only read the records and the settings).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Ask {
@@ -196,6 +208,8 @@ pub struct Window {
     asks: Vec<Ask>,
     /// The question shown over the window, if any.
     confirm: Option<Ask>,
+    /// "Oh ooh": the dungeon just entered has the modifiers of the visits of it before (shown until closed).
+    pub dupe_alert: Option<DupeAlert>,
     /// "Copy as image": the character whose card is drawn for the grab, and for how many frames yet.
     card: Option<(i32, u8)>,
     /// A ping editor open over the window.
@@ -281,6 +295,7 @@ impl Window {
             themed: false,
             asks: Vec::new(),
             confirm: None,
+            dupe_alert: None,
             card: None,
             dialog: None,
             pending_dialog: None,
@@ -570,6 +585,104 @@ impl Window {
         }
         self.card = if left > 1 { Some((id, left - 1)) } else { None };
         ctx.request_repaint();
+    }
+
+    /// The duplicated dungeon alert: the portal, the name with its tag, how often you did it, the modifiers' effects;
+    /// OK closes it, "Show dupes" opens the dungeons with the dupes shown.
+    fn dupe_popup(&mut self, ctx: &egui::Context, app: &lg_app::App) {
+        let Some(a) = &self.dupe_alert else { return };
+        let p = self.palette;
+        let data = app.world.data();
+        let portal = data.dungeons.portal_by_name.get(&a.dungeon).copied().unwrap_or(-1);
+        let icon = self.icons.fitted(ctx, data, portal, 64, 64);
+        let effects: Vec<String> = a
+            .modifiers
+            .iter()
+            .filter(|m| !m.starts_with('|'))
+            .map(|m| match data.dungeons.modifier_text.get(m) {
+                Some((_, about)) if !about.is_empty() => about.clone(),
+                Some((name, _)) => name.clone(),
+                None => m.clone(),
+            })
+            .collect();
+        let level = if a.in_a_row >= 3 { lg_app::suspects::Level::Sure } else { lg_app::suspects::Level::Potential };
+        let mut close = false;
+        let mut show = false;
+        let modal = egui::Modal::new(egui::Id::unique("dupe-alert")).frame(egui::Frame::NONE).show(ctx, |ui| {
+            use crate::jtext;
+            use egui::{Align2, pos2, vec2};
+            let painter = ui.painter().clone();
+            let f = crate::widgets::text(18.0);
+            let mf = crate::widgets::text(16.0);
+            let (lh, mh) = (jtext::height(&painter, &f), jtext::height(&painter, &mf));
+            let nf = crate::widgets::text(26.0);
+            let nh = jtext::height(&painter, &nf);
+            let ordinal = |n: usize| {
+                let suffix = match (n % 10, n % 100) {
+                    (_, 11..=13) => "th",
+                    (1, _) => "st",
+                    (2, _) => "nd",
+                    (3, _) => "rd",
+                    _ => "th",
+                };
+                format!("{n}{suffix}")
+            };
+            let done = format!("Your {} {}  ·  {} in a row with these modifiers", ordinal(a.done + 1), a.dungeon, a.in_a_row);
+            let text_w = jtext::width(&painter, &done, &f)
+                .max(effects.iter().map(|e| jtext::width(&painter, e, &mf)).fold(0.0, f32::max))
+                .max(jtext::width(&painter, &a.dungeon, &nf) + 130.0);
+            let w = (64.0 + 18.0 + text_w + 48.0).max(460.0);
+            let body_h = (nh + lh + 8.0 + effects.len() as f32 * mh).max(64.0);
+            let h = 34.0 + 20.0 + body_h + 20.0 + 36.0 + 16.0;
+            let (r, _) = ui.allocate_exact_size(vec2(w, h), egui::Sense::hover());
+            painter.rect(r, 0.0, p.paper, egui::Stroke::new(1.0, p.line), egui::StrokeKind::Inside);
+            let head = egui::Rect::from_min_size(r.min, vec2(w, 34.0));
+            painter.rect_filled(head, 0.0, p.title);
+            jtext::draw(
+                &painter,
+                pos2(head.left() + 12.0, head.center().y),
+                Align2::LEFT_CENTER,
+                "Oh ooh! A duplicated dungeon",
+                &f,
+                p.title_fg,
+            );
+            let top = head.bottom() + 20.0;
+            if let Some(t) = &icon {
+                painter.image(
+                    t.id(),
+                    egui::Rect::from_min_size(pos2(r.left() + 24.0, top), vec2(64.0, 64.0)),
+                    crate::detail::uv(),
+                    egui::Color32::WHITE,
+                );
+            }
+            let tx = r.left() + 24.0 + 64.0 + 18.0;
+            let name = jtext::draw(&painter, pos2(tx, top), Align2::LEFT_TOP, &a.dungeon, &nf, p.ink);
+            let (t, c) = crate::suspects::tag_of(level, "DUPE");
+            crate::widgets::tag(&painter, pos2(name.right() + 10.0, name.center().y), &t, c);
+            let mut y = top + nh;
+            jtext::draw(&painter, pos2(tx, y), Align2::LEFT_TOP, &done, &f, crate::theme::fixed::MUTED);
+            y += lh + 8.0;
+            for e in &effects {
+                jtext::draw(&painter, pos2(tx, y), Align2::LEFT_TOP, e, &mf, crate::battles::MODIFIER_GREEN);
+                y += mh;
+            }
+            let small = crate::widgets::small();
+            let bw = |t: &str| (jtext::width(&painter, &t.to_uppercase(), &small) + 32.0).max(108.0);
+            let ok = egui::Rect::from_min_size(pos2(r.right() - 16.0 - bw("OK"), r.bottom() - 16.0 - 36.0), vec2(bw("OK"), 36.0));
+            let sr = egui::Rect::from_min_size(pos2(ok.left() - 8.0 - bw("Show dupes"), ok.top()), vec2(bw("Show dupes"), 36.0));
+            if crate::inventory::button(ui, &p, sr, "Show dupes", false, "dupe-alert-show") {
+                show = true;
+            }
+            if crate::inventory::button(ui, &p, ok, "OK", false, "dupe-alert-ok") {
+                close = true;
+            }
+        });
+        if show {
+            self.open("Battles:dupes");
+        }
+        if close || show || modal.should_close() {
+            self.dupe_alert = None;
+        }
     }
 
     /// The question asked over the window: its buttons answer it, closing it is "no".
@@ -906,6 +1019,7 @@ impl Window {
             }
         }
         self.question(ui.ctx());
+        self.dupe_popup(ui.ctx(), app);
         self.grab_card(ui, app);
         // the Newcomer's Guide over all of it
         let seen =

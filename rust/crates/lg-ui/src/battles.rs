@@ -766,7 +766,7 @@ pub fn hit_source(data: &lg_gamedata::GameData, enemy: i32) -> String {
 /// exaltation progress.
 /// Gives the run whose boss damage was asked for (None inside: the one in progress), with the boss clicked.
 /// The modifiers' colour in a dungeon's detail.
-const MODIFIER_GREEN: Color32 = Color32::from_rgb(0x6F, 0xCF, 0x73);
+pub(crate) const MODIFIER_GREEN: Color32 = Color32::from_rgb(0x6F, 0xCF, 0x73);
 
 fn detail(ui: &mut Ui, c: &mut Ctx, v: &Visit, current: bool, side: Rect) -> Option<(Option<i64>, Option<usize>)> {
     let asked = std::cell::RefCell::new(None);

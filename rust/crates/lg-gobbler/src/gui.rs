@@ -46,6 +46,8 @@ pub struct Gui {
     seen_player: Option<String>,
     seen_matrix: i64,
     seen_at: i64,
+    /// The dungeon visit last looked at for a dupe (its start).
+    seen_visit: Option<i64>,
     overlays: lg_ui::overlay_windows::OverlayWindows,
     /// A file or folder picker open on its thread: the setting it is for, and where its answer comes.
     choosing: Option<(String, std::sync::mpsc::Receiver<Option<PathBuf>>)>,
@@ -89,6 +91,7 @@ impl Gui {
             seen_player: None,
             seen_matrix: 0,
             seen_at: now_ms(),
+            seen_visit: None,
             overlays: Default::default(),
             choosing: None,
             frames: 0,
@@ -116,6 +119,8 @@ impl Gui {
         g.seen_saves = g.app.amulet_saves.count();
         g.seen_player = g.app.players.active.clone();
         g.seen_matrix = g.app.cooldowns.matrix_fired;
+        // a dungeon you were in already when the app started: not entered now
+        g.seen_visit = g.app.dungeon_visits.current.as_ref().map(|v| v.start);
         // Java: the startup sound once the window is up
         let sounds = crate::sound::Sounds(&g.window.props);
         sounds.startup(sounds.saved_startup());
@@ -471,6 +476,23 @@ impl Gui {
                 lg_app::Heard::Object(t) => s.object(self.app.world.data(), t),
                 lg_app::Heard::Chat { channel, from_me, text } => s.chat(channel, from_me, &text),
                 lg_app::Heard::Trade => s.trade(),
+            }
+        }
+        // a dungeon entered with the modifiers of the visits of it before: "oh ooh" and the alert
+        let entered = self.app.dungeon_visits.current.as_ref().map(|v| v.start);
+        if entered != self.seen_visit {
+            self.seen_visit = entered;
+            if let Some(v) = &self.app.dungeon_visits.current
+                && let Some(d) = lg_app::suspects::dupe_on_entry(&self.app.dungeon_visits.visits, v)
+            {
+                lg_app::applog::line("dupes", &format!("{} entered with the modifiers of the {} before", v.dungeon, d.in_a_row - 1));
+                s.play("uh_oh.wav");
+                self.window.dupe_alert = Some(lg_ui::window::DupeAlert {
+                    dungeon: v.dungeon.clone(),
+                    modifiers: v.modifiers.clone(),
+                    in_a_row: d.in_a_row,
+                    done: d.done,
+                });
             }
         }
         let saves = self.app.amulet_saves.count();

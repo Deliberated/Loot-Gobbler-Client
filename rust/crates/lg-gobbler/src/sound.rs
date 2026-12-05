@@ -58,6 +58,7 @@ bundled!(
     "matrix_break_shatter.wav",
     "matrix_break_brownout.wav",
     "matrix_break_reactor.wav",
+    "uh_oh.wav",
 );
 
 /// A decoded sound: 16-bit mono samples at their rate.
