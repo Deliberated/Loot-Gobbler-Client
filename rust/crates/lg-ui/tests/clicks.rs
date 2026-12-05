@@ -54,7 +54,8 @@ fn clear_all_dungeons_asks_first() {
         win,
     );
     h.run_steps(2);
-    click(&mut h, Pos2::new(1197.0, 151.0));
+    // "Clear all" in the Dungeons section head, below the settings bar
+    click(&mut h, Pos2::new(1197.0, 209.0));
     let asks = h.state_mut().take_asks();
     assert!(asks.is_empty(), "{asks:?}");
     h.run_steps(2);
