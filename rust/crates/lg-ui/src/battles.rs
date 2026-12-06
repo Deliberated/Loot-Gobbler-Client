@@ -144,7 +144,7 @@ impl BattlesView {
             for e in &v.exalts {
                 d.exalts += i64::from((e.after.min(cap) - e.before.min(cap)).max(0));
             }
-            if dungeon_visits::completed(v, &app.dps_history) == Some(true) {
+            if dungeon_visits::completed(v, &app.dps_history, app.world.data()) == Some(true) {
                 d.completed += 1;
                 if app.world.data().difficulty.get(&v.dungeon).is_some_and(|x| *x >= EXALT_DUNGEON) {
                     d.exalt_dungeons += 1;
@@ -657,7 +657,7 @@ fn tile(
             "Dungeon difficulty",
         );
     }
-    let not_done = !current && v.died_at < 0 && dungeon_visits::completed(v, &app.dps_history) == Some(false);
+    let not_done = !current && v.died_at < 0 && dungeon_visits::completed(v, &app.dps_history, app.world.data()) == Some(false);
     if not_done {
         let tw = crate::widgets::tag_width(painter, "NOT COMPLETED");
         let br = crate::widgets::tag(painter, pos2(rx - 10.0 - tw, name.center().y), "NOT COMPLETED", crate::widgets::tag_colour::DIED);
@@ -1244,7 +1244,7 @@ fn guildmates(
     let last = run.and_then(|r| r.main_boss());
     let mut finished: std::collections::HashSet<String> = std::collections::HashSet::new();
     if let Some(b) = last
-        && dungeon_visits::completed(v, &app.dps_history) != Some(false)
+        && dungeon_visits::completed(v, &app.dps_history, app.world.data()) != Some(false)
     {
         finished.extend(b.players.iter().map(|p| p.name.to_lowercase()));
     }

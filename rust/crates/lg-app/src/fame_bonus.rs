@@ -325,14 +325,15 @@ pub fn plain(name: &str) -> String {
         .to_lowercase()
 }
 
-/// How often a character completed a dungeon (its counts from the character list): None where the game does not
-/// count it (the Neo alien dungeons).
+/// How often a character completed a dungeon (its counts from the character list, with the clears the app saw). One
+/// the game does not count (the Neo alien dungeons): the clears the app saw, None without any (not known).
 pub fn completed(counts: Option<&BTreeMap<String, i32>>, dungeon: &str) -> Option<i32> {
     let p = plain(dungeon);
+    let found = counts.and_then(|c| c.iter().find(|(n, _)| plain(n) == p).map(|(_, v)| *v));
     if !lg_gamedata::char_stats::dungeon_names().any(|n| plain(n) == p) {
-        return None;
+        return found.filter(|n| *n > 0);
     }
-    Some(counts.and_then(|c| c.iter().find(|(n, _)| plain(n) == p).map(|(_, v)| *v)).unwrap_or(0))
+    Some(found.unwrap_or(0))
 }
 
 /// A character's dungeon counts: those its character list sent (at the last login), and where that list has a dungeon
@@ -444,6 +445,11 @@ mod tests {
         // the names as the game writes them
         assert_eq!(completed(Some(&counts), "Oryx\u{2019}s Castle"), Some(1));
         assert_eq!(completed(None, "Santa's Workshop"), Some(0));
+        // the game does not count the Neo dungeons: a clear the app saw counts, else not known
+        assert_eq!(completed(None, "Neo Katalund"), None);
+        let seen = with_cleared(Some(&counts), ["Neo Katalund"].into_iter()).unwrap();
+        assert_eq!(completed(Some(&seen), "Neo Katalund"), Some(1));
+        assert_eq!(completed(Some(&seen), "Neo Untaris"), None);
         // the Neo alien dungeons are not counted
         let farther = SETS.iter().find(|s| s.name == "Farther Out").unwrap();
         assert_eq!(progress(farther, None), (0, 0, 4));

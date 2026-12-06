@@ -787,10 +787,10 @@ impl DungeonVisits {
 
     /// Java `exportSync`: the visits as the file has them, each judged completed or not (the guild counts completed
     /// runs); over the limit, the oldest lose their hits and damage first.
-    pub fn export_sync(&self, history: &DpsHistory) -> String {
+    pub fn export_sync(&self, history: &DpsHistory, data: &lg_gamedata::GameData) -> String {
         let mut trimmed = self.visits.clone();
         for v in &mut trimmed {
-            v.completed = completed(v, history);
+            v.completed = completed(v, history, data);
         }
         let mut texts: Vec<String> = trimmed.iter().map(crate::files::visit).collect();
         let size = |t: &[String]| 2 + t.iter().map(String::len).sum::<usize>() + t.len().saturating_sub(1);
@@ -827,12 +827,19 @@ impl DungeonVisits {
     }
 }
 
-/// Java `DungeonVisits.completed`: whether its boss died (None: not known).
-pub fn completed(v: &Visit, history: &crate::dps_history::DpsHistory) -> Option<bool> {
+/// Java `DungeonVisits.completed`: whether its boss died (None: not known). In an alien dungeon, a run that met a
+/// mid-boss but never its final boss is not completed (the mid-boss, the biggest seen, would pass for it).
+pub fn completed(v: &Visit, history: &crate::dps_history::DpsHistory, data: &lg_gamedata::GameData) -> Option<bool> {
     if v.victory {
         return Some(true);
     }
     let run = run_of(v, history);
+    if let Some(r) = run {
+        let has = |label: &str| r.bosses.iter().any(|b| data.object(b.object_type).is_some_and(|o| o.has_label(label)));
+        if has("ALIEN_MIDBOSS") && !has("ALIEN_BOSS") {
+            return Some(false);
+        }
+    }
     let Some(main) = run.and_then(|r| r.main_boss()) else {
         return if v.run_start == 0 { Some(false) } else { None };
     };

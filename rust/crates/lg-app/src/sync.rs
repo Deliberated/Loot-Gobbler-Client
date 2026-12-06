@@ -31,7 +31,7 @@ impl App {
             "pets" => files::pets(&self.pets),
             "dps_history" => files::runs(&self.dps_history),
             "profile" => files::profile(&self.profile),
-            "dungeon_visits" => self.dungeon_visits.export_sync(&self.dps_history),
+            "dungeon_visits" => self.dungeon_visits.export_sync(&self.dps_history, self.world.data()),
             "amulet_saves" => files::amulet(&self.amulet_saves),
             "holdings" => files::holdings_json(&self.holdings),
             "upe" => files::upe(&mut self.upe),

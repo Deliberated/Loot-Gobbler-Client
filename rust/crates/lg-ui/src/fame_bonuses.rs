@@ -377,9 +377,11 @@ fn cell(
     open: bool,
 ) -> CellClick {
     let painter = ui.painter();
+    // of all its dungeons (one the game does not count is done once the app saw you clear it)
     let (done, counted, unknown) = fame_bonus::progress(set, counts);
-    let share = if counted == 0 { 0.0 } else { done as f32 / counted as f32 };
-    let complete = counted > 0 && done == counted && unknown == 0;
+    let all = counted + unknown;
+    let share = if all == 0 { 0.0 } else { done as f32 / all as f32 };
+    let complete = all > 0 && done == all;
     let colour = share_colour(p, share);
     let resp = ui.interact(r, ui.scope_id().with(("fame-cell", set.name)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
     painter.rect_filled(r, 8.0, p.header);
@@ -433,7 +435,7 @@ fn cell(
     );
     jtext::draw(painter, pos2(x, r.bottom() - 10.0), Align2::LEFT_BOTTOM, set.bonus, &text(14.0), p.gold);
     // the count
-    let count = format!("{done}/{counted}");
+    let count = format!("{done}/{all}");
     jtext::draw(
         painter,
         pos2(r.right() - 14.0, r.center().y + 2.0),
@@ -442,7 +444,7 @@ fn cell(
         &crate::theme::head(22.0),
         if complete { fixed::GREEN } else { colour },
     );
-    let sub = if unknown > 0 { format!("+{unknown} not counted") } else { format!("{}%", (share * 100.0).round() as i32) };
+    let sub = if unknown > 0 { format!("{unknown} not counted") } else { format!("{}%", (share * 100.0).round() as i32) };
     jtext::draw(painter, pos2(r.right() - 14.0, r.bottom() - 10.0), Align2::RIGHT_BOTTOM, &sub, &text(13.0), fixed::MUTED);
     // the route mark: tracked on the quest route
     let tr = track_rect(r);
@@ -451,9 +453,9 @@ fn cell(
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(if tracked { "On the quest route: click to take it off" } else { "Track it on the quest route (Overview)" });
     route_mark(painter, tr.center(), tracked, tresp.hovered(), p);
-    let mut tip = format!("{}: {}\n{done} of {counted} done", set.name, set.group);
+    let mut tip = format!("{}: {}\n{done} of {all} done", set.name, set.group);
     if unknown > 0 {
-        tip += &format!("\n{unknown} the game does not count for a character (they may be done)");
+        tip += &format!("\n{unknown} the game does not count for a character, and the app has not seen you clear (they may be done)");
     }
     tip += "\nClick: its dungeons";
     let body = Rect::from_min_max(r.min, pos2(tr.left() - 4.0, r.bottom()));
@@ -526,8 +528,8 @@ fn bar(
     let painter = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
     painter.rect_filled(Rect::from_min_size(r.min, vec2(r.width(), full)), 8.0, p.paper);
     painter.rect_stroke(Rect::from_min_size(r.min, vec2(r.width(), full)), 8.0, Stroke::new(1.0, p.line), StrokeKind::Inside);
-    let (done, counted, _) = fame_bonus::progress(set, counts);
-    let head = format!("{} · {} · {done} of {counted} done", set.name, set.group);
+    let (done, counted, unknown) = fame_bonus::progress(set, counts);
+    let head = format!("{} · {} · {done} of {} done", set.name, set.group, counted + unknown);
     jtext::draw(&painter, pos2(r.left() + 14.0, r.top() + 24.0), Align2::LEFT_CENTER, &head, &text(15.0), p.ink_soft);
     let label = if tracked { "Take off the quest route" } else { "Track on the quest route" };
     let bw = jtext::width(&painter, &label.to_uppercase(), &widgets::small()) + 32.0;
@@ -581,7 +583,9 @@ fn bar(
             }
             if ready {
                 let tip = match n {
-                    None => format!("{name} (difficulty {dt}): the game does not count it for a character"),
+                    None => format!(
+                        "{name} (difficulty {dt}): the game does not count it for a character, and the app has not seen you clear it"
+                    ),
                     Some(0) => format!("{name} (difficulty {dt}): not done on this character yet"),
                     Some(n) => format!("{name} (difficulty {dt}): done {n} time{}", if n == 1 { "" } else { "s" }),
                 };
