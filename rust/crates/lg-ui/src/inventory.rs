@@ -1788,7 +1788,9 @@ impl InventoryView {
             ids.sort();
             for id in ids {
                 let (base, n) = forge_stack(&full_name(id));
-                let rep = *first.entry(base).or_insert(id);
+                // a shiny one its own card (the same name as the normal one)
+                let shiny = data.items.item(id).is_some_and(|i| i.is_shiny());
+                let rep = *first.entry(format!("{base}{}", if shiny { "#shiny" } else { "" })).or_insert(id);
                 let held = &copies[&id];
                 *qty.entry(rep).or_default() += held.len() * n;
                 merged.entry(rep).or_default().extend(held.iter().cloned());
@@ -1798,7 +1800,14 @@ impl InventoryView {
             let qty = copies.iter().map(|(id, h)| (*id, h.len())).collect();
             (copies, qty)
         };
-        let name = |id: i32| if forge { forge_stack(&full_name(id)).0 } else { full_name(id) };
+        let name = |id: i32| {
+            if !forge {
+                return full_name(id);
+            }
+            let base = forge_stack(&full_name(id)).0;
+            let shiny = data.items.item(id).is_some_and(|i| i.is_shiny()) && !base.to_lowercase().contains("shiny");
+            if shiny { format!("{base} (Shiny)") } else { base }
+        };
         let many = |held: &[lg_app::loadout::Held], id: i32| if forge { qty.get(&id).copied().unwrap_or(held.len()) } else { held.len() };
         // per side: each key with that side's copies (a place whose side is not known counts as regular)
         let side_of = |seasonal: bool| {
@@ -3957,15 +3966,8 @@ fn pop_places(
     let lh = jtext::height(painter, &f16);
     let col_w = ((r.width() - 30.0) / 2.0).floor();
     let mut bottom = r.top() + 14.0;
-    for (k, seasonal) in [true, false].into_iter().enumerate() {
-        let cx = r.left() + 15.0 + k as f32 * col_w;
-        let mut y = r.top() + 14.0;
-        if draw {
-            let label = if seasonal { "SEASONAL" } else { "REGULAR" };
-            jtext::draw(painter, pos2(cx + col_w / 2.0, y), Align2::CENTER_TOP, label, &fs, fixed::MUTED);
-        }
-        y += jtext::height(painter, &fs) + 8.0;
-        // the same places together: "8x Vault · Gift chest"
+    // the amounts in front ("4x"), in a column as wide as the widest
+    let place_counts = |seasonal: bool| {
         let mut places: Vec<(String, &lg_app::loadout::Held, usize)> = Vec::new();
         for h in held.iter().filter(|h| (h.seasonal == Some(true)) == seasonal) {
             let pl = place_of(app, h);
@@ -3974,6 +3976,23 @@ fn pop_places(
                 None => places.push((pl, h, 1)),
             }
         }
+        places
+    };
+    let count_w = [true, false]
+        .into_iter()
+        .flat_map(|s| place_counts(s).into_iter().map(|(_, _, n)| n))
+        .map(|n| jtext::width(painter, &format!("{n}x"), &f16))
+        .fold(0.0f32, f32::max);
+    for (k, seasonal) in [true, false].into_iter().enumerate() {
+        let cx = r.left() + 15.0 + k as f32 * col_w;
+        let mut y = r.top() + 14.0;
+        if draw {
+            let label = if seasonal { "SEASONAL" } else { "REGULAR" };
+            jtext::draw(painter, pos2(cx + col_w / 2.0, y), Align2::CENTER_TOP, label, &fs, fixed::MUTED);
+        }
+        y += jtext::height(painter, &fs) + 8.0;
+        // the same places together: "8x <item> <place> Vault · Gift chest"
+        let places = place_counts(seasonal);
         if places.is_empty() {
             if draw {
                 jtext::draw(painter, pos2(cx, y), Align2::LEFT_TOP, "none", &f16, fixed::MUTED);
@@ -3982,13 +4001,16 @@ fn pop_places(
         }
         for (n, (pl, h, count)) in places.iter().enumerate() {
             if draw {
-                let ir = Rect::from_min_size(pos2(cx, y), vec2(ICON_B, ICON_B));
+                // clear of the divider before the regular side
+                let nx = cx + 14.0 + count_w;
+                jtext::draw(painter, pos2(nx, y + ICON_B / 2.0), Align2::RIGHT_CENTER, &format!("{count}x"), &f16, p.gold);
+                let ir = Rect::from_min_size(pos2(nx + 8.0, y), vec2(ICON_B, ICON_B));
                 if let Some(t) = icons.object(ui.ctx(), app.world.data(), id, (ICON_B - 8.0) as u32) {
                     painter.image(t.id(), ir.shrink(4.0), uv(), Color32::WHITE);
                 }
                 let pr = Rect::from_min_size(pos2(ir.right() + 6.0, y), vec2(ICON_B, ICON_B));
                 place_look(ui, painter, icons, app, h, id, pr, ("pop-place", id, seasonal, n));
-                let t = if *count > 1 { format!("{count}x {pl}") } else { pl.clone() };
+                let t = pl.clone();
                 let room = (col_w - (pr.right() - cx) - 24.0).max(20.0);
                 let t = widgets::fit(painter, &t, &f16, room);
                 jtext::draw(painter, pos2(pr.right() + 10.0, y + ICON_B / 2.0), Align2::LEFT_CENTER, &t, &f16, p.ink);
@@ -4027,7 +4049,8 @@ fn bar_frame(full: &egui::Painter, p: &Palette, real_card: Rect, card: Rect, bar
         card_fill,
         glow,
     );
-    let fade_end = (bar.top() + 110.0).min(bar.bottom() - 2.0);
+    // clear of the 3 px frame at the bottom (over it, the line came out thinner where the fade reached)
+    let fade_end = (bar.top() + 110.0).min(bar.bottom() - 4.0);
     if fade_end > bar.top() + 3.0 {
         // softly out, rounded: each point of a fine grid a mix of the two colours by its distance from the card
         // (an ellipse: as far down as `fade_end`, `spread` out to either side)

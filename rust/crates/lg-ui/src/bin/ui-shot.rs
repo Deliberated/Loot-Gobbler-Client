@@ -941,6 +941,11 @@ fn main() {
                         win.open("Inventory:keys");
                         win.inventory.key_selected = Some(k);
                     }
+                    // "Inventory:forge:<item id>": the Forge page with that material clicked
+                    if let Some(k) = tab.strip_prefix("Inventory:forge:").and_then(|k| k.parse::<i32>().ok()) {
+                        win.open("Inventory:forge");
+                        win.inventory.forge_selected = Some(k);
+                    }
                     // "tour:<id>:<step>": a What's New tour's step over the window (-1 the greeting)
                     if let Some((id, at)) = tab.strip_prefix("tour:").and_then(|r| r.rsplit_once(':')) {
                         win.open("Profile");
