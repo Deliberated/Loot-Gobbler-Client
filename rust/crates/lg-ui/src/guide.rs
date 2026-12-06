@@ -1129,6 +1129,28 @@ Click OK.",
                 vec!["dupe.alert.ok"],
             ),
         ],
+    }, Tour {
+        id: "v0.1.4",
+        steps: vec![
+            step(
+                "Forge",
+                "New in your Inventory: the Forge page, for everything you forge with.
+
+Click it.",
+                Some("Inventory"),
+                vec!["inventory.forge.tab"],
+                vec!["inventory.forge.tab"],
+            ),
+            step(
+                "Your forge materials",
+                "Essences, set tokens, shards, engravings, blueprints, ores, marks and more, from all your characters and vaults: how many you have, seasonal and regular. A stack like Shard x15 counts as 15.
+
+Click one to see where they are.",
+                Some("Inventory:forge"),
+                vec!["inventory.forge"],
+                Vec::new(),
+            ),
+        ],
     }]
 }
 

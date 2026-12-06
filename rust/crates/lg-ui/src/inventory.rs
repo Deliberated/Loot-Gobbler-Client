@@ -768,8 +768,12 @@ impl InventoryView {
         // the forge resources, right-aligned on the same row: the regular side at the right, the seasonal one before it
         let pages_end = pages_x + widgets::segmented_width(ui.painter(), &PAGES, false) + 10.0;
         crate::guide::mark(ui, "inventory.pages", Rect::from_min_max(pos2(pages_x, all.top()), pos2(pages_end - 10.0, all.top() + 36.0)));
-        if let Some(r) = widgets::segment_rects(ui.painter(), pos2(pages_x, all.top()), 36.0, &PAGES, false).get(1) {
+        let tabs = widgets::segment_rects(ui.painter(), pos2(pages_x, all.top()), 36.0, &PAGES, false);
+        if let Some(r) = tabs.get(1) {
             crate::guide::mark(ui, "inventory.st.tab", *r);
+        }
+        if let Some(r) = tabs.get(2) {
+            crate::guide::mark(ui, "inventory.forge.tab", *r);
         }
         resource_row(ui, &p, c.icons, app, pos2(all.right(), all.top()), 36.0, pages_end, focus.map(|ch| ch.seasonal));
         let body = Rect::from_min_max(pos2(all.left(), all.top() + 36.0 + 8.0), all.max);
@@ -1766,8 +1770,8 @@ impl InventoryView {
                     || (used_up && (name.starts_with("vial of") || name.ends_with(" rune") || name.ends_with("incantation")))
             })
         };
-        let is_forge = |id: i32| data.items.item(id).is_some_and(|i| i.labels.contains("FORGESTORE"));
-        let wanted = |id: i32| if forge { is_forge(id) && !is_key(id) } else { is_key(id) };
+        let is_forge = |id: i32| data.items.item(id).is_some_and(is_forge_material);
+        let wanted = |id: i32| if forge { is_forge(id) } else { is_key(id) };
         let living: HashMap<i32, bool> = app.characters.living().iter().map(|l| (l.char_id, l.seasonal)).collect();
         // all of them, whichever character is in focus, and those in your pets' saddlebags
         let mut copies = app.holdings.copies_of(&living, wanted);
@@ -1854,6 +1858,9 @@ impl InventoryView {
         let overhead = 2.0 + 12.0;
         let base = overhead + 20.0 - GAP;
         let (main, side) = widgets::side_split(ui, c.p, c.props, what, body, 280.0, 220.0, 200.0, Some((base, CARD_MIN_WIDTH + GAP)));
+        if forge {
+            crate::guide::mark(ui, "inventory.forge", main);
+        }
         let cols = (((main.width() - base + 0.001) / (CARD_MIN_WIDTH + GAP)).floor()).max(1.0) as usize;
         let icons = &mut *c.icons;
         let title = if forge { "Forge" } else { "Pops" }.to_string();
@@ -1910,10 +1917,10 @@ impl InventoryView {
                         let places = |held: &[lg_app::loadout::Held]| {
                             if !label.ends_with("keys") {
                                 let seasonal = held.iter().filter(|h| h.seasonal == Some(true)).count();
+                                // each side on its own line, seasonal on top: one without any leaves its line empty
                                 return [("Seasonal", seasonal), ("Regular", held.len() - seasonal)]
                                     .into_iter()
-                                    .filter(|(_, n)| *n > 0)
-                                    .map(|(side, n)| (format!("{side} {n}x"), 1))
+                                    .map(|(side, n)| (if n > 0 { format!("{side} {n}x") } else { String::new() }, 1))
                                     .collect();
                             }
                             let mut out: Vec<(String, usize)> = Vec::new();
@@ -1958,6 +1965,10 @@ impl InventoryView {
                                 let place_room = room;
                                 let pl = places(held);
                                 for (place, n) in pl.iter().take(PLACES) {
+                                    if place.is_empty() {
+                                        ly += lh16;
+                                        continue;
+                                    }
                                     let s = if *n > 1 { format!("{n}x {place}") } else { place.clone() };
                                     let line = widgets::fit(&painter, &s, &f16, place_room);
                                     jtext::draw(&painter, pos2(tx, ly), Align2::LEFT_TOP, &line, &f16, fixed::MUTED);
@@ -3617,26 +3628,40 @@ fn key_bar(
 type Cards = Vec<(i32, Vec<lg_app::loadout::Held>)>;
 
 /// The Forge page's rows, in order.
-const FORGE_KINDS: [&str; 7] =
-    ["Essences and marks", "Set tokens", "Blueprints", "Engravings", "Ores, sulphur and nildrops", "Shards", "Other materials"];
+const FORGE_KINDS: [&str; 8] =
+    ["Essences", "Set Tokens", "Shards", "Engravings", "Blueprints", "Ores, Sulphur and Nildrops", "Marks", "Other Materials"];
+
+/// A forge material: what the game keeps in the forge's storage (its FORGESTORE label), the vials, and the stacks
+/// the game gives no labels at all ("Retrowinds Weapon Token x10", "Blood Ritual Shard x2"; not the skin tokens).
+fn is_forge_material(i: &lg_gamedata::items::Item) -> bool {
+    let n = i.name.to_lowercase();
+    if i.labels.contains("FORGESTORE") || n.starts_with("vial of") {
+        return true;
+    }
+    let base = forge_stack(&n).0;
+    i.labels.is_empty() && !base.contains("skin") && (base.ends_with(" token") || base.ends_with(" shard"))
+}
 
 /// Which of [`FORGE_KINDS`] a forge material is (`n`: its name, lower case).
 fn forge_kind(data: &lg_gamedata::GameData, id: i32, n: &str) -> usize {
     let has = |l: &str| data.items.item(id).is_some_and(|i| i.labels.contains(l));
-    if has("MARK") || has("ALIEN_ESSENCE") || n.contains("essence") || n.starts_with("vial of") {
+    let base = forge_stack(n).0;
+    if has("ALIEN_ESSENCE") || base.ends_with("essence") || base.starts_with("vial of") {
         0
-    } else if n.ends_with("set token") {
+    } else if base.ends_with(" token") {
         1
-    } else if n.contains("blueprint") {
+    } else if base.contains("shard") {
         2
-    } else if has("ENGRAVING") || n.ends_with("engraving") {
+    } else if has("ENGRAVING") || base.ends_with("engraving") {
         3
-    } else if n.ends_with(" ore") || n.ends_with("sulphur") || n.ends_with("nildrop") {
+    } else if base.contains("blueprint") {
         4
-    } else if n.contains("shard") {
+    } else if base.ends_with(" ore") || base.ends_with("sulphur") || base.ends_with("nildrop") {
         5
-    } else {
+    } else if has("MARK") {
         6
+    } else {
+        7
     }
 }
 
