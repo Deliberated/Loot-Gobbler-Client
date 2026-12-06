@@ -441,7 +441,7 @@ impl Window {
                 self.inventory.page = 1;
                 self.inventory.sets_themed = which == "themed";
             }
-            ("Inventory", p) => self.inventory.page = ["", "st", "keys", "log"].iter().position(|x| *x == p).unwrap_or(0),
+            ("Inventory", p) => self.inventory.page = ["", "st", "forge", "keys", "log"].iter().position(|x| *x == p).unwrap_or(0),
             ("Characters", "classes") => self.characters.page = 1,
             ("Characters", "pets") => self.characters.page = 2,
             // from the Fame Bonuses page: pick a character by focusing it (its eyes lit), then back

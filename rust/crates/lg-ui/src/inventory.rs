@@ -83,6 +83,9 @@ pub struct InventoryView {
     pub key_selected: Option<i32>,
     /// Whether it was clicked among the seasonal keys (its bar opens there only).
     pub key_seasonal: bool,
+    /// The same for the Forge page's materials.
+    pub forge_selected: Option<i32>,
+    pub forge_seasonal: bool,
     /// The item whose history replaces the Recent list (Java `historyItem`).
     pub history: Option<i32>,
     /// An item opened from another tab, to be scrolled to and pulsed once the grid is drawn (Java `showItem`).
@@ -705,7 +708,7 @@ impl InventoryView {
         {
             c.asks.push(crate::window::Ask::Set("collectionUpeColumn".into(), (!column_on).to_string()));
         }
-        const PAGES: [&str; 4] = ["Items", "Sets", "Pops", "Log"];
+        const PAGES: [&str; 5] = ["Items", "Sets", "Forge", "Pops", "Log"];
         // Sets from Items: the two melt into one page; Sets again: the plain sets; Items: back to the items
         if let Some(i) = widgets::segmented(ui, &p, pos2(pages_x, all.top()), 36.0, &PAGES, self.page, false, &[]) {
             match (self.melt, i) {
@@ -869,8 +872,9 @@ impl InventoryView {
                 let themed = self.sets_themed;
                 self.st_sets(ui, c, rarity, body, false, themed)
             }
-            2 => self.keys(ui, c, body),
-            3 => self.log(ui, c, body),
+            2 => self.keys(ui, c, body, true),
+            3 => self.keys(ui, c, body, false),
+            4 => self.log(ui, c, body),
             _ => self.items(ui, c, rarity, body, false),
         }
     }
@@ -1743,7 +1747,9 @@ impl InventoryView {
     /// regular side and the seasonal one apart (a gold bar over each, as Battles' days), most held first; each card
     /// says where its copies are. With a character picked in the column, only its keys.
     /// The Pops page: keys, vials, runes and incantations, what you hold of each.
-    fn keys(&mut self, ui: &mut Ui, c: &mut Ctx, body: Rect) {
+    /// The Pops page (keys, vials, runes, incantations) or, `forge`, the Forge page: the forge's materials (what the
+    /// game keeps in the forge's storage: essences, marks, set tokens, blueprints, engravings, ores, shards...).
+    fn keys(&mut self, ui: &mut Ui, c: &mut Ctx, body: Rect, forge: bool) {
         const CARD_MIN_WIDTH: f32 = 250.0;
         const GAP: f32 = 8.0;
         const PLACES: usize = 4;
@@ -1760,13 +1766,36 @@ impl InventoryView {
                     || (used_up && (name.starts_with("vial of") || name.ends_with(" rune") || name.ends_with("incantation")))
             })
         };
+        let is_forge = |id: i32| data.items.item(id).is_some_and(|i| i.labels.contains("FORGESTORE"));
+        let wanted = |id: i32| if forge { is_forge(id) && !is_key(id) } else { is_key(id) };
         let living: HashMap<i32, bool> = app.characters.living().iter().map(|l| (l.char_id, l.seasonal)).collect();
         // all of them, whichever character is in focus, and those in your pets' saddlebags
-        let mut copies = app.holdings.copies_of(&living, is_key);
-        for (id, held) in pet_copies(app, is_key) {
+        let mut copies = app.holdings.copies_of(&living, wanted);
+        for (id, held) in pet_copies(app, wanted) {
             copies.entry(id).or_default().extend(held);
         }
-        let name = |id: i32| data.items.item(id).map_or(format!("Item {id}"), |i| i.name.clone());
+        let full_name = |id: i32| data.items.item(id).map_or(format!("Item {id}"), |i| i.name.clone());
+        // how many each copy is: a forge stack ("Agents of Oryx Shard x15") is 15, its kinds one card
+        let (copies, qty) = if forge {
+            let mut merged: HashMap<i32, Vec<lg_app::loadout::Held>> = HashMap::new();
+            let mut qty: HashMap<i32, usize> = HashMap::new();
+            let mut first: HashMap<String, i32> = HashMap::new();
+            let mut ids: Vec<i32> = copies.keys().copied().collect();
+            ids.sort();
+            for id in ids {
+                let (base, n) = forge_stack(&full_name(id));
+                let rep = *first.entry(base).or_insert(id);
+                let held = &copies[&id];
+                *qty.entry(rep).or_default() += held.len() * n;
+                merged.entry(rep).or_default().extend(held.iter().cloned());
+            }
+            (merged, qty)
+        } else {
+            let qty = copies.iter().map(|(id, h)| (*id, h.len())).collect();
+            (copies, qty)
+        };
+        let name = |id: i32| if forge { forge_stack(&full_name(id)).0 } else { full_name(id) };
+        let many = |held: &[lg_app::loadout::Held], id: i32| if forge { qty.get(&id).copied().unwrap_or(held.len()) } else { held.len() };
         // per side: each key with that side's copies (a place whose side is not known counts as regular)
         let side_of = |seasonal: bool| {
             let mut keys: Vec<(i32, Vec<lg_app::loadout::Held>)> = copies
@@ -1774,12 +1803,15 @@ impl InventoryView {
                 .map(|(id, held)| (*id, held.iter().filter(|h| (h.seasonal == Some(true)) == seasonal).cloned().collect::<Vec<_>>()))
                 .filter(|(_, held)| !held.is_empty())
                 .collect();
-            keys.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(name(a.0).cmp(&name(b.0))));
+            keys.sort_by(|a, b| many(&b.1, b.0).cmp(&many(&a.1, a.0)).then(name(a.0).cmp(&name(b.0))));
             keys
         };
         // a row each: the incantations, the runes, the vials (both sides), then the keys by side
         let kind = |id: i32| {
             let n = name(id).to_lowercase();
+            if forge {
+                return forge_kind(data, id, &n);
+            }
             if n.ends_with("incantation") {
                 0
             } else if n.ends_with(" rune") {
@@ -1796,30 +1828,35 @@ impl InventoryView {
                 None => {
                     let mut all: Vec<(i32, Vec<lg_app::loadout::Held>)> =
                         copies.iter().filter(|(id, _)| kind(**id) == k).map(|(id, h)| (*id, h.clone())).collect();
-                    all.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(name(a.0).cmp(&name(b.0))));
+                    all.sort_by(|a, b| many(&b.1, b.0).cmp(&many(&a.1, a.0)).then(name(a.0).cmp(&name(b.0))));
                     all
                 }
             }
         };
-        let groups = [
-            ("Incantations", of_kind(0, None)),
-            ("Runes", of_kind(1, None)),
-            ("Vials", of_kind(2, None)),
-            ("Seasonal keys", of_kind(3, Some(true))),
-            ("Regular keys", of_kind(3, Some(false))),
-        ];
-        let selected = self.key_selected;
-        let selected_seasonal = self.key_seasonal;
+        let groups: Vec<(&str, Cards)> = if forge {
+            FORGE_KINDS.iter().enumerate().map(|(k, label)| (*label, of_kind(k, None))).collect()
+        } else {
+            vec![
+                ("Incantations", of_kind(0, None)),
+                ("Runes", of_kind(1, None)),
+                ("Vials", of_kind(2, None)),
+                ("Seasonal keys", of_kind(3, Some(true))),
+                ("Regular keys", of_kind(3, Some(false))),
+            ]
+        };
+        let (selected, selected_seasonal) =
+            if forge { (self.forge_selected, self.forge_seasonal) } else { (self.key_selected, self.key_seasonal) };
+        let what = if forge { "forge" } else { "keys" };
         let mut pick: Option<Option<i32>> = None;
         let mut pick_seasonal = false;
         // how many of each key you hold (as the cards count them): the bars' tiles show it
         let held_n: HashMap<i32, usize> = copies.iter().map(|(id, h)| (*id, h.len())).collect();
         let overhead = 2.0 + 12.0;
         let base = overhead + 20.0 - GAP;
-        let (main, side) = widgets::side_split(ui, c.p, c.props, "keys", body, 280.0, 220.0, 200.0, Some((base, CARD_MIN_WIDTH + GAP)));
+        let (main, side) = widgets::side_split(ui, c.p, c.props, what, body, 280.0, 220.0, 200.0, Some((base, CARD_MIN_WIDTH + GAP)));
         let cols = (((main.width() - base + 0.001) / (CARD_MIN_WIDTH + GAP)).floor()).max(1.0) as usize;
         let icons = &mut *c.icons;
-        let title = "Pops".to_string();
+        let title = if forge { "Forge" } else { "Pops" }.to_string();
         widgets::section(
             ui,
             &p,
@@ -1828,7 +1865,7 @@ impl InventoryView {
             fixed::GOLD,
             |_, _| {},
             |ui, r| {
-                egui::ScrollArea::vertical().id_salt("keys").show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt(what).show(ui, |ui| {
                     let top = ui.cursor().min;
                     let painter = ui.painter().clone();
                     let x = top.x + 10.0;
@@ -1839,7 +1876,11 @@ impl InventoryView {
                     let mut y = top.y + 4.0;
                     if groups.iter().all(|(_, k)| k.is_empty()) {
                         let msg = if app.holdings.known() {
-                            "No keys, vials or runes on your characters or in your vaults."
+                            if forge {
+                                "No forge materials on your characters or in your vaults."
+                            } else {
+                                "No keys, vials or runes on your characters or in your vaults."
+                            }
                         } else {
                             "Shown once Loot Gobbler has seen your characters (log in) and your vault."
                         };
@@ -1850,14 +1891,14 @@ impl InventoryView {
                             continue;
                         }
                         // the group's bar, as a day in Battles: its name in gold, a gold line under it
-                        let n: usize = keys.iter().map(|(_, h)| h.len()).sum();
+                        let n: usize = keys.iter().map(|(id, h)| many(h, *id)).sum();
                         y += 6.0;
                         let t = jtext::draw(&painter, pos2(x + 6.0, y), Align2::LEFT_TOP, label, &f18, p.gold);
                         jtext::draw(
                             &painter,
                             pos2(t.right() + 10.0, t.center().y),
                             Align2::LEFT_CENTER,
-                            &format!("{n} pop{}", if n == 1 { "" } else { "s" }),
+                            &format!("{n} {}{}", if forge { "item" } else { "pop" }, if n == 1 { "" } else { "s" }),
                             &f16,
                             fixed::MUTED,
                         );
@@ -1905,7 +1946,7 @@ impl InventoryView {
                                     );
                                 }
                                 // the count at the right, the name, and below it where the copies are
-                                let count = held.len().to_string();
+                                let count = many(held, *id).to_string();
                                 let cf = widgets::head_px(30.0);
                                 let cwid = jtext::width(&painter, &count, &cf);
                                 jtext::draw(&painter, pos2(cr.right() - 10.0, cr.top() + 8.0), Align2::RIGHT_TOP, &count, &cf, p.gold);
@@ -1928,7 +1969,7 @@ impl InventoryView {
                                     jtext::draw(&painter, pos2(tx, ly), Align2::LEFT_TOP, &more, &f16, fixed::MUTED);
                                 }
                                 let resp = ui
-                                    .interact(cr, ui.scope_id().with(("key-card", *id, *label)), Sense::click())
+                                    .interact(cr, ui.scope_id().with((what, "card", *id, *label)), Sense::click())
                                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                                     .on_hover_text(if mystery_keys(data, *id).is_some() {
                                         format!("{}: click for where they are and the keys it can give", name(*id))
@@ -1952,7 +1993,7 @@ impl InventoryView {
                             // the new places; closing, it keeps what it showed
                             let here = label.starts_with("Seasonal");
                             let Some(first) = row.first().map(|(id, _)| *id) else { continue };
-                            let rid = ui.scope_id().with(("key-row", *label, first));
+                            let rid = ui.scope_id().with((what, "row", *label, first));
                             let sel_k = row.iter().position(|(id, _)| selected == Some(*id) && selected_seasonal == here);
                             if let Some(k) = sel_k {
                                 let id = row[k].0;
@@ -1997,21 +2038,26 @@ impl InventoryView {
             },
         );
         if let Some(k) = pick {
-            self.key_selected = k;
-            self.key_seasonal = pick_seasonal;
+            if forge {
+                self.forge_selected = k;
+                self.forge_seasonal = pick_seasonal;
+            } else {
+                self.key_selected = k;
+                self.key_seasonal = pick_seasonal;
+            }
         }
         // the side: how many, per side
         let painter = ui.painter().clone();
         let lh = jtext::height(&painter, &text(18.0));
         let head = widgets::section_head_height(&painter);
         let rows: Vec<(String, usize)> =
-            groups.iter().flat_map(|(label, keys)| [(label.to_string(), keys.iter().map(|(_, h)| h.len()).sum::<usize>())]).collect();
+            groups.iter().map(|(label, keys)| (label.to_string(), keys.iter().map(|(id, h)| many(h, *id)).sum::<usize>())).collect();
         let sum = Rect::from_min_size(side.min, vec2(side.width(), head + 2.0 + 16.0 + rows.len() as f32 * (lh + 2.0)));
         widgets::section(
             ui,
             &p,
             sum,
-            "Your Pops",
+            if forge { "Your Forge" } else { "Your Pops" },
             fixed::GREEN,
             |_, _| {},
             |ui, r| {
@@ -2028,19 +2074,21 @@ impl InventoryView {
         let dr = Rect::from_min_max(pos2(side.left(), sum.bottom() + 8.0), side.max);
         let icons = &mut *c.icons;
         let now = c.now;
-        let chosen = self.key_selected;
+        let chosen = if forge { self.forge_selected } else { self.key_selected };
+        let chosen_n = chosen.map(|id| copies.get(&id).map_or(0, |h| many(h, id)));
         widgets::section(
             ui,
             &p,
             dr,
-            "Pop Details",
+            if forge { "Forge Details" } else { "Pop Details" },
             fixed::BLUE,
             |_, _| {},
             |ui, r| {
-                egui::ScrollArea::vertical().id_salt("key-details").show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt((what, "details")).show(ui, |ui| {
                     let top = ui.cursor().min;
                     let w = r.width() - 20.0 - 12.0;
                     let h = match chosen {
+                        Some(id) if forge => forge_details(ui, &p, app, id, chosen_n.unwrap_or(0), pos2(top.x + 10.0, top.y + 8.0), w),
                         Some(id) => key_details(ui, &p, icons, app, id, now, pos2(top.x + 10.0, top.y + 8.0), w),
                         None => {
                             let painter = ui.painter();
@@ -2048,7 +2096,7 @@ impl InventoryView {
                                 painter,
                                 pos2(top.x + 10.0, top.y + 8.0),
                                 Align2::LEFT_TOP,
-                                "Click a pop to see what it opens.",
+                                if forge { "Click a material to see what it is." } else { "Click a pop to see what it opens." },
                                 &text(18.0),
                                 fixed::MUTED,
                             );
@@ -3565,6 +3613,67 @@ fn key_bar(
 /// dungeon key's dungeon (difficulty, your runs there, the key's text, the UT and ST items that drop there, the ones
 /// you have lit). Gives the height.
 #[allow(clippy::too_many_arguments)]
+/// A page's cards: each item with its copies.
+type Cards = Vec<(i32, Vec<lg_app::loadout::Held>)>;
+
+/// The Forge page's rows, in order.
+const FORGE_KINDS: [&str; 7] =
+    ["Essences and marks", "Set tokens", "Blueprints", "Engravings", "Ores, sulphur and nildrops", "Shards", "Other materials"];
+
+/// Which of [`FORGE_KINDS`] a forge material is (`n`: its name, lower case).
+fn forge_kind(data: &lg_gamedata::GameData, id: i32, n: &str) -> usize {
+    let has = |l: &str| data.items.item(id).is_some_and(|i| i.labels.contains(l));
+    if has("MARK") || has("ALIEN_ESSENCE") || n.contains("essence") || n.starts_with("vial of") {
+        0
+    } else if n.ends_with("set token") {
+        1
+    } else if n.contains("blueprint") {
+        2
+    } else if has("ENGRAVING") || n.ends_with("engraving") {
+        3
+    } else if n.ends_with(" ore") || n.ends_with("sulphur") || n.ends_with("nildrop") {
+        4
+    } else if n.contains("shard") {
+        5
+    } else {
+        6
+    }
+}
+
+/// A forge stack's name without its amount, and the amount: "Agents of Oryx Shard x15" is ("Agents of Oryx Shard",
+/// 15); others count one.
+fn forge_stack(name: &str) -> (String, usize) {
+    if let Some((base, n)) = name.rsplit_once(" x")
+        && let Ok(n) = n.parse::<usize>()
+        && n > 0
+    {
+        return (base.to_string(), n);
+    }
+    (name.to_string(), 1)
+}
+
+/// A forge material clicked: its name, how many you hold, and what the game says of it.
+fn forge_details(ui: &Ui, p: &Palette, app: &lg_app::App, id: i32, n: usize, at: egui::Pos2, w: f32) -> f32 {
+    let painter = ui.painter();
+    let data = app.world.data();
+    let Some(item) = data.items.item(id) else { return 0.0 };
+    let (f18, f16) = (text(18.0), text(16.0));
+    let (lh, lh16) = (jtext::height(painter, &f18), jtext::height(painter, &f16));
+    let (x, mut y) = (at.x, at.y);
+    let name = widgets::fit(painter, &forge_stack(&item.name).0, &f18, w);
+    jtext::draw(painter, pos2(x, y), Align2::LEFT_TOP, &name, &f18, p.gold);
+    y += lh + 4.0;
+    jtext::draw(painter, pos2(x, y), Align2::LEFT_TOP, &format!("You hold {n}"), &f16, p.ink);
+    y += lh16 + 8.0;
+    let desc = item.description.trim();
+    if !desc.is_empty() {
+        let g = painter.layout(desc.replace("\\n", "\n"), f16, fixed::MUTED, w);
+        y += g.size().y;
+        painter.galley(pos2(x, y - g.size().y), g, fixed::MUTED);
+    }
+    y - at.y
+}
+
 fn key_details(ui: &Ui, p: &Palette, icons: &mut crate::icons::Icons, app: &lg_app::App, id: i32, now: i64, at: egui::Pos2, w: f32) -> f32 {
     let painter = ui.painter().clone();
     let data = app.world.data();
