@@ -1,12 +1,28 @@
-v0.1.3: Shared route blocks
+v0.1.4: Forge
+
+**Forge:** 
+- A new Forge page in your Inventory, between Sets and Pops: everything you forge with, from all your characters, vaults, gift chests and material chests
+- Essences, Set Tokens, Shards, Engravings, Blueprints, Ores, Sulphur and Nildrops, Marks and Other Materials, each with how many you have, seasonal and regular
+- A stack like "Agents of Oryx Shard x15" counts as 15, and all its stack sizes share one card
+- Click one to see where they are
+- Shiny ones get their own card, and where they are shows the amount first
+
+**Neo dungeons:** 
+- A Neo dungeon you clear now counts for your fame bonuses (the game itself does not count them)
+- A Neo dungeon run that never reached its final boss is marked NOT COMPLETED
+
+**Portals:** 
+- All dungeon portals are drawn the same size (small ones like The Nest, Lair of Draconis or Plagued Nest no longer look tiny)
 
 **Quest route:** 
-- A dungeon that several of your goals need (quest rewards and fame bonuses alike) is run once, in one block with a line to each of them
-- Dungeons that count for the same goals stay together in one block
+- The route uses about two thirds of the width
+- Where a dashed line crosses a solid one, the dashed line hops over it
 
-**Cheaters:** 
-- A player counts as a cheater after taking no damage at all in five sniffed dungeons in a row (was three)
+**Overview:** 
+- A stack of portals on the fame chart stays open while the mouse is over it
+
+**Battles:** 
+- A suspect tag in the run history that would run into the rank shrinks to PC or C
 
 **What's New tour:** 
-- Click through the cheaters and the duped dungeons from your Overview
-- A test of the duplicated dungeon alert, where you set how loud it is
+- A look at the new Forge page
