@@ -16,8 +16,6 @@ const TILE_MIN_WIDTH: f32 = 400.0;
 const GAP: f32 = 8.0;
 const ICON: f32 = 64.0;
 const POTION: f32 = 22.0;
-const SINGLES: usize = 4;
-const MULTIS: usize = 2;
 const AMULET: i32 = 23624;
 const GRAVESTONE: i32 = 1282;
 
@@ -537,7 +535,7 @@ fn tile(
             Some((place, of)) => (format!("#{place} of {of}"), if place == 1 { fixed::GOLD } else { p.ink_soft }),
         },
     };
-    let rr = jtext::draw(painter, pos2(mx, y), Align2::LEFT_TOP, &rank, &text(16.0), rank_color);
+    let rr = jtext::draw(painter, pos2(mx, y), Align2::LEFT_TOP, &rank, &text(18.0), rank_color);
     if let Some(b) = run.filter(|r| !r.guild_hall).and_then(|r| r.main_boss()).filter(|b| b.players.iter().any(|x| x.me)) {
         widgets::tip(ui, rr, ("rank", v.start), &format!("Your place by damage on {}", b.name.as_deref().unwrap_or("null")));
     }
@@ -560,63 +558,102 @@ fn tile(
         }
     }
     let f = text(18.0);
-    let (mut sx, mut mx2) = (mx, mx);
-    let (mut singles, mut multis) = (0, 0);
-    let has_singles = per_stat.iter().any(|s| s.1 == 1);
-    let multi_y = py + if has_singles { POTION + 4.0 } else { 0.0 };
-    for (stat, count) in &per_stat {
-        let potion = icons.object(ui.ctx(), data, STAT_POTION[EXALT_POTION[(*stat).clamp(0, 7) as usize]], POTION as u32);
-        if *count > 1 {
-            if multis >= MULTIS {
-                continue;
-            }
-            if multis > 0 {
-                mx2 += 12.0;
-            }
-            let t = jtext::draw(painter, pos2(mx2, multi_y + POTION / 2.0), Align2::LEFT_CENTER, &format!("{count}x"), &f, p.ink);
-            mx2 = t.right() + 3.0;
-            if let Some(tx) = potion {
-                painter.image(tx.id(), Rect::from_min_size(pos2(mx2, multi_y), vec2(POTION, POTION)), uv(), Color32::WHITE);
-            }
-            mx2 += POTION;
-            multis += 1;
+    // the potions in one row: one of a stat as its picture, more as "3x <picture>"; the amulet after them
+    let amulet_room = if v.amulet_saves.is_empty() { 0.0 } else { 70.0 };
+    let limit = r.right() - 12.0 - amulet_room;
+    let mut px = mx;
+    for (k, (stat, count)) in per_stat.iter().enumerate() {
+        let label = (*count > 1).then(|| format!("{count}x"));
+        let gap = if k == 0 {
+            0.0
+        } else if label.is_some() {
+            10.0
         } else {
-            if singles >= SINGLES {
-                continue;
-            }
-            if singles > 0 {
-                sx += 6.0;
-            }
-            if let Some(tx) = potion {
-                painter.image(tx.id(), Rect::from_min_size(pos2(sx, py), vec2(POTION, POTION)), uv(), Color32::WHITE);
-            }
-            sx += POTION;
-            singles += 1;
+            6.0
+        };
+        let need = gap + label.as_ref().map_or(0.0, |l| jtext::width(painter, l, &f) + 3.0) + POTION;
+        if px + need > limit {
+            break;
         }
+        px += gap;
+        if let Some(l) = &label {
+            let t = jtext::draw(painter, pos2(px, py + POTION / 2.0), Align2::LEFT_CENTER, l, &f, p.ink);
+            px = t.right() + 3.0;
+        }
+        if let Some(tx) = icons.object(ui.ctx(), data, STAT_POTION[EXALT_POTION[(*stat).clamp(0, 7) as usize]], POTION as u32) {
+            painter.image(tx.id(), Rect::from_min_size(pos2(px, py), vec2(POTION, POTION)), uv(), Color32::WHITE);
+        }
+        px += POTION;
     }
     if !per_stat.is_empty() {
         let tip: String = std::iter::once("Exaltation progress here:".to_string())
             .chain(per_stat.iter().map(|(stat, n)| format!("{} +{n}", EXALT_STATS[(*stat).clamp(0, 7) as usize])))
             .collect::<Vec<_>>()
-            .join("\n");
-        let bottom = if has_singles && multis > 0 { multi_y + POTION } else { py + POTION };
-        widgets::tip(ui, Rect::from_min_max(pos2(mx, py), pos2(mx2.max(sx), bottom)), ("potions", v.start), &tip);
+            .join(
+                "
+",
+            );
+        widgets::tip(ui, Rect::from_min_max(pos2(mx, py), pos2(px, py + POTION)), ("potions", v.start), &tip);
     }
-    // the amulet, after the room the fullest potion rows take
     if !v.amulet_saves.is_empty() {
-        let room = (SINGLES as f32 * POTION + (SINGLES as f32 - 1.0) * 6.0)
-            .max(MULTIS as f32 * (jtext::width(painter, "99x", &f) + 3.0 + POTION) + (MULTIS as f32 - 1.0) * 12.0);
-        let mut ax = mx + room + 10.0;
+        let mut ax = if per_stat.is_empty() { mx } else { px + 14.0 };
         let saves = v.amulet_saves.len();
         if saves > 1 {
-            let t = jtext::draw(painter, pos2(ax, py + 14.0), Align2::LEFT_CENTER, &format!("{saves}x"), &f, p.ink);
+            let t = jtext::draw(painter, pos2(ax, py + POTION / 2.0), Align2::LEFT_CENTER, &format!("{saves}x"), &f, p.ink);
             ax = t.right() + 3.0;
         }
+        let ar = Rect::from_min_size(pos2(ax, py + POTION / 2.0 - 14.0), vec2(28.0, 28.0));
         if let Some(t) = icons.object(ui.ctx(), data, AMULET, 28) {
-            painter.image(t.id(), Rect::from_min_size(pos2(ax, py), vec2(28.0, 28.0)), uv(), Color32::WHITE);
+            painter.image(t.id(), ar, uv(), Color32::WHITE);
         }
         let tip = format!("Your Amulet of Restoration saved you here{}", if saves > 1 { format!(" {saves} times") } else { String::new() });
-        widgets::tip(ui, Rect::from_min_size(pos2(ax, py), vec2(28.0, 28.0)), ("amulet", v.start), &tip);
+        widgets::tip(ui, ar, ("amulet", v.start), &tip);
+    }
+    // the row below: the loot bags you got there, "2x <bag>" each kind
+    let drops = visit_drops(app, v, current);
+    if !drops.is_empty() {
+        let by = py + POTION + 6.0;
+        let mut bags: Vec<(&str, usize)> = Vec::new();
+        for (_, f) in &drops {
+            match bags.iter_mut().find(|b| b.0 == f.bag.as_str()) {
+                Some(b) => b.1 += 1,
+                None => bags.push((f.bag.as_str(), 1)),
+            }
+        }
+        let mut bx = mx;
+        for (k, (bag, n)) in bags.iter().enumerate() {
+            let label = (*n > 1).then(|| format!("{n}x"));
+            let need = (if k == 0 { 0.0 } else { 10.0 }) + label.as_ref().map_or(0.0, |l| jtext::width(painter, l, &f) + 3.0) + POTION;
+            if bx + need > r.right() - 12.0 {
+                break;
+            }
+            if k > 0 {
+                bx += 10.0;
+            }
+            if let Some(l) = &label {
+                let t = jtext::draw(painter, pos2(bx, by + POTION / 2.0), Align2::LEFT_CENTER, l, &f, p.ink);
+                bx = t.right() + 3.0;
+            }
+            if let Some(tx) = crate::profile::bag_id(bag).and_then(|b| icons.object(ui.ctx(), data, b, POTION as u32)) {
+                painter.image(tx.id(), Rect::from_min_size(pos2(bx, by), vec2(POTION, POTION)), uv(), Color32::WHITE);
+            }
+            bx += POTION;
+        }
+        let names: Vec<String> =
+            drops.iter().map(|(id, f)| format!("{} ({})", data.items.item(*id).map_or("?", |i| i.name.as_str()), f.bag)).collect();
+        widgets::tip(
+            ui,
+            Rect::from_min_max(pos2(mx, by), pos2(bx, by + POTION)),
+            ("loot", v.start),
+            &format!(
+                "Loot here:
+{}",
+                names.join(
+                    "
+"
+                )
+            ),
+        );
     }
     // the name along the bottom; at the right "NOT COMPLETED" and the difficulty with the gravestone
     let nf = text(20.0);
@@ -857,12 +894,14 @@ fn detail(ui: &mut Ui, c: &mut Ctx, v: &Visit, current: bool, side: Rect) -> Opt
                 let room = Rect::from_min_size(pos2(r.left(), r.top() + ((h - 64.0) / 2.0).floor()), vec2(64.0, 64.0));
                 icons.draw_portal(ui.ctx(), &painter, data, portal, room, Color32::WHITE);
                 let mut ty = r.top() + ((h - th) / 2.0).floor();
+                // the effects right of the widest line (not crowding the lines under the name)
+                let widest = lines.iter().map(|(t, font, _)| jtext::width(&painter, t, font)).fold(0.0f32, f32::max);
                 for (t, font, color) in &lines {
                     let lr = jtext::draw(&painter, pos2(r.left() + 64.0 + 14.0, ty), Align2::LEFT_TOP, t, font, *color);
                     if std::ptr::eq(t, &lines[0].0) {
                         let mut my = lr.top();
                         for m in &mods {
-                            jtext::draw(&painter, pos2(lr.right() + 18.0, my), Align2::LEFT_TOP, m, &mf, MODIFIER_GREEN);
+                            jtext::draw(&painter, pos2(lr.left() + widest + 32.0, my), Align2::LEFT_TOP, m, &mf, MODIFIER_GREEN);
                             my += jtext::height(&painter, &mf);
                         }
                     }
@@ -1148,6 +1187,59 @@ fn detail(ui: &mut Ui, c: &mut Ctx, v: &Visit, current: bool, side: Rect) -> Opt
                 ty - r.top()
             },
         );
+        let drops = visit_drops(app, v, current);
+        y += widgets::section_box(
+            ui,
+            &p,
+            pos2(top.x, y),
+            w,
+            "Loot",
+            fixed::GOLD,
+            |_, _| {},
+            |ui, r| {
+                let painter = ui.painter().clone();
+                if drops.is_empty() {
+                    jtext::draw(
+                        &painter,
+                        r.min,
+                        Align2::LEFT_TOP,
+                        if current { "No loot yet." } else { "No loot from this dungeon." },
+                        &f,
+                        fixed::MUTED,
+                    );
+                    return fh;
+                }
+                let mut ty = r.top();
+                for (k, (id, find)) in drops.iter().enumerate() {
+                    let row = Rect::from_min_size(pos2(r.left(), ty), vec2(r.width(), 36.0));
+                    let resp = ui.interact(row, ui.scope_id().with(("loot", v.start, k)), Sense::click());
+                    if resp.hovered() {
+                        painter.rect_filled(row.expand2(vec2(4.0, 0.0)), 4.0, p.ink.gamma_multiply(0.08));
+                    }
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        crate::window::open_later(ui.ctx(), format!("Inventory:item:{id}"));
+                    }
+                    let cy = ty + 18.0;
+                    if let Some(t) = icons.object(ui.ctx(), data, *id, 32) {
+                        painter.image(t.id(), Rect::from_min_size(pos2(r.left(), cy - 16.0), vec2(32.0, 32.0)), uv(), Color32::WHITE);
+                    }
+                    let name = data.items.item(*id).map_or_else(|| format!("Item {id}"), |i| i.name.clone());
+                    let n = jtext::draw(&painter, pos2(r.left() + 40.0, cy), Align2::LEFT_CENTER, &name, &f, p.ink);
+                    if let Some(t) = crate::profile::bag_id(&find.bag).and_then(|b| icons.object(ui.ctx(), data, b, 24)) {
+                        painter.image(
+                            t.id(),
+                            Rect::from_min_size(pos2(n.right() + 10.0, cy - 12.0), vec2(24.0, 24.0)),
+                            uv(),
+                            Color32::WHITE,
+                        );
+                    }
+                    let when = app.zone.local_date_time(find.at);
+                    jtext::draw(&painter, pos2(r.right(), cy), Align2::RIGHT_CENTER, when.get(11..16).unwrap_or(""), &f, fixed::MUTED);
+                    ty += 36.0;
+                }
+                ty - r.top()
+            },
+        );
         let gy = y;
         y += widgets::section_box(
             ui,
@@ -1164,6 +1256,12 @@ fn detail(ui: &mut Ui, c: &mut Ctx, v: &Visit, current: bool, side: Rect) -> Opt
     });
     c.asks.extend(c_asks.take());
     asked.take()
+}
+
+/// The drops you got in a visit (and in the minute after it, as a bag picked up on the way out), oldest first.
+fn visit_drops<'a>(app: &'a lg_app::App, v: &Visit, current: bool) -> Vec<(i32, &'a lg_app::collection::Find)> {
+    let end = if current { i64::MAX } else { v.start + v.duration_ms.max(0) + 60_000 };
+    app.collection.drops_in(&v.dungeon, v.start, end)
 }
 
 /// Java's derived bold.

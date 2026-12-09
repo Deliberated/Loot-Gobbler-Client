@@ -230,6 +230,19 @@ impl Collection {
         self.entries.get(&item)
     }
 
+    /// The drops in a dungeon between two times (ms; a visit and a little after it, as a bag picked up on the way
+    /// out), oldest first: item and its find.
+    pub fn drops_in(&self, dungeon: &str, from: i64, to: i64) -> Vec<(i32, &Find)> {
+        let mut out: Vec<(i32, &Find)> = self
+            .entries
+            .iter()
+            .flat_map(|(id, e)| e.history.iter().flatten().map(move |f| (*id, f)))
+            .filter(|(_, f)| f.source == "drop" && f.r#where == dungeon && f.at >= from && f.at <= to)
+            .collect();
+        out.sort_by_key(|(id, f)| (f.at, *id));
+        out
+    }
+
     /// Every entry, in the order first collected.
     pub fn all(&self) -> impl Iterator<Item = (i32, &Entry)> {
         self.order.iter().map(|id| (*id, &self.entries[id]))
