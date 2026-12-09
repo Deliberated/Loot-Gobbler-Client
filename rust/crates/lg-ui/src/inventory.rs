@@ -1197,19 +1197,20 @@ impl InventoryView {
             .filter(|_| grid_only)
             .and_then(|(n, _)| data.st_sets.iter().chain(&data.themed_sets).find(|s| s.name == *n))
             .map(|s| {
-                let all: Vec<i32> = match self.st_row {
+                let mut all: Vec<i32> = match self.st_row {
                     // the shiny version picked: its pieces (those there are)
                     Some(true) => s.pieces.iter().filter_map(|id| data.shiny_of.get(id).copied()).collect(),
                     _ => s.pieces.to_vec(),
                 };
-                // a copy clicked in the bar, else a piece clicked: that item alone
-                let of_set = |id: i32| s.pieces.contains(&id) || s.pieces.iter().any(|p| data.shiny_of.get(p) == Some(&id));
-                match copy_picked(ui.ctx()).map(|c| c.1).filter(|id| of_set(*id)).or(self.st_piece.filter(|id| of_set(*id))) {
-                    Some(id) => vec![id],
-                    None => all,
+                // the piece clicked beats too (a shiny one with the plain version picked)
+                if let Some(id) = self.st_piece.filter(|id| !all.contains(id)) {
+                    all.push(id);
                 }
+                all
             })
             .unwrap_or_default();
+        // the piece clicked (on the card or in the bar) beats faster than the others
+        let fast_piece = self.st_piece.filter(|id| beat_pieces.contains(id));
         let beat_since = self.beat.as_ref().map_or(0.0, |b| b.1);
         // the optimization: the items you hold spare copies of
         let spare_items: std::collections::HashSet<i32> =
@@ -1447,18 +1448,20 @@ impl InventoryView {
                                 painter.rect_filled(cell_rect(i), 0.0, Color32::from_black_alpha(160));
                             }
                         }
-                        for t in heartbeat(time_s - beat_since) {
-                            let eased = 1.0 - (1.0 - t) * (1.0 - t);
-                            let gold = Color32::from_rgb(0xF5, 0xC5, 0x42).gamma_multiply(1.0 - t);
-                            for (i, cell) in cells.iter().enumerate() {
-                                if beat_pieces.contains(&cell.id) {
-                                    widgets::smooth_stroke(
-                                        &painter,
-                                        cell_rect(i).expand(eased * PULSE_GROW),
-                                        0.0,
-                                        Stroke::new(5.0, gold),
-                                        StrokeKind::Middle,
-                                    );
+                        for (fast, since) in [(false, time_s - beat_since), (true, (time_s - beat_since) * 2.5)] {
+                            for t in heartbeat(since) {
+                                let eased = 1.0 - (1.0 - t) * (1.0 - t);
+                                let gold = Color32::from_rgb(0xF5, 0xC5, 0x42).gamma_multiply(1.0 - t);
+                                for (i, cell) in cells.iter().enumerate() {
+                                    if beat_pieces.contains(&cell.id) && (Some(cell.id) == fast_piece) == fast {
+                                        widgets::smooth_stroke(
+                                            &painter,
+                                            cell_rect(i).expand(eased * PULSE_GROW),
+                                            0.0,
+                                            Stroke::new(5.0, gold),
+                                            StrokeKind::Middle,
+                                        );
+                                    }
                                 }
                             }
                         }
@@ -1501,7 +1504,6 @@ impl InventoryView {
                     .and_then(|(n, _)| data.st_sets.iter().chain(&data.themed_sets).find(|s| s.name == *n))
                     .is_some_and(|s| s.pieces.contains(&id) || s.pieces.iter().any(|p| data.shiny_of.get(p) == Some(&id)));
                 self.st_piece = of_set.then_some(id);
-                set_copy_picked(ui.ctx(), None);
             }
         }
         if grid_only {
@@ -2873,9 +2875,12 @@ impl InventoryView {
             let v = ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
             c.asks.push(crate::window::Ask::Set(FREED_KEY.into(), v));
         }
+        // a piece or copy clicked in the bar: as its piece clicked on the card (again: let go)
+        if let Some(id) = take_bar_piece_click(ui.ctx()) {
+            piece_pick = Some(if self.st_piece == Some(id) { None } else { Some(id) });
+        }
         if let Some(pp) = piece_pick {
             self.st_piece = pp;
-            set_copy_picked(ui.ctx(), None);
             // melted with the items: the piece found in the collection too (scrolled to, pulsing)
             if let Some(id) = pp
                 && self.melt
@@ -2890,7 +2895,6 @@ impl InventoryView {
             // another set: no version picked (unless the click picked one), no copy
             if sel != self.st_selected {
                 self.st_row = None;
-                set_copy_picked(ui.ctx(), None);
             }
             self.st_selected = sel;
         }
@@ -4121,24 +4125,20 @@ fn bar_frame(full: &egui::Painter, p: &Palette, real_card: Rect, card: Rect, bar
     }
 }
 
-/// The copy clicked in a set's bar (its row, and the item): framed there and alone lit in the collection.
-fn copy_picked(ctx: &egui::Context) -> Option<(egui::Id, i32)> {
-    ctx.data(|d| d.get_temp::<Option<(egui::Id, i32)>>(egui::Id::unique("st-copy-picked"))).flatten()
+/// A piece or a copy clicked in a set's bar: that piece highlighted as when clicked on the set's card (taken by the
+/// sets page on its next frame).
+fn bar_piece_clicked(ctx: &egui::Context, item: i32) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("st-bar-piece-click"), Some(item)));
 }
 
-fn set_copy_picked(ctx: &egui::Context, v: Option<(egui::Id, i32)>) {
-    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("st-copy-picked"), v));
+fn take_bar_piece_click(ctx: &egui::Context) -> Option<i32> {
+    ctx.data_mut(|d| d.remove_temp::<Option<i32>>(egui::Id::unique("st-bar-piece-click"))).flatten()
 }
 
-/// A copy's row in a set's bar: a click picks it (again: lets it go); picked, it is framed.
-fn copy_row(ui: &Ui, painter: &egui::Painter, p: &Palette, ir: Rect, item: i32, key: egui::Id) {
-    let picked = copy_picked(ui.ctx()).is_some_and(|c| c.0 == key);
-    let resp = ui.interact(ir, key, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-    if resp.hovered() || picked {
-        painter.rect_stroke(ir.expand(2.0), 0.0, Stroke::new(if picked { 3.0 } else { 2.0 }, p.gold_hover), StrokeKind::Inside);
-    }
-    if resp.clicked() {
-        set_copy_picked(ui.ctx(), if picked { None } else { Some((key, item)) });
+/// A copy's row (or a column's piece) in a set's bar: a click highlights its piece.
+fn copy_row(ui: &Ui, ir: Rect, item: i32, key: egui::Id) {
+    if ui.interact(ir, key, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        bar_piece_clicked(ui.ctx(), item);
     }
 }
 
@@ -4537,7 +4537,13 @@ fn st_bar(
         }
         let name = data.items.item(*id).map_or(format!("Item {id}"), |i| i.name.clone());
         let nt = widgets::fit(&painter, &name, &f18, colw - 42.0);
-        jtext::draw(&painter, pos2(x0 + 40.0, y0 + 16.0), Align2::LEFT_CENTER, &nt, &f18, p.ink);
+        let head = jtext::draw(&painter, pos2(x0 + 40.0, y0 + 16.0), Align2::LEFT_CENTER, &nt, &f18, p.ink);
+        copy_row(
+            ui,
+            Rect::from_min_max(pos2(x0, y0), pos2(head.right(), y0 + 32.0)),
+            *id,
+            ui.scope_id().with(("st-head-pick", &set.name, *id)),
+        );
         let cy = y0 + 32.0 + BAR_GAP;
         let half = colw;
         let forge = plan.iter().find(|f| f.piece == *id).filter(|_| !has(*id));
@@ -4712,7 +4718,7 @@ fn st_bar(
                     }
                     let ir = Rect::from_min_size(pos2(shx, sy), vec2(ICON_B, ICON_B));
                     item_icon(shiny_p, icons, ui, app, rarity, sid, h, ir);
-                    copy_row(ui, shiny_p, p, ir, sid, ui.scope_id().with(("st-copy-pick", sid, h.char_id, &h.slot, n)));
+                    copy_row(ui, ir, sid, ui.scope_id().with(("st-copy-pick", sid, h.char_id, &h.slot, n)));
                     let pr = Rect::from_min_size(pos2(ir.right() + 6.0, sy), vec2(ICON_B, ICON_B));
                     place_look(ui, shiny_p, icons, app, h, sid, pr, ("st-shiny-copy", sid, h.char_id, &h.slot, n));
                     sy += ICON_B + BAR_ROW_GAP;
@@ -4752,7 +4758,7 @@ fn st_bar(
                 }
                 let ir = Rect::from_min_size(pos2(sx, y), vec2(ICON_B, ICON_B));
                 item_icon(plain_p, icons, ui, app, rarity, *id, h, ir);
-                copy_row(ui, plain_p, p, ir, *id, ui.scope_id().with(("st-copy-pick", *id, h.char_id, &h.slot, n)));
+                copy_row(ui, ir, *id, ui.scope_id().with(("st-copy-pick", *id, h.char_id, &h.slot, n)));
                 let pr = Rect::from_min_size(pos2(ir.right() + 6.0, y), vec2(ICON_B, ICON_B));
                 place_look(ui, plain_p, icons, app, h, *id, pr, ("st-copy", *id, h.char_id, &h.slot, n));
                 y += ICON_B + BAR_ROW_GAP;
