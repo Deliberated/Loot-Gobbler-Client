@@ -211,11 +211,11 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
     // the game's own fame icon
     let fame = icons.sprite(ui.ctx(), "lofiObj3", FAME_SPRITE, TILE_ICON as u32).map_or(TileIcon::None, |t| TileIcon::Picture(t, 1.0));
     // the game's arrows: up when your performance got better over the last hundred, down when worse
-    let scores = window_scores(app, &windows(ui, app));
+    let scores = window_scores(app, &windows(ui, app), false);
     let arrow = match scores.len() {
         0 | 1 => TileIcon::None,
         n => {
-            let up = scores[n - 1].0 <= scores[n - 2].0;
+            let up = scores[n - 1].0 >= scores[n - 2].0;
             // up in the fame contribution's green, down in the charts' red
             let c = if up { fixed::GREEN } else { crate::damage_graph::BAR };
             icons
@@ -1371,7 +1371,10 @@ fn performance_cell(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icon
     let mut at = picked.filter(|i| *i < last).unwrap_or(last);
     let mut cols = columns(ui, 3, GAP);
     damage_chart(&mut cols[0], p, app, icons, &all[at]);
-    if let Some(k) = hits_waterfall(&mut cols[1], p, app, &all, at) {
+    let plain = hits_waterfall(&mut cols[1], p, app, &all, at, false);
+    cols[1].add_space(24.0);
+    let weighted = hits_waterfall(&mut cols[1], p, app, &all, at, true);
+    if let Some(k) = plain.or(weighted) {
         at = k;
     }
     window_hits_bars(&mut cols[2], p, app, icons, &all[at]);
@@ -1654,14 +1657,14 @@ fn window_hits_bars(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icon
     }
 }
 
-/// Each hundred's reference value: how far you are from a perfect run (all of the boss's life dealt, every shot
-/// dodged): over its dungeons, sqrt(sum(difficulty * distance^2)), not divided by anything on purpose, a dungeon's distance being how far its damage dealt and shots dodged (in %) are from 100. The
-/// harder dungeons weigh more; lower is better. (value, damage dealt, shots dodged, full, the hundred's place, its
-/// end); the hundreds with nothing known left out.
+/// Each hundred's reference value: over its dungeons, sum(distance), or with `weighted` sum(difficulty * distance), a
+/// dungeon's distance being (100 - min(100, damage dealt %)) + (100 - min(100, shots dodged %)); a part not known
+/// adds nothing. Not divided by anything, on purpose. (value, damage dealt, shots dodged, full, the hundred's place,
+/// its end, the dungeons' parts); the hundreds with nothing known left out.
 /// A dungeon's part in a hundred's reference value: (name, difficulty, damage dealt %, shots dodged %, distance).
 type Part = (String, f64, Option<f64>, Option<f64>, f64);
 
-fn window_scores(app: &App, all: &[lg_app::playbag::Window]) -> Vec<(f64, f64, f64, bool, usize, i64, Vec<Part>)> {
+fn window_scores(app: &App, all: &[lg_app::playbag::Window], weighted: bool) -> Vec<(f64, f64, f64, bool, usize, i64, Vec<Part>)> {
     let baseline = app.server.guild_settings.baseline_hpm;
     let data = app.world.data();
     let dodged_of = |hits: u32, ms: i64| {
@@ -1679,10 +1682,10 @@ fn window_scores(app: &App, all: &[lg_app::playbag::Window]) -> Vec<(f64, f64, f
                 if dealt.is_none() && dodged.is_none() {
                     continue;
                 }
-                let dist2 = dealt.map_or(0.0, |x| (100.0 - x).powi(2)) + dodged.map_or(0.0, |x| (100.0 - x).powi(2));
-                sum += d * dist2;
+                let dist = dealt.map_or(0.0, |x| 100.0 - x.min(100.0)) + dodged.map_or(0.0, |x| 100.0 - x.min(100.0));
+                sum += if weighted { d * dist } else { dist };
                 weight += d;
-                parts.push((r.dungeon.clone(), d, dealt, dodged, dist2.sqrt()));
+                parts.push((r.dungeon.clone(), d, dealt, dodged, dist));
             }
             parts.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
             if weight <= 0.0 {
@@ -1693,21 +1696,20 @@ fn window_scores(app: &App, all: &[lg_app::playbag::Window]) -> Vec<(f64, f64, f
                 w.rows.iter().fold((0.0, 0u32, 0u32, 0i64), |a, r| (a.0 + r.dealt, a.1 + r.fights, a.2 + r.hits, a.3 + r.hit_ms));
             let dealt = if fights > 0 { dealt / f64::from(fights) } else { 0.0 };
             let dodged = if ms > 0 { dodged_of(hits, ms) } else { 0.0 };
-            Some((sum.sqrt(), dealt, dodged, w.full, w.index, w.end, parts))
+            Some((sum, dealt, dodged, w.full, w.index, w.end, parts))
         })
         .collect()
 }
 
 /// Own builds only: a hundred's hover box with how its reference value comes about: each dungeon's difficulty, damage
 /// dealt, shots dodged and distance, then the sums and the value.
-fn value_workings(ui: &Ui, p: &Palette, k: usize, index: usize, value: f64, parts: &[Part]) {
+fn value_workings(ui: &Ui, p: &Palette, k: usize, index: usize, value: f64, parts: &[Part], weighted: bool) {
     let pc = |x: Option<f64>| x.map_or("-".to_string(), |v| format!("{v:.1}%"));
-    let sum: f64 = parts.iter().map(|x| x.1 * x.4 * x.4).sum();
-    egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), egui::Id::unique("value-workings").with(k), egui::PopupAnchor::Pointer).show(|ui| {
+    egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), egui::Id::unique("value-workings").with((k, weighted)), egui::PopupAnchor::Pointer).show(|ui| {
         let f = text(15.0);
         widgets::label(ui, &format!("Dungeons {} to {}", index * 100 + 1, (index + 1) * 100), &text(16.0), p.gold);
         ui.add_space(4.0);
-        egui::Grid::new(egui::Id::unique("value-workings-grid").with(k)).spacing(vec2(14.0, 2.0)).show(ui, |ui| {
+        egui::Grid::new(egui::Id::unique("value-workings-grid").with((k, weighted))).spacing(vec2(14.0, 2.0)).show(ui, |ui| {
             for h in ["Dungeon", "Diff.", "Dealt", "Dodged", "Distance"] {
                 widgets::label(ui, h, &f, p.ink_muted);
             }
@@ -1722,25 +1724,30 @@ fn value_workings(ui: &Ui, p: &Palette, k: usize, index: usize, value: f64, part
             }
         });
         ui.add_space(4.0);
-        widgets::label(ui, &format!("sum(diff x distance^2) = {sum:.0}"), &f, p.ink_soft);
-        widgets::label(ui, &format!("value = sqrt({sum:.0}) = {value:.2}"), &f, p.gold);
+        widgets::label(ui, "distance = (100 - min(100, dealt)) + (100 - min(100, dodged))", &f, p.ink_soft);
+        let how = if weighted { "sum(diff x distance)" } else { "sum(distance)" };
+        widgets::label(ui, &format!("value = {how} = {value:.1}"), &f, p.gold);
     });
 }
 
-/// Your reference values over your hundreds of dungeons as a waterfall: the first hundred's from the ground, then
-/// each next a step from the one before; a step down (closer to perfect) is better (gold) and said as positive, a
-/// step up worse (orange-brown) and said as negative; the one under way open.
-fn hits_waterfall(ui: &mut Ui, p: &Palette, app: &App, all: &[lg_app::playbag::Window], at: usize) -> Option<usize> {
-    heading(ui, p, "Performance over time");
+/// Your reference values over your hundreds of dungeons as a waterfall (`weighted`: each dungeon times its
+/// difficulty): the first hundred's from the ground, then each next a step from the one before; a step up is better
+/// (gold, said as positive), a step down worse (orange-brown, negative); the one under way open.
+fn hits_waterfall(ui: &mut Ui, p: &Palette, app: &App, all: &[lg_app::playbag::Window], at: usize, weighted: bool) -> Option<usize> {
+    heading(ui, p, if weighted { "Performance over time, by difficulty" } else { "Performance over time" });
     ui.add_space(4.0);
     wrapped_soft(
         ui,
         p,
-        "Your average dungeon performance trend. Positive means you are getting better, negative means, you eat more bullets than you dodge and you don't deal damage.",
+        if weighted {
+            "The same trend, with the harder dungeons counting more."
+        } else {
+            "Your average dungeon performance trend. Positive means you are getting better, negative means, you eat more bullets than you dodge and you don't deal damage."
+        },
     );
     ui.add_space(8.0);
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
-    let steps = window_scores(app, all);
+    let steps = window_scores(app, all, weighted);
     if steps.is_empty() {
         muted(ui, "No runs with the damage or the hits known yet.");
         return None;
@@ -1758,8 +1765,8 @@ fn hits_waterfall(ui: &mut Ui, p: &Palette, app: &App, all: &[lg_app::playbag::W
         x += 34.0 + crate::jtext::draw(&painter, pos2(x + 18.0, lr.center().y), Align2::LEFT_CENTER, name, &small, p.ink_soft).width();
     }
     ui.add_space(8.0);
-    const H: f32 = 300.0;
-    const AXIS_W: f32 = 46.0;
+    const H: f32 = 240.0;
+    const AXIS_W: f32 = 56.0;
     const LABEL_H: f32 = 50.0;
     let (r, _) = ui.allocate_exact_size(vec2(w, H), Sense::hover());
     let plot = egui::Rect::from_min_max(pos2(r.left() + AXIS_W, r.top() + 20.0), pos2(r.right(), r.bottom() - LABEL_H));
@@ -1783,7 +1790,7 @@ fn hits_waterfall(ui: &mut Ui, p: &Palette, app: &App, all: &[lg_app::playbag::W
         let from = before.map_or(0.0, |b| b.0);
         let (a, b) = (y(from), y(*hits));
         let bar = egui::Rect::from_min_max(pos2(cx - bar_w / 2.0, a.min(b)), pos2(cx + bar_w / 2.0, a.max(b).max(a.min(b) + 2.0)));
-        let colour = if before.is_none() { p.ink_muted } else if *hits <= from { better } else { worse };
+        let colour = if before.is_none() { p.ink_muted } else if *hits >= from { better } else { worse };
         if let Some((_, right)) = before {
             painter.line_segment([pos2(right, a), pos2(bar.left(), a)], egui::Stroke::new(1.0, p.ink_soft.gamma_multiply(0.6)));
         }
@@ -1796,15 +1803,15 @@ fn hits_waterfall(ui: &mut Ui, p: &Palette, app: &App, all: &[lg_app::playbag::W
             painter.rect_filled(bar, 2.0, fill.gamma_multiply(0.25));
             painter.rect_stroke(bar, 2.0, egui::Stroke::new(1.5, fill), egui::StrokeKind::Inside);
         }
-        // the step negated: down to fewer misses is progress
-        let said = if before.is_none() { format!("{hits:.1}") } else { format!("{}{:.1}", if *hits <= from { "+" } else { "-" }, (hits - from).abs()) };
+        // the step as it is: up is progress
+        let said = if before.is_none() { format!("{hits:.0}") } else { format!("{}{:.0}", if *hits >= from { "+" } else { "-" }, (hits - from).abs()) };
         crate::jtext::draw(&painter, pos2(cx, bar.top() - 3.0), Align2::CENTER_BOTTOM, &widgets::fit(&painter, &said, &small, col), &small, p.ink);
         // the hundred picked below, framed
         if *index == at {
             painter.rect_stroke(bar.expand(3.0), 4.0, egui::Stroke::new(2.0, p.gold_hover), egui::StrokeKind::Outside);
         }
         let column = egui::Rect::from_min_max(pos2(cx - col / 2.0, plot.top()), pos2(cx + col / 2.0, plot.bottom()));
-        if ui.interact(column, egui::Id::unique("hits-step-click").with(k), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        if ui.interact(column, egui::Id::unique("hits-step-click").with((k, weighted)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             picked = Some(*index);
         }
         // when, as the average's chart says it: weeks, months or years ago
@@ -1812,14 +1819,14 @@ fn hits_waterfall(ui: &mut Ui, p: &Palette, app: &App, all: &[lg_app::playbag::W
         crate::jtext::draw(&painter, pos2(cx, plot.bottom() + 6.0), Align2::CENTER_TOP, &widgets::fit(&painter, &label, &small, col), &small, p.ink_soft);
         if hover && option_env!("LG_STABLE").is_none() {
             // own builds: how the value comes about
-            value_workings(ui, p, k, *index, *hits, parts);
+            value_workings(ui, p, k, *index, *hits, parts, weighted);
         } else if hover {
             widgets::quick_tip(
                 ui,
                 bar,
-                ("hits-step", k),
+                ("hits-step", k, weighted),
                 &format!(
-                    "Dungeons {} to {}: {hits:.1} from a perfect run (weighted by difficulty; {dealt:.0}% of the boss's life dealt, {dodged:.0}% of the shots dodged on average). Click to look at them.",
+                    "Dungeons {} to {}: {hits:.0} ({dealt:.0}% of the boss's life dealt, {dodged:.0}% of the shots dodged on average). Click to look at them.",
                     index * 100 + 1,
                     (index + 1) * 100
                 ),
