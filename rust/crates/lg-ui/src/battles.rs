@@ -612,7 +612,7 @@ fn tile(
     // the row below: the loot bags you got there, "2x <bag>" each kind
     let drops = visit_drops(app, v, current);
     if !drops.is_empty() {
-        let by = py + POTION + 6.0;
+        let by = py + POTION - 1.0;
         let mut bags: Vec<(&str, usize)> = Vec::new();
         for (_, f) in &drops {
             match bags.iter_mut().find(|b| b.0 == f.bag.as_str()) {
