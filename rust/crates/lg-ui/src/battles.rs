@@ -16,6 +16,8 @@ const TILE_MIN_WIDTH: f32 = 400.0;
 const GAP: f32 = 8.0;
 const ICON: f32 = 64.0;
 const POTION: f32 = 22.0;
+/// The loot bags on a dungeon tile, a little smaller than the potions.
+const BAG: f32 = 19.0;
 const AMULET: i32 = 23624;
 const GRAVESTONE: i32 = 1282;
 
@@ -548,7 +550,11 @@ fn tile(
         &text(18.0),
         if current { fixed::GOLD } else { fixed::MUTED },
     );
-    let py = rr.bottom().max(y + jtext::height(painter, &text(18.0))) + 6.0;
+    let top_y = rr.bottom().max(y + jtext::height(painter, &text(18.0))) + 6.0;
+    // the loot bags on top, the exaltation potions below them (on top when there was no loot)
+    let drops = visit_drops(app, v, current);
+    let by = top_y;
+    let py = if drops.is_empty() { top_y } else { top_y + BAG + 1.0 };
     let mut per_stat: Vec<(i32, i32)> = Vec::new();
     for e in merged(v) {
         let n = (e.after - e.before).max(1);
@@ -609,10 +615,8 @@ fn tile(
         let tip = format!("Your Amulet of Restoration saved you here{}", if saves > 1 { format!(" {saves} times") } else { String::new() });
         widgets::tip(ui, ar, ("amulet", v.start), &tip);
     }
-    // the row below: the loot bags you got there, "2x <bag>" each kind
-    let drops = visit_drops(app, v, current);
+    // the loot bags you got there, "2x <bag>" each kind
     if !drops.is_empty() {
-        let by = py + POTION - 1.0;
         let mut bags: Vec<(&str, usize)> = Vec::new();
         for (_, f) in &drops {
             match bags.iter_mut().find(|b| b.0 == f.bag.as_str()) {
@@ -623,27 +627,27 @@ fn tile(
         let mut bx = mx;
         for (k, (bag, n)) in bags.iter().enumerate() {
             let label = (*n > 1).then(|| format!("{n}x"));
-            let need = (if k == 0 { 0.0 } else { 10.0 }) + label.as_ref().map_or(0.0, |l| jtext::width(painter, l, &f) + 3.0) + POTION;
+            let need = (if k == 0 { 0.0 } else { 6.0 }) + label.as_ref().map_or(0.0, |l| jtext::width(painter, l, &f) + 2.0) + BAG;
             if bx + need > r.right() - 12.0 {
                 break;
             }
             if k > 0 {
-                bx += 10.0;
+                bx += 6.0;
             }
             if let Some(l) = &label {
-                let t = jtext::draw(painter, pos2(bx, by + POTION / 2.0), Align2::LEFT_CENTER, l, &f, p.ink);
-                bx = t.right() + 3.0;
+                let t = jtext::draw(painter, pos2(bx, by + BAG / 2.0), Align2::LEFT_CENTER, l, &f, p.ink);
+                bx = t.right() + 2.0;
             }
-            if let Some(tx) = crate::profile::bag_id(bag).and_then(|b| icons.object(ui.ctx(), data, b, POTION as u32)) {
-                painter.image(tx.id(), Rect::from_min_size(pos2(bx, by), vec2(POTION, POTION)), uv(), Color32::WHITE);
+            if let Some(tx) = crate::profile::bag_id(bag).and_then(|b| icons.object(ui.ctx(), data, b, BAG as u32)) {
+                painter.image(tx.id(), Rect::from_min_size(pos2(bx, by), vec2(BAG, BAG)), uv(), Color32::WHITE);
             }
-            bx += POTION;
+            bx += BAG;
         }
         let names: Vec<String> =
             drops.iter().map(|(id, f)| format!("{} ({})", data.items.item(*id).map_or("?", |i| i.name.as_str()), f.bag)).collect();
         widgets::tip(
             ui,
-            Rect::from_min_max(pos2(mx, by), pos2(bx, by + POTION)),
+            Rect::from_min_max(pos2(mx, by), pos2(bx, by + BAG)),
             ("loot", v.start),
             &format!(
                 "Loot here:
