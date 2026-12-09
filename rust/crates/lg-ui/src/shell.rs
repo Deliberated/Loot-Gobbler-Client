@@ -200,6 +200,14 @@ impl Shell {
         let bar = ui.interact(menu, ui.scope_id().with("title-bar"), Sense::click_and_drag());
         // the title bar is clickable (double click) but drags the window: no hand over it
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(crate::widgets::NO_HAND), bar.id));
+        // opened without the system making it the active window (as when another program starts it), the system's
+        // move does not start until it is: it asks to be the active one on its first frame and when dragged inactive
+        let focused = ui.input(|i| i.viewport().focused.unwrap_or(true));
+        let first =
+            ui.ctx().data_mut(|d| !std::mem::replace(d.get_temp_mut_or_default::<bool>(egui::Id::unique("lg-title-focused-once")), true));
+        if first || (!focused && bar.drag_started()) {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
         if bar.drag_started() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
