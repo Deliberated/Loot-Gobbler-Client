@@ -444,20 +444,13 @@ fn title(ui: &mut Ui, p: &Palette) {
     ui.painter().galley(r.min, galley, p.ink_soft);
 }
 
+/// The setting keeping which headline tile is open.
+const TILE_KEY: &str = "playbagTile";
+
 /// The headline tiles as the sets' cards: a click opens a bar under the row, joined to the tile clicked (the sets'
 /// design: gold around both, the joint running down into the bar), opening and closing smoothly; another tile of the
 /// row clicked keeps the bar open, its joint sliding over and its height easing to the new content; the same tile
 /// again closes it. `row_top`, `w`: the row's top left and width; `n` tiles.
-/// The headline tile open: the one picked this run, else the one kept in the settings, else the average's.
-fn open_tile(ui: &Ui, props: &lg_app::properties::Properties) -> usize {
-    ui.data(|d| d.get_temp::<Option<usize>>(egui::Id::unique(BAR_ID).with("sel")))
-        .flatten()
-        .unwrap_or_else(|| props.get(TILE_KEY).and_then(|v| v.trim().parse::<usize>().ok()).filter(|k| *k < HEAD_TILES).unwrap_or(0))
-}
-
-/// The setting keeping which headline tile is open.
-const TILE_KEY: &str = "playbagTile";
-
 fn headline_bar(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Properties, icons: &mut crate::icons::Icons, row_top: egui::Pos2, w: f32, n: usize) {
     const TILE_GAP: f32 = 12.0;
     let row_bottom = ui.cursor().min.y;
@@ -1507,7 +1500,7 @@ fn damage_chart(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::I
     }
     let col = plot.width() / n as f32;
     // two columns side by side in each cluster, a hair apart
-    let bar_w = ((col * 0.7 - 3.0) / 2.0).max(2.0);
+    let bar_w = ((col * 0.5 - 3.0) / 2.0).max(2.0);
     let (mut dealt_tops, mut taken_tops): (Vec<egui::Pos2>, Vec<egui::Pos2>) = (Vec::new(), Vec::new());
     for (k, c) in clusters.iter().enumerate() {
         let cx = plot.left() + (k as f32 + 0.5) * col;
