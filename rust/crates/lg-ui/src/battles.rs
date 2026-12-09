@@ -582,7 +582,11 @@ fn tile(
     // the potions in one row: one of a stat as its picture, more as "3x <picture>"; the amulet after them
     // the amulet in a column of its own (as in the Java app): after the room four potions or two "99x <potion>" take
     let amulet_x = mx + (4.0 * POTION + 3.0 * 6.0).max(2.0 * (jtext::width(painter, "99x", &f) + 3.0 + POTION) + 12.0) + 10.0;
-    let limit = if v.amulet_saves.is_empty() && v.proc_item.is_empty() { r.right() - 12.0 } else { amulet_x - 8.0 };
+    let limit = if v.amulet_saves.is_empty() && v.proc_item.iter().all(|i| saver_rank(data, *i).is_none()) {
+        r.right() - 12.0
+    } else {
+        amulet_x - 8.0
+    };
     let mut px = mx;
     for (k, (stat, count)) in per_stat.iter().enumerate() {
         let label = (*count > 1).then(|| format!("{count}x"));
@@ -617,18 +621,22 @@ fn tile(
             );
         widgets::tip(ui, Rect::from_min_max(pos2(mx, py), pos2(px, py + POTION)), ("potions", v.start), &tip);
     }
-    // what saved you (the amulet first, then the other items with a save proc, as the Matrix): bigger, centred
-    // between the bag row and the potion row; more than once "2x <item>"
+    // what saved you: for now the Protective Matrix, the amulet and the Heart of the Eternal Pyre, in that order,
+    // each its picture only; bigger, centred between the bag row and the potion row
     let mut savers: Vec<(i32, usize)> = Vec::new();
     if !v.amulet_saves.is_empty() {
         savers.push((AMULET, v.amulet_saves.len()));
     }
     for item in &v.proc_item {
+        if saver_rank(data, *item).is_none() {
+            continue;
+        }
         match savers.iter_mut().find(|s| s.0 == *item) {
             Some(s) => s.1 += 1,
             None => savers.push((*item, 1)),
         }
     }
+    savers.sort_by_key(|s| saver_rank(data, s.0));
     let rows_mid = (top_y + py + POTION) / 2.0;
     let mut ax = amulet_x;
     for (k, (item, n)) in savers.iter().enumerate() {
@@ -636,10 +644,6 @@ fn tile(
             ax += 8.0;
         }
         let start = ax;
-        if *n > 1 {
-            let t = jtext::draw(painter, pos2(ax, rows_mid), Align2::LEFT_CENTER, &format!("{n}x"), &f, p.ink);
-            ax = t.right() + 3.0;
-        }
         if ax + SAVER > r.right() - 12.0 {
             break;
         }
@@ -1318,6 +1322,22 @@ fn detail(ui: &mut Ui, c: &mut Ctx, v: &Visit, current: bool, side: Rect) -> Opt
 
 /// What the days' sums were worked out for: the dungeons shown (how many, the newest), whose, and the second.
 type SumsStamp = (usize, i64, Option<i32>, i64);
+
+/// Where an item that saved you stands on a tile (None: not shown for now): the Protective Matrix, the Amulet of
+/// Restoration, the Heart of the Eternal Pyre.
+fn saver_rank(data: &lg_gamedata::GameData, item: i32) -> Option<u8> {
+    if item == AMULET {
+        return Some(1);
+    }
+    let name = &data.save_procs.get(&item)?.name;
+    if name.contains("Protective Matrix") {
+        Some(0)
+    } else if name.contains("Eternal Pyre") {
+        Some(2)
+    } else {
+        None
+    }
+}
 
 /// The drops you got in a visit (and in the minute after it, as a bag picked up on the way out), oldest first.
 fn visit_drops<'a>(app: &'a lg_app::App, v: &Visit, current: bool) -> Vec<(i32, &'a lg_app::collection::Find)> {
