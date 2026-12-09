@@ -283,12 +283,20 @@ Off: show only what you click.",
                     if !show_cheaters {
                         return None;
                     }
+                    // a cheater (by their record), or a potential one in one of this run's fights
                     let level = r
                         .bosses
                         .iter()
-                        .flat_map(|b| b.players.iter())
-                        .filter(|x| !x.me)
-                        .filter_map(|x| suspects.get(&x.name.to_lowercase()).map(|s| s.level))
+                        .flat_map(|b| b.players.iter().map(move |x| (b, x)))
+                        .filter(|(_, x)| !x.me)
+                        .filter_map(|(b, x)| {
+                            let sure = suspects.get(&x.name.to_lowercase()).is_some_and(|s| s.level == lg_app::suspects::Level::Sure);
+                            if sure {
+                                Some(lg_app::suspects::Level::Sure)
+                            } else {
+                                lg_app::suspects::god_mode(b, x).then_some(lg_app::suspects::Level::Potential)
+                            }
+                        })
                         .max()?;
                     Some(crate::suspects::tag_of(level, "CHEATER"))
                 };
@@ -757,11 +765,13 @@ fn table(
                     let mine = b.players.iter().find(|x| x.me).and_then(|m| m.guild.as_deref()).filter(|g| !g.is_empty());
                     let guildmate = mine.is_some_and(|g| pl.guild.as_deref() == Some(g)) || who.0.contains(&pl.name.to_lowercase());
                     let mut marks: Vec<(String, Color32)> = Vec::new();
-                    // a suspect first: the tag least to be left out
-                    if !pl.me
-                        && let Some(s) = who.2.get(&pl.name.to_lowercase())
-                    {
-                        marks.push(crate::suspects::tag_of(s.level, "CHEATER"));
+                    // a suspect first: the tag least to be left out. A cheater by their record; else a potential one
+                    // when the god mode rule holds in this very fight
+                    let sure = who.2.get(&pl.name.to_lowercase()).is_some_and(|s| s.level == lg_app::suspects::Level::Sure);
+                    if !pl.me && sure {
+                        marks.push(crate::suspects::tag_of(lg_app::suspects::Level::Sure, "CHEATER"));
+                    } else if lg_app::suspects::god_mode(b, pl) {
+                        marks.push(crate::suspects::tag_of(lg_app::suspects::Level::Potential, "CHEATER"));
                     }
                     if !pl.me && guildmate {
                         marks.push(("GUILD".into(), tag_colour::GUILD));
