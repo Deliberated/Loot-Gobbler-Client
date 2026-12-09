@@ -776,14 +776,26 @@ impl InventoryView {
             crate::guide::mark(ui, "inventory.forge.tab", *r);
         }
         resource_row(ui, &p, c.icons, app, pos2(all.right(), all.top()), 36.0, pages_end, focus.map(|ch| ch.seasonal));
-        let body = Rect::from_min_max(pos2(all.left(), all.top() + 36.0 + 8.0), all.max);
+        let mut body = Rect::from_min_max(pos2(all.left(), all.top() + 36.0 + 8.0), all.max);
+        // the optimization: its list in a column of its own, sliding out from the left
+        let ot = ui.ctx().animate_bool_with_time(ui.scope_id().with("opt-column"), self.opt && self.page == 0 && !self.melt, 0.22);
+        let ot = ot * ot * (3.0 - 2.0 * ot);
+        if ot <= 0.0 && col_t > 0.0 {
+            // the column of whose finds slides out from under the left edge; it stays put as the pages change
+            let shown = UPE_COLUMN_W * col_t;
+            let at = Rect::from_min_max(pos2(body.left() + shown - UPE_COLUMN_W, body.top()), pos2(body.left() + shown, body.bottom()));
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
+            child.set_clip_rect(Rect::from_min_max(body.min, pos2(body.left() + shown, body.bottom())).intersect(ui.clip_rect()));
+            self.upe_column(&mut child, c, at);
+            body = Rect::from_min_max(pos2(body.left() + shown, body.top()), body.max);
+            if col_t < 1.0 {
+                ui.ctx().request_repaint();
+            }
+        }
         // another page: it slides in, except into and out of Items and ST Sets as one (that has its own motion)
         let shown = if self.melt { 0 } else { self.page };
         let (mut slid, mut body) = widgets::section_slide(ui, &p, shown, !self.melt && self.melt_t <= 0.0, body);
         let ui = &mut slid;
-        // the optimization: its list in a column of its own, sliding out from the left
-        let ot = ui.ctx().animate_bool_with_time(ui.scope_id().with("opt-column"), self.opt && self.page == 0 && !self.melt, 0.22);
-        let ot = ot * ot * (3.0 - 2.0 * ot);
         if ot > 0.0 {
             let shown = OPT_COLUMN_W * ot;
             let at =
@@ -796,17 +808,6 @@ impl InventoryView {
             }
             body = Rect::from_min_max(pos2(body.left() + shown, body.top()), body.max);
             if ot < 1.0 {
-                ui.ctx().request_repaint();
-            }
-        } else if col_t > 0.0 {
-            // it slides out from under the left edge
-            let shown = UPE_COLUMN_W * col_t;
-            let at = Rect::from_min_max(pos2(body.left() + shown - UPE_COLUMN_W, body.top()), pos2(body.left() + shown, body.bottom()));
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
-            child.set_clip_rect(Rect::from_min_max(body.min, pos2(body.left() + shown, body.bottom())).intersect(ui.clip_rect()));
-            self.upe_column(&mut child, c, at);
-            body = Rect::from_min_max(pos2(body.left() + shown, body.top()), body.max);
-            if col_t < 1.0 {
                 ui.ctx().request_repaint();
             }
         }
