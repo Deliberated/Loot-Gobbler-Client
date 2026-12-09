@@ -183,6 +183,11 @@ impl Ctx<'_> {
 }
 
 impl Holdings {
+    /// A journal line of its own (place "other"): what the app does not follow yet, to learn from.
+    pub fn note(&mut self, c: &Ctx, text: &str) {
+        self.line(c, "other", text);
+    }
+
     fn line(&mut self, c: &Ctx, place: &str, text: &str) {
         self.journal.push(format!("{}  {:<15} {}", c.time, place, text));
     }

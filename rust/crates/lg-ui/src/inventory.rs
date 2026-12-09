@@ -3978,10 +3978,12 @@ fn pop_places(
         }
         places
     };
+    // the amounts a size up, right before the item's picture
+    let count_f = text(20.0);
     let count_w = [true, false]
         .into_iter()
         .flat_map(|s| place_counts(s).into_iter().map(|(_, _, n)| n))
-        .map(|n| jtext::width(painter, &format!("{n}x"), &f16))
+        .map(|n| jtext::width(painter, &format!("{n}x"), &count_f))
         .fold(0.0f32, f32::max);
     for (k, seasonal) in [true, false].into_iter().enumerate() {
         let cx = r.left() + 15.0 + k as f32 * col_w;
@@ -4003,8 +4005,9 @@ fn pop_places(
             if draw {
                 // clear of the divider before the regular side
                 let nx = cx + 14.0 + count_w;
-                jtext::draw(painter, pos2(nx, y + ICON_B / 2.0), Align2::RIGHT_CENTER, &format!("{count}x"), &f16, p.gold);
-                let ir = Rect::from_min_size(pos2(nx + 8.0, y), vec2(ICON_B, ICON_B));
+                jtext::draw(painter, pos2(nx, y + ICON_B / 2.0), Align2::RIGHT_CENTER, &format!("{count}x"), &count_f, p.gold);
+                // the picture has 4 px of room around it: 2 px more makes the gap
+                let ir = Rect::from_min_size(pos2(nx + 2.0, y), vec2(ICON_B, ICON_B));
                 if let Some(t) = icons.object(ui.ctx(), app.world.data(), id, (ICON_B - 8.0) as u32) {
                     painter.image(t.id(), ir.shrink(4.0), uv(), Color32::WHITE);
                 }

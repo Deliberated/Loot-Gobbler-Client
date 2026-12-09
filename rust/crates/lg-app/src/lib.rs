@@ -43,6 +43,7 @@ pub mod quest_graph;
 pub mod quest_route;
 pub mod realm_character;
 pub mod resources;
+pub mod saddlebag_log;
 pub mod same_run;
 pub mod server;
 pub mod st_forge;
@@ -102,6 +103,8 @@ pub struct App {
     pub amulet_saves: amulet_saves::AmuletSaves,
     /// Forge resources per side and each game mode run's bank (see `resources`).
     pub resources: resources::Resources,
+    /// What went into and out of each pet's saddlebag, and when.
+    pub saddlebag_log: saddlebag_log::SaddlebagLog,
     pub cooldowns: item_cooldowns::ItemCooldowns,
     pub vitals: item_cooldowns::Vitals,
     pub pets: pet_store::PetStore,
@@ -204,6 +207,7 @@ impl App {
             moonlight: moonlight::Moonlight::default(),
             amulet_saves,
             resources: java_data.map(resources::Resources::load).unwrap_or_default(),
+            saddlebag_log: java_data.map(saddlebag_log::SaddlebagLog::load).unwrap_or_default(),
             cooldowns: item_cooldowns::ItemCooldowns::new(),
             vitals: item_cooldowns::Vitals::default(),
             pets: java_data.map(pet_store::PetStore::import).unwrap_or_default(),
@@ -399,6 +403,13 @@ impl App {
                     holdings: &mut self.holdings,
                 };
                 self.loot_events.inv_result(&mut r, &mut self.upe, &c, &self.world, s);
+                if s.result {
+                    let sides = [
+                        (s.slot_from.object_id, s.slot_from.slot_id, s.slot_from.object_type),
+                        (s.slot_to.object_id, s.slot_to.slot_id, s.slot_to.object_type),
+                    ];
+                    self.note_other_object(&time, now, "move", &sides);
+                }
             }
             // TomatoPacketCapture: the world, DungeonVisits, LootEvents for the UPE rules
             Decoded::UseItem(u) => {
@@ -413,6 +424,8 @@ impl App {
                 self.loot_events.item_used(&r, &mut self.upe, &c, me.as_ref(), u);
                 // ItemCooldowns' listener, registered after the capture's
                 self.cooldowns.used(u.slot_object.object_type, now);
+                let side = [(u.slot_object.object_id, u.slot_object.slot_id, u.slot_object.object_type)];
+                self.note_other_object(&time, now, "used", &side);
             }
             Decoded::TradeDone(t) => {
                 self.world.packet(p)?;
@@ -586,6 +599,43 @@ impl App {
 
     /// Java `TomatoData.exaltUpdate`: the game's new progress for a class, against what Tomato has (else what was
     /// kept from earlier; nothing known: ignored).
+    /// A move or a use that involves an object the app does not follow (not you, a vault chest or a loot bag; a
+    /// pet's saddlebag, say): a journal line with what it is, to learn how the game shows it. Sides: object, slot,
+    /// item.
+    fn note_other_object(&mut self, time: &str, now: i64, what: &str, sides: &[(i32, i32, i32)]) {
+        let Some(me) = self.world.me() else { return };
+        let data = self.world.data();
+        let mut foreign = false;
+        let mut parts = Vec::new();
+        for &(obj, slot, item) in sides {
+            let item_name = if item < 1 { "empty".to_string() } else { data.object_name(item).unwrap_or("?").to_string() };
+            let who = if obj == me.id {
+                "you".to_string()
+            } else if let Some(sec) = self.holdings.section(obj) {
+                sec.clone()
+            } else {
+                let ty = self.world.entities.get(&obj).map(|e| e.object_type);
+                if ty.is_some_and(|t| lg_gamedata::LOOT_BAGS.iter().any(|(id, _)| *id == t)) {
+                    "a loot bag".to_string()
+                } else {
+                    foreign = true;
+                    let o = ty.and_then(|t| data.object(t));
+                    format!(
+                        "object {obj} ({}, type {}, class {})",
+                        o.map_or("unknown", |o| o.display.as_str()),
+                        ty.map_or("?".to_string(), |t| t.to_string()),
+                        o.map_or("?", |o| o.class.as_str())
+                    )
+                }
+            };
+            parts.push(format!("{who}, slot {slot} ({item_name})"));
+        }
+        if foreign {
+            let ctx = holdings::Ctx { data: self.world.data(), now, time };
+            self.holdings.note(&ctx, &format!("{what} with another object: {}", parts.join(" <-> ")));
+        }
+    }
+
     fn exalt_update(&mut self, x: &lg_protocol::packets::ExaltationUpdate, now: i64) {
         let cls = i32::from(x.obj_type);
         let Some(before) = self.realm_exalts.get(&cls).cloned().flatten().or_else(|| self.exalts.progress(cls).cloned()) else { return };

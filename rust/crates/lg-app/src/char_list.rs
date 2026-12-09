@@ -12,6 +12,8 @@ use std::collections::BTreeMap;
 
 /// Be gentle with the game servers: at most one list this often.
 pub(crate) const MIN_FETCH_MS: i64 = 10_000;
+/// Entering the Nexus fetches the list again when the last fetch is this old.
+const NEXUS_REFRESH_MS: i64 = 5 * 60_000;
 const FAVORITE_TAGS: [&str; 6] = ["Favorite", "Favourite", "IsFavorite", "Favorited", "Locked", "IsLocked"];
 pub const EXTENDER_ITEM: i32 = 65280;
 
@@ -292,7 +294,10 @@ impl Characters {
 
     /// Java `enteredNexus`: unless this login's list came in already. Whether to fetch now.
     pub fn entered_nexus(&mut self, now: i64) -> bool {
-        if !self.login.fetcher || self.login.fetched_token.is_none() || self.login.fetched_token == self.login.list_token {
+        // also when the list is older than a few minutes: what changed since (a pet's saddlebag, which the game shows
+        // only in the list) comes in without a Refresh
+        let stale = now - self.login.last_fetch >= NEXUS_REFRESH_MS;
+        if !self.login.fetcher || self.login.fetched_token.is_none() || (self.login.fetched_token == self.login.list_token && !stale) {
             return false;
         }
         self.fetch_all(now)

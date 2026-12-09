@@ -179,7 +179,21 @@ impl App {
         let _ = self.characters.bury_missing(xml, now);
         self.holdings.seed_once(&ctx, &self.characters.living());
         self.holdings.listed_vault(&ctx, holdings::vault_from_char_list(xml));
+        // the saddlebags before, to log what went in and out since
+        type Bags = Vec<(i32, Option<Vec<i32>>, Option<Vec<i32>>)>;
+        let items = |b: &Option<crate::pet_store::Saddlebag>| b.as_ref().map(|b| b.items.clone());
+        let before: Bags = self.pets.pets.iter().map(|(id, p)| (*id, items(&p.saddlebag), items(&p.seasonal_saddlebag))).collect();
         let _ = self.pets.import_char_list(xml, now);
+        for (id, p) in &self.pets.pets {
+            let was = before.iter().find(|b| b.0 == *id);
+            for (seasonal, bag, old) in
+                [(false, &p.saddlebag, was.and_then(|b| b.1.as_deref())), (true, &p.seasonal_saddlebag, was.and_then(|b| b.2.as_deref()))]
+            {
+                if let Some(bag) = bag {
+                    self.saddlebag_log.compare(now, *id, seasonal, old, &bag.items);
+                }
+            }
+        }
         self.characters.saved_list = Some(xml.to_string()); // char-list.xml, read at the first lookup if not yet
         self.characters.saved_list_dirty = true;
         self.vault_changes();

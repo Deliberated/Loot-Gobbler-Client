@@ -153,6 +153,9 @@ impl App {
         if std::mem::take(&mut self.resources.dirty) {
             write("resources.json", self.resources.json())?;
         }
+        if std::mem::take(&mut self.saddlebag_log.dirty) {
+            write("saddlebag-log.json", self.saddlebag_log.json())?;
+        }
         if std::mem::take(&mut self.dps_history.dirty) {
             write("dps_history.json", runs(&self.dps_history))?;
         }
