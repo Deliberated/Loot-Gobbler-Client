@@ -1357,7 +1357,7 @@ fn columns_done(ui: &mut Ui, p: &Palette, cols: &[Ui], gap: f32) {
 
 /// The performance's bar in three columns, for one hundred of your dungeons at a time (picked with the bar below
 /// them, the latest at first): the damage dealt and taken by difficulty, how your performance went over the hundreds
-/// (the one picked lit), and the dungeons that need your attention over the four hundred up to the one picked.
+/// (the one picked lit), and the dungeons that need your attention over your latest four hundred.
 fn performance_cell(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons) {
     const GAP: f32 = 28.0;
     let all = windows(ui, app);
@@ -1375,7 +1375,8 @@ fn performance_cell(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icon
     if let Some(k) = hits_waterfall(&mut cols[1], p, app, &all, at) {
         at = k;
     }
-    attention_bars(&mut cols[2], p, app, icons, &all[at.saturating_sub(3)..=at]);
+    // always your latest four hundred, whichever hundred is picked
+    attention_bars(&mut cols[2], p, app, icons, &all[last.saturating_sub(3)..]);
     columns_done(ui, p, &cols, GAP);
     ui.add_space(14.0);
     if let Some(k) = window_bar(ui, p, all.len(), at) {
@@ -1602,7 +1603,8 @@ fn distance(dealt: Option<f64>, dodged: Option<f64>) -> f64 {
 }
 
 /// The ten dungeons furthest from a perfect run over `span` (the hundreds summed): a diverging bar each, the portal
-/// in the middle, the damage dealt to the left and the shots dodged to the right, both against 100%.
+/// in the middle, the damage dealt to the left and the shots dodged to the right, both against 100%; the bars as
+/// tall as their rows, so they touch, and only the coloured part drawn.
 fn attention_bars(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, span: &[lg_app::playbag::Window]) {
     heading(ui, p, "Dungeons that need your attention");
     ui.add_space(4.0);
@@ -1644,14 +1646,14 @@ fn attention_bars(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons:
     swatch(lr.right() - 6.0, dodged_c);
     crate::jtext::draw(&painter, pos2(lr.right() - 18.0, lr.center().y), Align2::RIGHT_CENTER, "Shots dodged", &f, p.ink_soft);
     ui.add_space(6.0);
-    let label_w = crate::jtext::width(&painter, "100%", &f) + 10.0;
     let mid = lr.center().x;
-    let room = (w / 2.0 - ICON / 2.0 - 8.0 - label_w).max(20.0);
+    let room = (w / 2.0 - ICON / 2.0 - 8.0).max(20.0);
     let uv = egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     let pc = |x: Option<f64>| x.map_or("-".to_string(), |v| format!("{v:.0}%"));
     for (i, (name, dealt, dodged, _)) in rows.iter().enumerate() {
         let (r, resp) = ui.allocate_exact_size(vec2(w, ICON + 6.0), Sense::hover());
         let cy = r.center().y;
+        let (top, bottom) = (r.top(), r.bottom());
         let slot = egui::Rect::from_center_size(pos2(mid, cy), vec2(ICON, ICON));
         match crate::fame_bonuses::portal_id(data, name).and_then(|id| icons.portal(ui.ctx(), data, id, ICON)) {
             Some((t, k)) => {
@@ -1662,20 +1664,14 @@ fn attention_bars(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons:
             }
         }
         let (inner_l, inner_r) = (mid - ICON / 2.0 - 8.0, mid + ICON / 2.0 + 8.0);
-        // a faint track to 100% on each side, the bar over it
-        let track = p.line.gamma_multiply(0.35);
-        painter.rect_filled(egui::Rect::from_min_max(pos2(inner_l - room, cy - 6.0), pos2(inner_l, cy + 6.0)), 2.0, track);
-        painter.rect_filled(egui::Rect::from_min_max(pos2(inner_r, cy - 6.0), pos2(inner_r + room, cy + 6.0)), 2.0, track);
         let left = dealt.map_or(0.0, |v| (v.min(100.0) / 100.0) as f32 * room);
         let right = dodged.map_or(0.0, |v| (v.min(100.0) / 100.0) as f32 * room);
         if dealt.is_some() {
-            painter.rect_filled(egui::Rect::from_min_max(pos2(inner_l - left.max(2.0), cy - 6.0), pos2(inner_l, cy + 6.0)), 2.0, dealt_c);
+            painter.rect_filled(egui::Rect::from_min_max(pos2(inner_l - left.max(2.0), top), pos2(inner_l, bottom)), 0.0, dealt_c);
         }
         if dodged.is_some() {
-            painter.rect_filled(egui::Rect::from_min_max(pos2(inner_r, cy - 6.0), pos2(inner_r + right.max(2.0), cy + 6.0)), 2.0, dodged_c);
+            painter.rect_filled(egui::Rect::from_min_max(pos2(inner_r, top), pos2(inner_r + right.max(2.0), bottom)), 0.0, dodged_c);
         }
-        crate::jtext::draw(&painter, pos2(inner_l - room - 6.0, cy), Align2::RIGHT_CENTER, &pc(*dealt), &f, p.ink_soft);
-        crate::jtext::draw(&painter, pos2(inner_r + room + 6.0, cy), Align2::LEFT_CENTER, &pc(*dodged), &f, p.ink_soft);
         if resp.hovered() {
             let d = data.difficulty.get(*name).copied().unwrap_or(0.0);
             widgets::quick_tip(
