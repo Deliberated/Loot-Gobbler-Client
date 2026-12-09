@@ -270,7 +270,7 @@ Off: show only what you click.",
                 ) {
                     pending.borrow_mut().push(crate::window::Ask::Confirm {
                         title: "Clear all".into(),
-                        text: "Delete all past dungeons?".into(),
+                        text: "Are you sure you want to delete all past dungeons?\nThis cannot be undone.".into(),
                         yes: "Yes".into(),
                         no: "No".into(),
                         then: Box::new(crate::window::Ask::ClearRuns),

@@ -161,6 +161,20 @@ pub fn open_later(ctx: &egui::Context, spec: impl Into<String>) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("lg-open"), spec));
 }
 
+/// A step for [`after`]: a tab or page to open, or an ask.
+#[derive(Clone)]
+pub enum Step {
+    Open(String),
+    Ask(Ask),
+}
+
+/// A step done `secs` from now (for transitions told in steps: one thing, a moment, the next).
+pub fn after(ctx: &egui::Context, secs: f64, step: Step) {
+    let due = ctx.input(|i| i.time) + secs;
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<Vec<(f64, Step)>>(egui::Id::unique("lg-steps")).push((due, step)));
+    ctx.request_repaint_after_secs(secs as f32);
+}
+
 /// Asks after this frame, from helpers deep in a view without its context (see [`open_later`]).
 pub fn ask_later(ctx: &egui::Context, ask: Ask) {
     ctx.data_mut(|d| d.get_temp_mut_or_default::<Vec<Ask>>(egui::Id::unique("lg-asks")).push(ask));
@@ -467,7 +481,7 @@ impl Window {
                 self.profile.page = 2;
                 self.profile.fame.show_bonus(&p[5..]);
             }
-            ("Profile", p) => self.profile.page = ["", "quests", "fame", "stats"].iter().position(|x| *x == p).unwrap_or(0),
+            ("Profile", p) => self.profile.page = ["", "quests", "fame", "playbag", "stats"].iter().position(|x| *x == p).unwrap_or(0),
             ("Battles", p) if p.starts_with("visit:") => {
                 // a dungeon visit under Battles > Dungeons
                 self.battles.page = 0;
@@ -820,8 +834,12 @@ impl Window {
         };
         // the focus boxes under the focus line: the runs that can be the focus, the one picked
         let data = app.world.data();
+        let hidden = crate::focus::hidden(&self.props);
+        let focus_value = self.props.get(crate::focus::KEY).unwrap_or("").to_string();
         self.shell.focus_boxes = crate::focus::candidates(app)
             .into_iter()
+            // a run taken out of the row stays out until it is the focus again
+            .filter(|(r, _)| !hidden.contains(&r.char_id) || focus_value == format!("run:{}", r.char_id))
             .map(|(r, ch)| {
                 let skin = if ch.skin > 0 { ch.skin } else { ch.class_type };
                 shell::FocusBox {
@@ -842,10 +860,28 @@ impl Window {
                 icon: self.icons.skin(ui.ctx(), data, skin, ch.tex1, ch.tex2, 72).map(|t| t.id()),
             });
         }
+        // then the periods picked on the Playbag's difficulty chart
+        for period in crate::focus::periods(&self.props) {
+            let (title, sub) = period_words(app, period, now);
+            self.shell.focus_boxes.push(shell::FocusBox {
+                id: period.id(),
+                title,
+                sub,
+                icon: self.icons.object(ui.ctx(), data, 2827, 72).map(|t| t.id()),
+            });
+        }
         // in the order they were dragged into (the ones not placed yet after them, as they come)
         let placed: Vec<i32> = self.props.get("focusOrder").unwrap_or("").split(',').filter_map(|s| s.trim().parse().ok()).collect();
         self.shell.focus_boxes.sort_by_key(|b| placed.iter().position(|id| *id == b.id).unwrap_or(usize::MAX));
-        self.shell.focus_on = crate::focus::focused_char(app, &self.props).map(|c| c.char_id);
+        // a box new in the row joins at its right end: the order is kept with it at the end, so the next new one
+        // comes after it
+        if self.shell.focus_boxes.iter().any(|b| !placed.contains(&b.id)) {
+            let ids: Vec<i32> = self.shell.focus_boxes.iter().map(|b| b.id).collect();
+            self.asks.push(Ask::Set("focusOrder".into(), crate::focus::chars_value(&ids)));
+        }
+        self.shell.focus_on = crate::focus::focused_char(app, &self.props)
+            .map(|c| c.char_id)
+            .or_else(|| crate::focus::focused_period(&self.props).map(|p| p.id()));
         // the account icon: the character the account bar shows
         self.shell.account_icon = crate::account::shown_char(app, &self.props, now).and_then(|ch| {
             let skin = if ch.skin > 0 { ch.skin } else { ch.class_type };
@@ -961,7 +997,34 @@ impl Window {
             self.asks.push(Ask::Set("focusOrder".into(), crate::focus::chars_value(&ids)));
         }
         if let Some(pick) = self.shell.clicked_focus {
-            self.asks.push(Ask::Set(crate::focus::KEY.into(), crate::focus::value_for(app, pick)));
+            let period = pick.and_then(|id| crate::focus::periods(&self.props).into_iter().find(|p| p.id() == id));
+            let value = period.map_or_else(|| crate::focus::value_for(app, pick), crate::focus::period_value);
+            self.asks.push(Ask::Set(crate::focus::KEY.into(), value));
+        }
+        // a box taken out of the row (dropped on the cross, or its own cross clicked): a period or a character added
+        // with its eye leaves its list, a run is hidden; the focus on it ends
+        if let Some(id) = self.shell.deleted_focus.take() {
+            if self.shell.focus_on == Some(id) {
+                self.asks.push(Ask::Set(crate::focus::KEY.into(), String::new()));
+            }
+            // it gives up its place too: back in the row, it joins at the right end
+            let order: Vec<i32> = self.props.get("focusOrder").unwrap_or("").split(',').filter_map(|s| s.trim().parse().ok()).filter(|o| *o != id).collect();
+            self.asks.push(Ask::Set("focusOrder".into(), crate::focus::chars_value(&order)));
+            let periods = crate::focus::periods(&self.props);
+            let chars = crate::focus::chars(&self.props);
+            if periods.iter().any(|p| p.id() == id) {
+                let left: Vec<_> = periods.into_iter().filter(|p| p.id() != id).collect();
+                self.asks.push(Ask::Set(crate::focus::PERIODS_KEY.into(), crate::focus::periods_value(&left)));
+            } else if chars.contains(&id) && !crate::focus::candidates(app).iter().any(|(r, _)| r.char_id == id) {
+                let left: Vec<i32> = chars.into_iter().filter(|c| *c != id).collect();
+                self.asks.push(Ask::Set(crate::focus::CHARS_KEY.into(), crate::focus::chars_value(&left)));
+            } else {
+                let mut hidden = crate::focus::hidden(&self.props);
+                if !hidden.contains(&id) {
+                    hidden.push(id);
+                }
+                self.asks.push(Ask::Set(crate::focus::HIDDEN_KEY.into(), crate::focus::chars_value(&hidden)));
+            }
         }
         if self.shell.clicked_account {
             self.account.open = !self.account.open;
@@ -1104,6 +1167,28 @@ impl Window {
         if let Some(later) = ui.ctx().data_mut(|d| d.remove_temp::<Vec<Ask>>(egui::Id::unique("lg-asks"))) {
             self.asks.extend(later);
         }
+        // the steps whose time has come, in order; the others wait
+        let time = ui.input(|i| i.time);
+        // (the context is not asked anything while its data is held: that would wait on itself)
+        let (due, next): (Vec<Step>, Option<f64>) = ui.ctx().data_mut(|d| {
+            let steps = d.get_temp_mut_or_default::<Vec<(f64, Step)>>(egui::Id::unique("lg-steps"));
+            let (now, later): (Vec<_>, Vec<_>) = steps.drain(..).partition(|(at, _)| *at <= time);
+            *steps = later;
+            let next = steps.iter().map(|(at, _)| *at).reduce(f64::min);
+            (now.into_iter().map(|(_, s)| s).collect(), next)
+        });
+        if let Some(next) = next {
+            ui.ctx().request_repaint_after_secs((next - time) as f32);
+        }
+        for step in due {
+            match step {
+                Step::Ask(a) => self.asks.push(a),
+                Step::Open(spec) => {
+                    self.open(&spec);
+                    ui.ctx().request_repaint();
+                }
+            }
+        }
         if let Some(spec) = ui.ctx().data_mut(|d| d.remove_temp::<String>(egui::Id::unique("lg-open"))) {
             match spec.split_once(":run:").filter(|(t, _)| *t == "Battles") {
                 Some((_, start)) => {
@@ -1118,4 +1203,26 @@ impl Window {
         // anything clickable under the pointer shows the hand, wherever a view did not choose a cursor itself
         crate::widgets::pointing_hand(ui.ctx());
     }
+}
+
+/// A period's box in the focus row: "Dungeons (2 weeks ago)" (by its end; "current" for one still running), and
+/// under it "03.11. - 21.11." ("since 03.11." for one still running; a day's year, short, only when it is not this
+/// year's).
+fn period_words(app: &lg_app::App, period: crate::focus::Period, now: i64) -> (String, String) {
+    let title = if period.to == 0 {
+        "Dungeons (current)".to_string()
+    } else {
+        format!("Dungeons ({} ago)", crate::playbag::ago(period.to, now))
+    };
+    let this_year = app.zone.local_date_time(now).chars().take(4).collect::<String>();
+    let day = |ms: i64| {
+        let d = app.zone.local_date_time(ms);
+        match (d.get(0..4), d.get(5..7), d.get(8..10)) {
+            (Some(y), Some(m), Some(dd)) if y == this_year => format!("{dd}.{m}."),
+            (Some(y), Some(m), Some(dd)) => format!("{dd}.{m}.{}", &y[2..]),
+            _ => d,
+        }
+    };
+    let sub = if period.to == 0 { format!("since {}", day(period.from)) } else { format!("{} - {}", day(period.from), day(period.to)) };
+    (title, sub)
 }

@@ -711,6 +711,32 @@ impl Icons {
         }
     }
 
+    /// A sprite sheet's picture in one colour: every pixel `colour`, as bright as it was against the sprite's
+    /// brightest (its shading kept), then outlined as [`Self::sprite`].
+    pub fn sprite_in(&mut self, ctx: &egui::Context, sheet: &str, index: i32, size: u32, colour: [u8; 3]) -> Option<TextureHandle> {
+        let key = format!("sprite-in-{sheet}-{index}-{size}-{colour:?}");
+        if let Some(t) = self.skins.get(&key) {
+            return Some(t.clone());
+        }
+        let mut im = self.sprites.sprite(sheet, index)?;
+        let luma = |p: &[u8]| 0.299 * f32::from(p[0]) + 0.587 * f32::from(p[1]) + 0.114 * f32::from(p[2]);
+        let top = im.rgba.chunks(4).filter(|p| p[3] > 0).map(luma).fold(1.0f32, f32::max);
+        for p in im.rgba.chunks_mut(4).filter(|p| p[3] > 0) {
+            let k = (luma(p) / top).clamp(0.0, 1.0);
+            for c in 0..3 {
+                p[c] = (f32::from(colour[c]) * k).round() as u8;
+            }
+        }
+        let out = outlined(&im, size);
+        let tex = ctx.load_texture(
+            key.clone(),
+            ColorImage::from_rgba_unmultiplied([out.w as usize, out.h as usize], &out.rgba),
+            TextureOptions::NEAREST,
+        );
+        self.skins.insert(key, tex.clone());
+        Some(tex)
+    }
+
     /// A sprite sheet's picture (`sheet`, `index`) as an outlined icon of `size`, as [`Self::object`] makes one (for
     /// an object's other texture, e.g. the seasonal vault chest).
     pub fn sprite(&mut self, ctx: &egui::Context, sheet: &str, index: i32, size: u32) -> Option<TextureHandle> {

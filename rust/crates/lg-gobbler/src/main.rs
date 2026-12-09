@@ -100,7 +100,7 @@ fn main() -> ExitCode {
         && lg_app::properties::Properties::load(&own).get(JAVA_OFFER) == Some("pending")
         && lg_app::files::holds_data(&j)
     {
-        for f in lg_app::files::KEPT.iter().chain(&["char-list.xml", "resources.json", lg_app::properties::FILE]) {
+        for f in lg_app::files::KEPT.iter().chain(&["char-list.xml", "resources.json", lg_app::playbag::FILE, lg_app::properties::FILE]) {
             let _ = std::fs::remove_file(own.join(f));
         }
         o.java = Some(j);

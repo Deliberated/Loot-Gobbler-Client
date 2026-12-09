@@ -647,8 +647,11 @@ enum Start {
     Stop,
 }
 
+/// The names of the [`category`]s, in their order.
+pub const CATEGORIES: [&str; 5] = ["Weapons", "Abilities", "Armor", "Rings", "Other"];
+
 /// Java `ItemDb.category`: weapons, then abilities, armor, rings, the rest.
-fn category(slot_type: i32) -> i32 {
+pub fn category(slot_type: i32) -> i32 {
     match slot_type {
         1 | 2 | 3 | 8 | 17 | 24 => 0,
         6 | 7 | 14 => 2,

@@ -1635,7 +1635,7 @@ impl InventoryView {
             }
             Some(2) => c.asks.push(crate::window::Ask::Confirm {
                 title: "Clear collection".into(),
-                text: "Delete your whole collection history? This cannot be undone.".into(),
+                text: "Are you sure you want to delete your whole collection history?\nThis cannot be undone.".into(),
                 yes: "Yes".into(),
                 no: "No".into(),
                 then: Box::new(crate::window::Ask::ClearCollection),
@@ -2053,7 +2053,8 @@ impl InventoryView {
                                 let br = Rect::from_min_size(pos2(x, y), vec2(full, (full_h * t).round()));
                                 // joined to its card as a set's bar is: gold around both, the card's colour flowing down
                                 let card = Rect::from_min_size(pos2(x + k as f32 * (cw + GAP), y - GAP - ch), vec2(cw, ch));
-                                let jx = ui.ctx().animate_value_with_time(rid.with("joint"), card.left(), glide);
+                                // within the row, so it moves with the page as that slides in
+                                let jx = x + ui.ctx().animate_value_with_time(rid.with("joint"), card.left() - x, glide);
                                 let joint = card.translate(vec2(jx - card.left(), 0.0));
                                 bar_frame(&painter, &p, card, joint, br, t, p.header);
                                 let mut clipped = ui.new_child(egui::UiBuilder::new().max_rect(br));
@@ -4059,7 +4060,7 @@ fn pop_places(
 /// A bar opened under a card (a set's, a key's) drawn as one with it: the bar, gold frames around both (3 px), a joint
 /// as wide as the card (`card`, where the joint is; `real_card` the card itself) down to the bar, and the card's colour
 /// running down through the joint and fading out softly in the bar. `t`: how far open (the gold fades in with it).
-fn bar_frame(full: &egui::Painter, p: &Palette, real_card: Rect, card: Rect, bar: Rect, t: f32, card_fill: Color32) {
+pub(crate) fn bar_frame(full: &egui::Painter, p: &Palette, real_card: Rect, card: Rect, bar: Rect, t: f32, card_fill: Color32) {
     let gold = p.gold.gamma_multiply(t);
     // the card and the bar as one: the bar, a joint as wide as the card down to it, gold around both
     full.rect_filled(bar, 0.0, p.paper);

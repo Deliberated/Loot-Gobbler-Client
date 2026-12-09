@@ -36,6 +36,7 @@ pub mod patterns;
 pub mod pc_stats;
 mod pc_stats_table;
 pub mod pet_store;
+pub mod playbag;
 pub mod players;
 pub mod profile;
 pub mod properties;
@@ -108,6 +109,8 @@ pub struct App {
     pub resources: resources::Resources,
     /// What went into and out of each pet's saddlebag, and when.
     pub saddlebag_log: saddlebag_log::SaddlebagLog,
+    /// What the app understands of the player from their dungeons (see `playbag`).
+    pub playbag: playbag::Playbag,
     pub cooldowns: item_cooldowns::ItemCooldowns,
     pub vitals: item_cooldowns::Vitals,
     pub pets: pet_store::PetStore,
@@ -238,6 +241,7 @@ impl App {
             save_procs: save_procs::SaveProcs::default(),
             resources: java_data.map(resources::Resources::load).unwrap_or_default(),
             saddlebag_log: java_data.map(saddlebag_log::SaddlebagLog::load).unwrap_or_default(),
+            playbag: java_data.map(playbag::Playbag::load).unwrap_or_default(),
             cooldowns: item_cooldowns::ItemCooldowns::new(),
             vitals: item_cooldowns::Vitals::default(),
             pets: java_data.map(pet_store::PetStore::import).unwrap_or_default(),
@@ -263,6 +267,8 @@ impl App {
             app.server.guild.log = drop_log::DropLog::import(d);
             app.server.caravan_import(d);
         }
+        // the playbag as the visits have it now
+        app.playbag.refresh(&app.dungeon_visits, &app.dps_history, &app.characters, app.world.data());
         // TomatoData.bootload: Tomato's dungeon statistics
         if let Some(ds) = java_data.and_then(|d| lg_world::loot::DungeonStats::import(&d.join("dungeon.stats"))) {
             app.world.dungeon_stats = ds;

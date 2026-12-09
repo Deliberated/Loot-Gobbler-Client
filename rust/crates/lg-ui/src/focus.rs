@@ -1,13 +1,14 @@
 //! The focus: one game mode run, or one character you added with its eye under Characters, the whole app is about
 //! while it is on. The other tabs then show what is relative to its character: its side of the forge resources, its
-//! own finds, and for a run the missions it can still do.
+//! own finds, and for a run the missions it can still do. A focus can also be a period (picked on the Playbag's
+//! difficulty chart): Battles > Dungeons then shows only the dungeons of that time.
 
 use lg_app::App;
 use lg_app::characters::Char;
 use lg_app::properties::Properties;
 use lg_app::upe::Run;
 
-/// The setting holding the focus: "run:<char id>" or "char:<char id>", empty for none.
+/// The setting holding the focus: "run:<char id>", "char:<char id>" or "period:<from>-<to>", empty for none.
 pub const KEY: &str = "focus";
 /// The characters added to the focus row with their eye (Characters tab): char ids, comma-separated.
 pub const CHARS_KEY: &str = "focusChars";
@@ -75,4 +76,78 @@ pub fn value(char_id: Option<i32>) -> String {
 /// begun by anyone (still at 0%), or begun by this run alone.
 pub fn mission_open(app: &App, run: &Run, key: &str, untouched: &[String]) -> bool {
     untouched.iter().any(|k| k == key) || app.upe.missions.get(key).is_some_and(|m| m.char_id == run.char_id && m.clean && m.from_zero)
+}
+
+/// The periods added to the focus row: "<from>-<to>" (ms; `to` 0: until now), comma-separated.
+pub const PERIODS_KEY: &str = "focusPeriods";
+/// The runs taken out of the focus row (their boxes hidden until one is the focus again): char ids, comma-separated.
+pub const HIDDEN_KEY: &str = "focusHidden";
+
+/// A period of dungeons: from when to when they were entered (ms; `to` 0: until now).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Period {
+    pub from: i64,
+    pub to: i64,
+}
+
+impl Period {
+    fn parse(s: &str) -> Option<Period> {
+        let (a, b) = s.trim().split_once('-')?;
+        Some(Period { from: a.parse().ok()?, to: b.parse().ok()? })
+    }
+
+    /// Its text in the settings.
+    pub fn text(&self) -> String {
+        format!("{}-{}", self.from, self.to)
+    }
+
+    /// Its box's id in the focus row: below zero, so never a character's.
+    pub fn id(&self) -> i32 {
+        -1 - (self.from / 1000).rem_euclid(1_000_000_000) as i32
+    }
+
+    /// Whether a dungeon entered at `start` is in it.
+    pub fn holds(&self, start: i64) -> bool {
+        start >= self.from && (self.to == 0 || start <= self.to)
+    }
+}
+
+/// The periods added to the row, in the order added.
+pub fn periods(props: &Properties) -> Vec<Period> {
+    props.get(PERIODS_KEY).unwrap_or("").split(',').filter_map(Period::parse).collect()
+}
+
+/// The setting for that list.
+pub fn periods_value(list: &[Period]) -> String {
+    list.iter().map(Period::text).collect::<Vec<_>>().join(",")
+}
+
+/// The period the focus is on, while it is in the row.
+pub fn focused_period(props: &Properties) -> Option<Period> {
+    let p = Period::parse(props.get(KEY)?.strip_prefix("period:")?)?;
+    periods(props).contains(&p).then_some(p)
+}
+
+/// The value saved for a period as the focus.
+pub fn period_value(p: Period) -> String {
+    format!("period:{}", p.text())
+}
+
+/// The runs taken out of the row.
+pub fn hidden(props: &Properties) -> Vec<i32> {
+    props.get(HIDDEN_KEY).unwrap_or("").split(',').filter_map(|s| s.trim().parse().ok()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn periods_round_trip_and_hold() {
+        let p = Period { from: 1_700_000_000_000, to: 1_700_100_000_000 };
+        assert_eq!(Period::parse(&p.text()), Some(p));
+        assert!(p.id() < 0);
+        assert!(p.holds(p.from) && p.holds(p.to) && !p.holds(p.to + 1));
+        assert!(Period { from: 5, to: 0 }.holds(i64::MAX));
+    }
 }

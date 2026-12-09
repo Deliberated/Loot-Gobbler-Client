@@ -24,7 +24,7 @@ const AMULET: i32 = 23624;
 const GRAVESTONE: i32 = 1282;
 
 /// The gravestone shown where you died (the app's own picture, as on the Characters tab).
-fn grave_icon(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+pub(crate) fn grave_icon(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     let id = egui::Id::unique("battles-gravestone");
     if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
         return Some(t);
@@ -56,6 +56,8 @@ pub struct BattlesView {
     pub show_dupes: bool,
     /// "Show": only the dungeons with any of these picked ([`SHOW`]: procs, exaltations, loot, teammates, died in).
     pub show_only: [bool; 5],
+    /// "Difficulty": only the dungeons of a difficulty (or up to / from it).
+    pub difficulty: crate::difficulty_filter::DifficultyFilter,
     /// How many dungeons the list holds beyond the first [`FIRST_SHOWN`]: 100 more each time it is scrolled to its
     /// end, for as long as the app runs (a new start shows the first ones again).
     pub more_shown: usize,
@@ -243,8 +245,9 @@ impl BattlesView {
             // "All": lit while nothing is picked; clicked it drops the picks
             let w = crate::guide::button_w(&painter, "ALL");
             let r = Rect::from_min_size(pos2(x, strip_cy - 15.0), vec2(w, 30.0));
-            if crate::guide::button(ui, &p, r, "ALL", !self.show_only.iter().any(|b| *b), true) {
+            if crate::guide::button(ui, &p, r, "ALL", !self.show_only.iter().any(|b| *b) && !self.difficulty.active(), true) {
                 self.show_only = [false; 5];
+                self.difficulty = Default::default();
             }
             widgets::tip(ui, r, "battles-show-all", "Every dungeon");
             x += w + 8.0;
@@ -265,6 +268,10 @@ Pick several to see the dungeons with any of them"
                 );
                 x += w + 8.0;
             }
+            // "Difficulty" at the strip's right end (after the picks when the window is narrow)
+            let dw = crate::difficulty_filter::DifficultyFilter::width(ui);
+            let left = (body.right() - 18.0 - dw).max(x + 24.0);
+            self.difficulty.show(ui, &p, left, strip_cy);
         }
         let app = c.app;
         let data = app.world.data();
@@ -274,7 +281,10 @@ Pick several to see the dungeons with any of them"
         let focus = crate::focus::focused_char(app, c.props).map(|ch| ch.char_id);
         let its = |v: &Visit| focus.is_none_or(|id| v.character(&app.characters) == Some(id));
         let now_its = |v: &Visit| focus.is_none_or(|id| app.characters.playing().is_some_and(|p| p.char_id == id)) || its(v);
-        let now = app.dungeon_visits.current.as_ref();
+        // a period in focus (picked on the Playbag's chart): only the dungeons entered in it, the one you are in only
+        // when the period runs until now
+        let period = crate::focus::focused_period(c.props);
+        let now = app.dungeon_visits.current.as_ref().filter(|v| period.is_none_or(|p| p.holds(v.start)));
         // the account bar's season: only the dungeons run in it
         let season = crate::account::loot_filter(app, c.props).0;
         let season = lg_app::collection::LootFilter { seasonal: None, ..season };
@@ -282,6 +292,12 @@ Pick several to see the dungeons with any of them"
         if self.show_only.iter().any(|b| *b) {
             let shows = Shows::new(app, self.show_only);
             visits.retain(|v| shows.any(app, v));
+        }
+        if self.difficulty.active() {
+            visits.retain(|v| self.difficulty.keeps(data.difficulty.get(&v.dungeon).copied()));
+        }
+        if let Some(p) = period {
+            visits.retain(|v| p.holds(v.start));
         }
         let limit = FIRST_SHOWN + self.more_shown;
         let more_left = visits.len() > limit;
@@ -305,7 +321,7 @@ Pick several to see the dungeons with any of them"
             all.push(n);
         }
         // the days' sums: worked out again at most once a second, or when the dungeons shown change
-        let stamp = (all.len(), all.first().map_or(0, |v| v.start), focus, c.now / 1000);
+        let stamp = (all.len(), all.first().map_or(0, |v| v.start), focus.or(period.map(|p| p.id())), c.now / 1000);
         let sums_id = egui::Id::unique("battles-day-sums");
         let sums = match ui.ctx().data(|d| d.get_temp::<(SumsStamp, std::sync::Arc<HashMap<String, DaySum>>)>(sums_id)) {
             Some((s, sums)) if s == stamp => sums,
@@ -354,7 +370,7 @@ Pick several to see the dungeons with any of them"
                 ) {
                     pending.borrow_mut().push(Ask::Confirm {
                         title: "Clear dungeons".into(),
-                        text: "Remove all dungeon visits from the list?\nThe DPS run history stays.".into(),
+                        text: "Are you sure you want to remove all dungeon visits from the list?\nThe DPS run history stays. This cannot be undone.".into(),
                         yes: "OK".into(),
                         no: "Cancel".into(),
                         then: Box::new(Ask::ClearVisits),
@@ -1012,7 +1028,11 @@ fn detail(ui: &mut Ui, c: &mut Ctx, v: &Visit, current: bool, side: Rect) -> Opt
                     if clicked {
                         c_asks.borrow_mut().push(Ask::Confirm {
                             title: "Delete dungeon".into(),
-                            text: format!("Delete {} ({}) from the list?", v.dungeon, when_text(zone, v, false, now)),
+                            text: format!(
+                                "Are you sure you want to delete {} ({}) from the list?\nThis cannot be undone.",
+                                v.dungeon,
+                                when_text(zone, v, false, now)
+                            ),
                             yes: "OK".into(),
                             no: "Cancel".into(),
                             then: Box::new(Ask::HideVisit(v.start)),

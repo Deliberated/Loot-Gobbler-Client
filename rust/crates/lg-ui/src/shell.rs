@@ -82,17 +82,25 @@ pub struct Shell {
     pub tab_time: f64,
     pub order_changed: bool,
     /// The focus (see `focus.rs`): the runs that can be one, the one picked, and what was clicked this frame
-    /// (`Some(None)`: the door, leaving the focus).
+    /// (`Some(None)`: the one on clicked again, leaving the focus).
     pub focus_boxes: Vec<FocusBox>,
     pub focus_on: Option<i32>,
     pub clicked_focus: Option<Option<i32>>,
     /// A focus box being dragged to another place: its id and where it was grabbed (from its left edge).
     focus_drag: Option<(i32, f32)>,
+    /// The boxes' order during a drag (their ids), as the swaps so far have made it.
+    focus_drag_seq: Option<Vec<i32>>,
     /// While a box is dragged (and until all are in place after): each box's left as drawn, gliding to its place,
     /// and when the last frame was.
     focus_glide: Option<(std::collections::HashMap<i32, f32>, f64)>,
     /// The boxes' new order after a drag ended (their ids), this frame.
     pub focus_order: Option<Vec<i32>>,
+    /// A box taken out of the row this frame (dropped on the cross, or its own cross clicked).
+    pub deleted_focus: Option<i32>,
+    /// The cross was clicked: every box shows its own cross to take it out, until the cross is clicked again.
+    focus_deleting: bool,
+    /// When each box first stood in the row (the ones there from the start: never), for a new one popping up.
+    focus_seen: Option<std::collections::HashMap<i32, f64>>,
     /// The account icon left of the tabs: the character shown's look, whether its bar is open, a click this frame.
     pub account_icon: Option<egui::TextureId>,
     pub account_open: bool,
@@ -153,8 +161,12 @@ impl Default for Shell {
             focus_on: None,
             clicked_focus: None,
             focus_drag: None,
+            focus_drag_seq: None,
             focus_glide: None,
             focus_order: None,
+            deleted_focus: None,
+            focus_deleting: false,
+            focus_seen: None,
             account_icon: None,
             account_open: false,
             clicked_account: false,
@@ -833,34 +845,32 @@ fn standing(painter: &egui::Painter, r: Rect, base: f32, fill: Color32, stroke: 
     clip.rect(shape, round, fill, stroke, StrokeKind::Inside);
 }
 
-/// A door: closed, or open (its leaf swung towards you).
-fn paint_door(painter: &egui::Painter, c: Pos2, open: bool, ink: Color32, fill: Color32) {
-    let frame = Rect::from_center_size(c, vec2(13.0, 19.0));
-    let st = Stroke::new(1.6, ink);
-    painter.line_segment([pos2(frame.left() - 3.0, frame.bottom()), pos2(frame.right() + 3.0, frame.bottom())], st);
-    if open {
-        painter.rect_filled(frame.shrink(1.0), 0.0, Color32::from_black_alpha(140));
-        painter.rect_stroke(frame, 0.0, st, StrokeKind::Middle);
-        let leaf = vec![
-            frame.left_top(),
-            pos2(frame.left() + 8.0, frame.top() + 3.0),
-            pos2(frame.left() + 8.0, frame.bottom() + 2.0),
-            frame.left_bottom(),
-        ];
-        painter.add(egui::Shape::convex_polygon(leaf, fill, st));
-        painter.circle_filled(pos2(frame.left() + 5.5, c.y + 1.0), 1.1, ink);
-    } else {
-        painter.rect(frame, 0.0, fill, st, StrokeKind::Middle);
-        painter.circle_filled(pos2(frame.right() - 3.5, c.y + 1.0), 1.2, ink);
-    }
+/// How long a new focus box takes to pop up (s).
+const APPEAR_S: f64 = 0.45;
+
+/// An ease out with a little overshoot (past 1, then back): 0 at 0, 1 at 1.
+fn pop(x: f32) -> f32 {
+    const C1: f32 = 1.70158;
+    const C3: f32 = C1 + 1.0;
+    let x = x - 1.0;
+    1.0 + C3 * x * x * x + C1 * x * x
+}
+
+/// A cross ("x") of half-size `r` around `c`.
+fn paint_cross(painter: &egui::Painter, c: Pos2, r: f32, st: Stroke) {
+    painter.line_segment([pos2(c.x - r, c.y - r), pos2(c.x + r, c.y + r)], st);
+    painter.line_segment([pos2(c.x - r, c.y + r), pos2(c.x + r, c.y - r)], st);
 }
 
 impl Shell {
-    /// The focus line, and standing on it before `right` (the bell) the focus boxes, the door tucked behind the one
-    /// picked (the first without a focus); the one picked taller, wider and above the others.
+    /// The focus line, and standing on it before `right` (the bell) the focus boxes, a click turning one on or off
+    /// again; the one picked taller, wider and above the others. At the row's right end
+    /// the cross: a box dropped on it leaves the row, and a click on it gives every box its own cross (again: done).
     fn focus_row(&mut self, ui: &Ui, p: &Palette, line: Rect, right: f32) {
         const OVERLAP: f32 = 8.0;
-        const DOOR_VIS: f32 = 34.0;
+        const CROSS_VIS: f32 = 30.0;
+        /// How far a box's own cross (deleting mode) stands in from its right edge, past the next box's overlap.
+        const OWN_CROSS: f32 = 26.0;
         const TUCK: f32 = 14.0;
         let painter = ui.painter().clone();
         let ctx = ui.ctx().clone();
@@ -878,9 +888,24 @@ impl Shell {
                 );
             }
         }
+        // a box new in the row pops up out of the line (the ones there when the app started just stand)
+        let now = ui.input(|i| i.time);
+        let first_frame = self.focus_seen.is_none();
+        let seen = self.focus_seen.get_or_insert_with(Default::default);
+        // (one that left the row is forgotten, so it pops up again when it comes back)
+        seen.retain(|id, _| self.focus_boxes.iter().any(|b| b.id == *id));
+        for b in &self.focus_boxes {
+            seen.entry(b.id).or_insert(if first_frame { f64::NEG_INFINITY } else { now });
+        }
+        let appear: Vec<f32> = self.focus_boxes.iter().map(|b| ((now - seen[&b.id]) / APPEAR_S).clamp(0.0, 1.0) as f32).collect();
+        if appear.iter().any(|a| *a < 1.0) {
+            ctx.request_repaint();
+        }
         if self.focus_boxes.is_empty() {
+            self.focus_deleting = false;
             return;
         }
+        let deleting = ctx.animate_bool_with_time(ui.scope_id().with("focus-deleting"), self.focus_deleting, 0.18);
         // the boxes stand on the line (their bottom at its top)
         let base = line.top();
         // each box: how far it is the one picked (animated), its sizes and width
@@ -894,7 +919,8 @@ impl Shell {
         let laid: Vec<Laid> = self
             .focus_boxes
             .iter()
-            .map(|b| {
+            .zip(&appear)
+            .map(|(b, a)| {
                 // eased in and out; the width blended between the two ends' (measuring every in-between font size made
                 // it twitch), the text growing smoothly
                 let raw = ctx.animate_bool_with_time(ui.scope_id().with(("focus-box", b.id)), on == Some(b.id), 0.22);
@@ -906,36 +932,74 @@ impl Shell {
                     (width(&theme::body(17.0), &theme::body(13.0), 26.0, 0.0), width(&theme::body(20.0), &theme::body(15.0), 36.0, 4.0));
                 let (title, sub) = (theme::body(17.0 + 3.0 * t), theme::body(13.0 + 2.0 * t));
                 let icon = 26.0 + 10.0 * t;
-                Laid { t, icon, w: w0 + (w1 - w0) * t, title, sub }
+                // a new one makes its room first (the others move aside), smoothly
+                let room = a * a * (3.0 - 2.0 * a);
+                Laid { t, icon, w: (w0 + (w1 - w0) * t) * room, title, sub }
             })
             .collect();
-        // all at the right end, the door at their left; a box dragged follows the pointer, the others make room
-        let total = DOOR_VIS + laid.iter().map(|l| l.w).sum::<f32>() - OVERLAP * (laid.len() - 1) as f32;
+        // all at the right end, the cross after them; a box dragged follows the pointer, the others make room
+        let total = CROSS_VIS + laid.iter().map(|l| l.w).sum::<f32>() - OVERLAP * (laid.len() - 1) as f32;
         let start = right - total;
-        let door_x = start;
+        let first = start;
+        // the cross's visible part, after the last box (its left tucked under it)
+        let cross_x = right - CROSS_VIS;
         let mut seq: Vec<usize> = (0..laid.len()).collect();
         let pointer = ui.input(|i| i.pointer.interact_pos());
         let dragged = self.focus_drag.and_then(|(id, grab)| self.focus_boxes.iter().position(|b| b.id == id).map(|i| (i, grab)));
         let mut drag_left = None;
-        if let (Some((di, grab)), Some(q)) = (dragged, pointer) {
-            let left = (q.x - grab).clamp(start + DOOR_VIS - laid[di].w / 2.0, right - laid[di].w / 2.0);
-            drag_left = Some(left);
-            // its new place: before the first other box whose middle is right of its own middle
-            seq.retain(|i| *i != di);
-            let mid = left + laid[di].w / 2.0;
-            let mut x = start + DOOR_VIS;
-            let mut k = seq.len();
-            for (n, &i) in seq.iter().enumerate() {
-                if x + laid[i].w / 2.0 > mid {
-                    k = n;
-                    break;
-                }
-                x += laid[i].w - OVERLAP;
+        // the box dragged over the cross (covering 80% of it or more): red, and it leaves the row when let go there
+        let over_cross = match (dragged, pointer) {
+            (Some((di, grab)), Some(q)) => {
+                let left = (q.x - grab).clamp(first - laid[di].w / 2.0, right - laid[di].w / 2.0);
+                let covered = ((left + laid[di].w).min(right) - left.max(cross_x)).max(0.0);
+                covered >= CROSS_VIS * 0.8
             }
-            seq.insert(k, di);
+            _ => false,
+        };
+        if let (Some((di, grab)), Some(q)) = (dragged, pointer) {
+            let left = (q.x - grab).clamp(first - laid[di].w / 2.0, right - laid[di].w / 2.0);
+            drag_left = Some(left);
+            // it moves freely; a box beside it that it covers by more than 55% of that box's width (where that box
+            // stands now) goes over to its other side; dragged back, the same 55% swaps them back (over the cross
+            // the others keep their places)
+            let ids_now: Vec<i32> = self.focus_boxes.iter().map(|b| b.id).collect();
+            let kept = self.focus_drag_seq.get_or_insert_with(|| ids_now.clone());
+            kept.retain(|id| ids_now.contains(id));
+            for id in &ids_now {
+                if !kept.contains(id) {
+                    kept.push(*id);
+                }
+            }
+            let mut order: Vec<usize> = kept.iter().filter_map(|id| ids_now.iter().position(|x| x == id)).collect();
+            if !over_cross {
+                const SWAP: f32 = 0.55;
+                let covers = |a: f32, aw: f32, b: f32, bw: f32| ((a + aw).min(b + bw) - a.max(b)).max(0.0) >= bw * SWAP;
+                for _ in 0..laid.len() {
+                    let mut slot = vec![0.0; laid.len()];
+                    let mut x = first;
+                    for &i in &order {
+                        slot[i] = x;
+                        x += laid[i].w - OVERLAP;
+                    }
+                    let Some(at) = order.iter().position(|i| *i == di) else { break };
+                    if let Some(&next) = order.get(at + 1)
+                        && covers(left, laid[di].w, slot[next], laid[next].w)
+                    {
+                        order.swap(at, at + 1);
+                    } else if at > 0 && covers(left, laid[di].w, slot[order[at - 1]], laid[order[at - 1]].w) {
+                        order.swap(at, at - 1);
+                    } else {
+                        break;
+                    }
+                }
+                *kept = order.iter().map(|i| ids_now[*i]).collect();
+            }
+            seq = order;
+        } else {
+            self.focus_drag_seq = None;
         }
         let mut xs = vec![0.0; laid.len()];
-        let mut x = start + DOOR_VIS;
+        let mut x = first;
         for &i in &seq {
             // each right after the ones before as wide as they are now, so place and size change together (one
             // diagonal move); the one dragged right under the pointer
@@ -976,32 +1040,40 @@ impl Shell {
                 self.focus_glide = None;
             }
         }
-        // the door, behind them all: its visible part left of the box it belongs to, the icon in its middle
-        let door_r = Rect::from_min_max(pos2(door_x, base - BOX_H), pos2(door_x + DOOR_VIS + TUCK, base));
-        let door_resp = ui
-            .interact(
-                Rect::from_min_max(pos2(door_x, base - BOX_H), pos2(door_x + DOOR_VIS, base)),
-                ui.scope_id().with("focus-door"),
-                Sense::click(),
-            )
-            .on_hover_text(if on.is_some() { "Leave the focus: everything shown as before" } else { "No focus: everything is shown" });
-        let door_ink = if on.is_some() { if door_resp.hovered() { p.gold_hover } else { p.gold } } else { fixed::MUTED };
-        let door_edge = if on.is_some() { p.gold } else { p.gold.gamma_multiply(0.45) };
-        standing(&painter, door_r, base, mix(p.sand, p.header, 0.35), Stroke::new(1.5, door_edge), 0.0);
-        paint_door(&painter, pos2(door_x + DOOR_VIS / 2.0, base - BOX_H / 2.0), on.is_some(), door_ink, p.header);
-        if on.is_some() && door_resp.clicked() {
-            self.clicked_focus = Some(None);
+        // the cross, behind the last box: red while it is on, or a box is dragged over it
+        let cross_r = Rect::from_min_max(pos2(cross_x - TUCK, base - BOX_H), pos2(right, base));
+        let cross_resp = ui
+            .interact(Rect::from_min_max(pos2(cross_x, base - BOX_H), pos2(right, base)), ui.scope_id().with("focus-cross"), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(if self.focus_deleting {
+                "Done taking boxes out"
+            } else {
+                "Take boxes out of the row: drop one here, or click for a cross on each"
+            });
+        let red = self.focus_deleting || over_cross;
+        let cross_ink = if red { fixed::RED } else if cross_resp.hovered() { p.gold_hover } else { fixed::MUTED };
+        let cross_edge = p.gold.gamma_multiply(0.45);
+        standing(&painter, cross_r, base, mix(p.sand, p.header, 0.35), Stroke::new(1.5, cross_edge), 0.0);
+        let cc = pos2(cross_x + CROSS_VIS / 2.0, base - BOX_H / 2.0);
+        paint_cross(&painter, cc, 5.5, Stroke::new(2.2, cross_ink));
+        if cross_resp.clicked() {
+            self.focus_deleting = !self.focus_deleting;
         }
-        // the boxes left to right, each over the one before; the one picked above them, the one dragged on top
+        // the boxes right to left, each under the one left of it (the leftmost on top); the one picked above them,
+        // the one dragged on top
         let drag_i = dragged.map(|(i, _)| i);
-        let mut order: Vec<usize> = seq.iter().copied().filter(|i| on != Some(self.focus_boxes[*i].id) && Some(*i) != drag_i).collect();
+        let mut order: Vec<usize> =
+            seq.iter().rev().copied().filter(|i| on != Some(self.focus_boxes[*i].id) && Some(*i) != drag_i).collect();
         order.extend(seq.iter().copied().filter(|i| on == Some(self.focus_boxes[*i].id) && Some(*i) != drag_i));
         order.extend(drag_i);
         let ids: Vec<i32> = seq.iter().map(|i| self.focus_boxes[*i].id).collect();
         for i in order {
             let (b, l) = (&self.focus_boxes[i], &laid[i]);
             let h = BOX_H + (BOX_ON_H - BOX_H) * l.t;
-            let r = Rect::from_min_size(pos2(xs[i], base - h), vec2(l.w, h));
+            // rising out of the line with a little overshoot (a pop), hidden below it
+            let rise = pop(appear[i]);
+            let r = Rect::from_min_size(pos2(xs[i], base - h * rise), vec2(l.w, h));
+            let painter = painter.with_clip_rect(Rect::from_min_max(pos2(f32::NEG_INFINITY, f32::NEG_INFINITY), pos2(f32::INFINITY, base)));
             let picked = on == Some(b.id);
             let resp = ui
                 .interact(r, ui.scope_id().with(("focus-box-click", b.id)), Sense::click_and_drag())
@@ -1018,16 +1090,25 @@ impl Shell {
             }
             if resp.drag_stopped() && self.focus_drag.is_some_and(|(id, _)| id == b.id) {
                 self.focus_drag = None;
-                self.focus_order = Some(ids.clone());
+                if over_cross {
+                    self.deleted_focus = Some(b.id);
+                } else {
+                    self.focus_order = Some(ids.clone());
+                }
             }
             let resp = if picked {
-                resp.on_hover_text("The focus (drag to move it)")
+                resp.on_hover_text("The focus: click to leave it (drag to move it)")
             } else {
                 resp.on_hover_text(format!("Focus on this {} (drag to move it)", b.sub))
             };
-            // every box with the gold outline; the one picked thicker (below), a hovered one lit
-            let edge = if resp.hovered() && l.t < 0.5 { p.gold_hover } else { p.gold };
-            standing(&painter, r, base, mix(mix(p.sand, p.header, 0.5), p.header, l.t), Stroke::new(1.5 + 1.0 * l.t, edge), l.t);
+            // the outlines as the line they stand on: gold while a focus is on, the line's dim gold without one; the
+            // one picked thicker (below), a hovered one lit
+            let line_edge = mix(p.gold.gamma_multiply(0.28), p.gold, lit);
+            let edge = if resp.hovered() && l.t < 0.5 { p.gold_hover } else { line_edge };
+            // over the cross: red all round, to go when let go
+            let doomed = over_cross && drag_i == Some(i);
+            let edge = if doomed { fixed::RED } else { edge };
+            standing(&painter, r, base, mix(mix(p.sand, p.header, 0.5), p.header, l.t), Stroke::new(if doomed { 2.5 } else { 1.5 + 1.0 * l.t }, edge), l.t);
             let ir = Rect::from_min_size(pos2(r.left() + 6.0, r.center().y - l.icon / 2.0), vec2(l.icon, l.icon));
             if let Some(t) = b.icon {
                 painter.image(
@@ -1042,8 +1123,26 @@ impl Shell {
             let ty = r.center().y - (th + sh) / 2.0;
             jtext::draw(&painter, pos2(tx, ty), Align2::LEFT_TOP, &b.title, &l.title, mix(p.ink_soft, p.ink, l.t));
             jtext::draw(&painter, pos2(tx, ty + th), Align2::LEFT_TOP, &b.sub, &l.sub, mix(fixed::MUTED, p.gold, l.t));
-            if resp.clicked() && !picked {
-                self.clicked_focus = Some(Some(b.id));
+            // its own cross over its right end (the box as wide as ever), in the deleting mode; on a dark patch so it
+            // reads over the text
+            if deleting > 0.01 {
+                // clear of the next box's overlap
+                let c = pos2(r.right() - OVERLAP - OWN_CROSS / 2.0, r.center().y);
+                painter.circle_filled(c, 10.0 * deleting, p.header.gamma_multiply(0.9 * deleting));
+                let hit = Rect::from_center_size(c, vec2(18.0, 18.0));
+                let own = ui
+                    .interact(hit, ui.scope_id().with(("focus-own-cross", b.id)), Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text("Take it out of the row");
+                let ink = if own.hovered() { crate::widgets::brighter(fixed::RED) } else { fixed::RED };
+                paint_cross(&painter, c, 5.0 * deleting, Stroke::new(2.6, ink.gamma_multiply(deleting)));
+                if own.clicked() && self.focus_deleting {
+                    self.deleted_focus = Some(b.id);
+                }
+            }
+            // a click toggles it: on, or off again
+            if resp.clicked() {
+                self.clicked_focus = Some(if picked { None } else { Some(b.id) });
             }
         }
     }

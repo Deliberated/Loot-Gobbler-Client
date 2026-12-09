@@ -135,6 +135,18 @@ impl FameBonusesView {
                     let data = app.world.data();
                     let mut y = top.y + 14.0;
 
+                    // first: the bonuses to get famous with (to be reworked)
+                    let mut famous = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(Rect::from_min_size(pos2(top.x + 8.0, y), vec2(w - 16.0, f32::INFINITY)))
+                            .layout(egui::Layout::top_down(egui::Align::Min)),
+                    );
+                    famous.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                    crate::playbag::get_famous(&mut famous, &p, app, props, icons);
+                    y += famous.min_rect().height() + 18.0;
+                    painter.line_segment([pos2(top.x + 8.0, y), pos2(top.x + w - 8.0, y)], egui::Stroke::new(1.0, p.line));
+                    y += 18.0;
+
                     // the top: Pick a Character; the characters in the focus row; your other favourites (a gold
                     // divider before each group; the one shown framed in gold)
                     let in_row: Vec<&Char> =

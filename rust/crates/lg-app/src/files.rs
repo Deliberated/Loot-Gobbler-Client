@@ -107,6 +107,8 @@ impl App {
     pub fn save_changed(&mut self, dir: &Path) -> std::io::Result<()> {
         // another player's records: in their own folder, and never synced
         let dir = &self.players.folder(dir);
+        // the playbag follows the visits (and the runs judging them)
+        self.playbag.refresh(&self.dungeon_visits, &self.dps_history, &self.characters, self.world.data());
         if self.players.other() {
             std::fs::create_dir_all(dir)?;
         } else {
@@ -152,6 +154,9 @@ impl App {
         }
         if std::mem::take(&mut self.resources.dirty) {
             write("resources.json", self.resources.json())?;
+        }
+        if std::mem::take(&mut self.playbag.dirty) {
+            write(crate::playbag::FILE, self.playbag.json())?;
         }
         if std::mem::take(&mut self.saddlebag_log.dirty) {
             write("saddlebag-log.json", self.saddlebag_log.json())?;

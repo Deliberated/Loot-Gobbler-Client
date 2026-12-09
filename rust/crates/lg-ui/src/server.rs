@@ -656,7 +656,7 @@ pub fn show(ui: &mut Ui, c: &mut Ctx) {
                                 ),
                                 _ => confirm(
                                     "Remove member",
-                                    format!("Remove {} and all their data from the server?", u.ign),
+                                    format!("Are you sure you want to remove {} and all their data from the server?\nThis cannot be undone.", u.ign),
                                     ServerAsk::Remove(u.id, u.ign.clone()),
                                 ),
                             }
@@ -718,7 +718,11 @@ pub fn show(ui: &mut Ui, c: &mut Ctx) {
                         let until = t.expires_at.map_or(String::new(), |e| format!(" - valid until {}", date(zone, e)));
                         let sub = format!("created by {by}{until}");
                         if list_row(ui, &mut rw, rw_w, &title, &sub, &[("Revoke", Style::Danger)], &format!("token-{}", t.id)).is_some() {
-                            confirm("Revoke token", "Revoke this moderator token? It can no longer be used.".into(), ServerAsk::RevokeToken(t.id));
+                            confirm(
+                                "Revoke token",
+                                "Are you sure you want to revoke this moderator token? It can no longer be used.\nThis cannot be undone.".into(),
+                                ServerAsk::RevokeToken(t.id),
+                            );
                         }
                     }
                     rw.feedback(&m.tokens_feedback);

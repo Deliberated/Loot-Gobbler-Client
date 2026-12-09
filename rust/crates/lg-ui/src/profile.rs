@@ -116,12 +116,12 @@ pub fn num(n: i64) -> String {
     if n < 0 { format!("-{out}") } else { out }
 }
 
-fn duration(ms: i64) -> String {
+pub(crate) fn duration(ms: i64) -> String {
     let m = ms / 60_000;
     if m < 60 { format!("{m}m") } else { format!("{}h {}m", m / 60, m % 60) }
 }
 
-fn clock(ms: i64) -> String {
+pub(crate) fn clock(ms: i64) -> String {
     let s = ms / 1000;
     format!("{}:{:02}", s / 60, s % 60)
 }
@@ -196,9 +196,9 @@ impl Profile {
         let all = ui.max_rect().shrink(8.0);
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(all).layout(egui::Layout::top_down(egui::Align::Min)));
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-        const PAGES: [&str; 4] = ["Overview", "Quests", "Fame Bonuses", "Dungeon Stats"];
+        const PAGES: [&str; 5] = ["Overview", "Quests", "Fame Bonuses", "Playbag", "Dungeon Stats"];
         let pages_at = ui.cursor().min + vec2(7.0, 0.0);
-        pages(&mut ui, &p, &PAGES, &mut self.page, &[3]);
+        pages(&mut ui, &p, &PAGES, &mut self.page, &[4]);
         // the tours point at the Overview and Fame Bonuses buttons
         let tabs = widgets::segment_rects(ui.painter(), pages_at, 36.0, &PAGES, false);
         crate::guide::mark(&ui, "profile.page.overview", tabs[0]);
@@ -228,6 +228,19 @@ impl Profile {
             2 => {
                 let body = ui.available_rect_before_wrap();
                 self.fame.show(&mut ui, c, body);
+            }
+            3 => {
+                egui::ScrollArea::vertical().id_salt("profile-playbag").show(&mut ui, |ui| {
+                    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                    let inner = ui.available_rect_before_wrap();
+                    let body =
+                        egui::Rect::from_min_max(pos2(inner.left() + 20.0, inner.top() + 16.0), pos2(inner.right() - 32.0, inner.bottom()));
+                    let mut b = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(egui::Align::Min)));
+                    b.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                    crate::playbag::page(&mut b, &p, c.app, c.props, c.icons);
+                    b.add_space(20.0);
+                    ui.allocate_exact_size(vec2(inner.width(), b.min_rect().height() + 16.0), Sense::hover());
+                });
             }
             _ => {
                 muted(&mut ui, "Coming soon.");
@@ -380,7 +393,7 @@ fn player_card(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, props: &l
         let r = egui::Rect::from_min_size(pos2(top.x + col * (w + gap), top.y + rw * (h + gap)), vec2(w, h));
         match k {
             0 => optimization_box(ui, p, r),
-            1 => fame_box(ui, p, app, props, r),
+            1 => fame_box(ui, p, app, props, icons, r),
             _ => suggestion(ui.painter(), p, r),
         }
     }
@@ -1094,7 +1107,12 @@ fn best_bonus(app: &App, props: &lg_app::properties::Properties) -> Option<(&'st
     let counts = lg_app::fame_bonus::counts(app, ch);
     lg_app::fame_bonus::SETS
         .iter()
-        .filter(|s| !lg_app::fame_bonus::left(s, counts.as_ref()).is_empty())
+        .filter(|s| {
+            // only bonuses whose dungeons still to do are all ones the player ever completed (the playbag: any
+            // character, since the sniffer first ran)
+            let left = lg_app::fame_bonus::left(s, counts.as_ref());
+            !left.is_empty() && left.iter().all(|d| app.playbag.completed(d))
+        })
         .map(|s| {
             let (pct, flat) = crate::route::parse_bonus(s.bonus);
             let done = lg_app::fame_bonus::progress(s, counts.as_ref()).0;
@@ -1109,7 +1127,7 @@ fn best_bonus(app: &App, props: &lg_app::properties::Properties) -> Option<(&'st
 
 /// The second suggestion box: "Gain x Fame" (a fame medal), the best fame bonus to go for; a click opens it on the Fame
 /// Bonuses page.
-fn fame_box(ui: &Ui, p: &Palette, app: &App, props: &lg_app::properties::Properties, r: egui::Rect) {
+fn fame_box(ui: &Ui, p: &Palette, app: &App, props: &lg_app::properties::Properties, icons: &mut Icons, r: egui::Rect) {
     let Some((set, done, of, gain, class)) = best_bonus(app, props) else {
         suggestion(ui.painter(), p, r);
         return;
@@ -1118,7 +1136,7 @@ fn fame_box(ui: &Ui, p: &Palette, app: &App, props: &lg_app::properties::Propert
         .interact(r, ui.scope_id().with("suggest-fame"), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(format!(
-            "{}: {done} of {of} dungeons done on your {class}, the closest bonus to finish. It gives {} (that share of its fame and the fame on top). Click to see its dungeons.",
+            "{}: {done} of {of} dungeons done on your {class}, the closest bonus to finish of those whose dungeons left you have completed before. It gives {} (that share of its fame and the fame on top). Click to see its dungeons.",
             set.name, set.bonus
         ));
     let painter = ui.painter();
@@ -1130,7 +1148,11 @@ fn fame_box(ui: &Ui, p: &Palette, app: &App, props: &lg_app::properties::Propert
         egui::Stroke::new(1.0, if lit { p.gold } else { p.line }),
         egui::StrokeKind::Inside,
     );
-    fame_icon(painter, egui::pos2(r.left() + 30.0, r.center().y), 30.0, p.gold);
+    // the game's fame icon
+    if let Some(t) = icons.sprite(ui.ctx(), "lofiObj3", crate::playbag::FAME_SPRITE, 32) {
+        let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        painter.image(t.id(), egui::Rect::from_center_size(egui::pos2(r.left() + 30.0, r.center().y), egui::vec2(32.0, 32.0)), uv, Color32::WHITE);
+    }
     crate::jtext::draw(
         painter,
         egui::pos2(r.left() + 66.0, r.center().y),
@@ -1142,28 +1164,6 @@ fn fame_box(ui: &Ui, p: &Palette, app: &App, props: &lg_app::properties::Propert
     if resp.clicked() {
         crate::window::open_later(ui.ctx(), format!("Profile:fame:{}", set.name));
     }
-}
-
-/// A fame medal around `c`, `size` across: a gold disc with a darker ring and a five-pointed star.
-fn fame_icon(painter: &egui::Painter, c: egui::Pos2, size: f32, gold: Color32) {
-    let r = size / 2.0;
-    let dark = Color32::from_rgb(gold.r() / 2, gold.g() / 2, gold.b() / 3);
-    painter.circle_filled(c, r, gold);
-    painter.circle_stroke(c, r - 1.0, egui::Stroke::new(2.0, dark));
-    let star: Vec<egui::Pos2> = (0..10)
-        .map(|i| {
-            let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
-            let rr = if i % 2 == 0 { r * 0.62 } else { r * 0.26 };
-            egui::pos2(c.x + rr * a.cos(), c.y + rr * a.sin())
-        })
-        .collect();
-    // a star is not convex: drawn as five triangles from the middle and the inner pentagon
-    for i in 0..5 {
-        let (tip, a, b) = (star[2 * i], star[(2 * i + 9) % 10], star[2 * i + 1]);
-        painter.add(egui::Shape::convex_polygon(vec![a, tip, b], dark, egui::Stroke::NONE));
-    }
-    let inner: Vec<egui::Pos2> = (0..5).map(|i| star[2 * i + 1]).collect();
-    painter.add(egui::Shape::convex_polygon(inner, dark, egui::Stroke::NONE));
 }
 
 /// A suggestion box in `r`: a quill and "Coming soon" for now.
@@ -1193,7 +1193,7 @@ fn quill(painter: &egui::Painter, c: egui::Pos2, feather: egui::Color32, nib: eg
     painter.circle_filled(at(27.0, 0.0), 1.8, nib);
 }
 
-fn tile(ui: &mut Ui, p: &Palette, caption_text: &str, value: &str, sub: &str) {
+pub(crate) fn tile(ui: &mut Ui, p: &Palette, caption_text: &str, value: &str, sub: &str) {
     caption(ui, p, caption_text);
     label(ui, value, &widgets::head_px(42.0), p.ink);
     soft(ui, p, sub);

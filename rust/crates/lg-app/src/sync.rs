@@ -6,7 +6,7 @@ use crate::files;
 use lg_world::json::Json;
 
 /// The kinds in Java's order (`ServerSync.kinds`): the server document's name and the Server tab's label.
-pub const KINDS: [(&str, &str); 11] = [
+pub const KINDS: [(&str, &str); 12] = [
     ("collection", "Collection"),
     ("characters", "Characters"),
     ("exalts", "Exaltations"),
@@ -19,6 +19,8 @@ pub const KINDS: [(&str, &str); 11] = [
     ("upe", "UPE runs"),
     // not in Java: the forge resources, and what each game mode run gained itself
     ("resources", "Forge resources"),
+    // what the app understands of the player (beta)
+    ("playbag", "Playbag"),
 ];
 
 impl App {
@@ -36,6 +38,7 @@ impl App {
             "holdings" => files::holdings_json(&self.holdings),
             "upe" => files::upe(&mut self.upe),
             "resources" => self.resources.json(),
+            "playbag" => self.playbag.json(),
             _ => "null".into(),
         }
     }
@@ -61,6 +64,7 @@ impl App {
             }
             "upe" => self.upe.merge_sync(remote),
             "resources" => self.resources.merge_sync(remote),
+            "playbag" => self.playbag.merge_sync(remote),
             _ => false,
         };
         Ok(changed)
@@ -82,6 +86,7 @@ impl App {
             "resources" => {
                 usize::from(self.resources.seasonal.is_some()) + usize::from(self.resources.regular.is_some()) + self.resources.banks.len()
             }
+            "playbag" => self.playbag.dungeons.len(),
             _ => 0,
         }
     }
@@ -519,6 +524,7 @@ impl App {
             self.holdings.dirty,
             self.upe.dirty,
             self.resources.dirty,
+            self.playbag.dirty,
         ];
         KINDS.iter().zip(dirty).filter(|(_, d)| *d).map(|((k, _), _)| *k).collect()
     }
