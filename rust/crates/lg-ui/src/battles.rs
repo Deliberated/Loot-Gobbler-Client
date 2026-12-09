@@ -240,6 +240,14 @@ impl BattlesView {
             let caption =
                 jtext::draw(&painter, pos2(body.left() + 14.0 + 230.0 + 40.0, strip_cy), Align2::LEFT_CENTER, "Show", &small(), p.ink);
             let mut x = caption.right() + 14.0;
+            // "All": lit while nothing is picked; clicked it drops the picks
+            let w = crate::guide::button_w(&painter, "ALL");
+            let r = Rect::from_min_size(pos2(x, strip_cy - 15.0), vec2(w, 30.0));
+            if crate::guide::button(ui, &p, r, "ALL", !self.show_only.iter().any(|b| *b), true) {
+                self.show_only = [false; 5];
+            }
+            widgets::tip(ui, r, "battles-show-all", "Every dungeon");
+            x += w + 8.0;
             for (k, (label, tip)) in SHOW.iter().enumerate() {
                 let w = crate::guide::button_w(&painter, label);
                 let r = Rect::from_min_size(pos2(x, strip_cy - 15.0), vec2(w, 30.0));
