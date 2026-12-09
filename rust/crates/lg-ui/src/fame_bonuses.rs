@@ -135,18 +135,6 @@ impl FameBonusesView {
                     let data = app.world.data();
                     let mut y = top.y + 14.0;
 
-                    // first: the bonuses to get famous with (to be reworked)
-                    let mut famous = ui.new_child(
-                        egui::UiBuilder::new()
-                            .max_rect(Rect::from_min_size(pos2(top.x + 8.0, y), vec2(w - 16.0, f32::INFINITY)))
-                            .layout(egui::Layout::top_down(egui::Align::Min)),
-                    );
-                    famous.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                    crate::playbag::get_famous(&mut famous, &p, app, props, icons);
-                    y += famous.min_rect().height() + 18.0;
-                    painter.line_segment([pos2(top.x + 8.0, y), pos2(top.x + w - 8.0, y)], egui::Stroke::new(1.0, p.line));
-                    y += 18.0;
-
                     // the top: Pick a Character; the characters in the focus row; your other favourites (a gold
                     // divider before each group; the one shown framed in gold)
                     let in_row: Vec<&Char> =
@@ -296,6 +284,21 @@ impl FameBonusesView {
                     painter.rect_filled(Rect::from_min_size(pos2(top.x, y), vec2(w, 2.0)), 0.0, p.gold.gamma_multiply(0.85));
                     y += 2.0 + 16.0;
 
+                    // below, two columns: Get famous at the left, the fame bonuses at the right, a line between
+                    const COL_GAP: f32 = 32.0;
+                    let col_w = (w - COL_GAP) / 2.0;
+                    let cols_top = y;
+                    let right_x = top.x + col_w + COL_GAP;
+                    let mut famous = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(Rect::from_min_size(pos2(top.x + 8.0, y), vec2(col_w - 8.0, f32::INFINITY)))
+                            .layout(egui::Layout::top_down(egui::Align::Min)),
+                    );
+                    famous.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                    crate::playbag::get_famous(&mut famous, &p, app, props, icons);
+                    let famous_bottom = famous.min_rect().bottom();
+                    let (w, mid) = (col_w, right_x + col_w / 2.0);
+
                     let Some(ch) = ch else {
                         jtext::draw(
                             &painter,
@@ -305,7 +308,7 @@ impl FameBonusesView {
                             &text(15.0),
                             fixed::MUTED,
                         );
-                        ui.allocate_exact_size(vec2(w, y - top.y + 40.0), Sense::hover());
+                        ui.allocate_exact_size(vec2(w, (y + 40.0).max(famous_bottom) - top.y), Sense::hover());
                         return;
                     };
                     let counts_owned = fame_bonus::counts(app, ch);
@@ -334,7 +337,7 @@ impl FameBonusesView {
                     // the cells, a row at a time; under the row with the open one its dungeons
                     let per_row = (((w + GAP) / (CELL_W + GAP)).floor() as usize).max(1);
                     let grid_w = per_row as f32 * CELL_W + (per_row - 1) as f32 * GAP;
-                    let left = top.x + ((w - grid_w) / 2.0).max(0.0);
+                    let left = right_x + ((w - grid_w) / 2.0).max(0.0);
                     for row in SETS.chunks(per_row) {
                         for (i, set) in row.iter().enumerate() {
                             let r = Rect::from_min_size(pos2(left + i as f32 * (CELL_W + GAP), y), vec2(CELL_W, CELL_H));
@@ -392,7 +395,10 @@ impl FameBonusesView {
                             }
                         }
                     }
-                    ui.allocate_exact_size(vec2(w, y - top.y + 12.0), Sense::hover());
+                    let bottom = y.max(famous_bottom);
+                    let line_x = right_x - COL_GAP / 2.0;
+                    painter.line_segment([pos2(line_x, cols_top), pos2(line_x, bottom)], egui::Stroke::new(1.0, p.line));
+                    ui.allocate_exact_size(vec2(col_w * 2.0 + COL_GAP, bottom - top.y + 12.0), Sense::hover());
                 });
             },
         );
