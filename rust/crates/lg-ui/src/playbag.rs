@@ -1655,8 +1655,7 @@ fn window_hits_bars(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icon
 }
 
 /// Each hundred's reference value: how far you are from a perfect run (all of the boss's life dealt, every shot
-/// dodged), as a weighted standard deviation: over its dungeons, sqrt(sum(difficulty * distance^2) /
-/// sum(difficulty)), a dungeon's distance being how far its damage dealt and shots dodged (in %) are from 100. The
+/// dodged): over its dungeons, sqrt(sum(difficulty * distance^2)), not divided by anything on purpose, a dungeon's distance being how far its damage dealt and shots dodged (in %) are from 100. The
 /// harder dungeons weigh more; lower is better. (value, damage dealt, shots dodged, full, the hundred's place, its
 /// end); the hundreds with nothing known left out.
 /// A dungeon's part in a hundred's reference value: (name, difficulty, damage dealt %, shots dodged %, distance).
@@ -1694,7 +1693,7 @@ fn window_scores(app: &App, all: &[lg_app::playbag::Window]) -> Vec<(f64, f64, f
                 w.rows.iter().fold((0.0, 0u32, 0u32, 0i64), |a, r| (a.0 + r.dealt, a.1 + r.fights, a.2 + r.hits, a.3 + r.hit_ms));
             let dealt = if fights > 0 { dealt / f64::from(fights) } else { 0.0 };
             let dodged = if ms > 0 { dodged_of(hits, ms) } else { 0.0 };
-            Some(((sum / weight).sqrt(), dealt, dodged, w.full, w.index, w.end, parts))
+            Some((sum.sqrt(), dealt, dodged, w.full, w.index, w.end, parts))
         })
         .collect()
 }
@@ -1704,7 +1703,6 @@ fn window_scores(app: &App, all: &[lg_app::playbag::Window]) -> Vec<(f64, f64, f
 fn value_workings(ui: &Ui, p: &Palette, k: usize, index: usize, value: f64, parts: &[Part]) {
     let pc = |x: Option<f64>| x.map_or("-".to_string(), |v| format!("{v:.1}%"));
     let sum: f64 = parts.iter().map(|x| x.1 * x.4 * x.4).sum();
-    let weight: f64 = parts.iter().map(|x| x.1).sum();
     egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), egui::Id::unique("value-workings").with(k), egui::PopupAnchor::Pointer).show(|ui| {
         let f = text(15.0);
         widgets::label(ui, &format!("Dungeons {} to {}", index * 100 + 1, (index + 1) * 100), &text(16.0), p.gold);
@@ -1725,8 +1723,7 @@ fn value_workings(ui: &Ui, p: &Palette, k: usize, index: usize, value: f64, part
         });
         ui.add_space(4.0);
         widgets::label(ui, &format!("sum(diff x distance^2) = {sum:.0}"), &f, p.ink_soft);
-        widgets::label(ui, &format!("sum(diff) = {weight:.1}"), &f, p.ink_soft);
-        widgets::label(ui, &format!("value = sqrt({sum:.0} / {weight:.1}) = {value:.2}"), &f, p.gold);
+        widgets::label(ui, &format!("value = sqrt({sum:.0}) = {value:.2}"), &f, p.gold);
     });
 }
 
