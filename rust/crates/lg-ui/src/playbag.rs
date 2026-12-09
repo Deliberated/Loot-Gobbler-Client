@@ -459,8 +459,13 @@ fn headline_bar(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties:
     // always one open: the one opened last (kept in the settings), at first the average's
     let saved = props.get(TILE_KEY).and_then(|v| v.trim().parse::<usize>().ok()).filter(|k| *k < n).unwrap_or(0);
     let mut sel: Option<usize> = ui.data(|d| d.get_temp(rid.with("sel"))).flatten().or(Some(saved));
+    // the tours point at each tile
+    const TILE_MARKS: [&str; 4] = ["playbag.tile.0", "playbag.tile.1", "playbag.tile.2", "playbag.tile.3"];
     for k in 0..n {
         let r = card(k);
+        if let Some(name) = TILE_MARKS.get(k) {
+            crate::guide::mark(ui, name, r);
+        }
         let resp = ui
             .interact(r, rid.with(("tile", k)), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -588,7 +593,10 @@ fn average_history(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properti
         mover_row(ui, p, false, down, col);
     };
     // a point clicked: its period becomes a focus (added to the row), and Battles > Dungeons shows only its dungeons
+    let chart_top = ui.cursor().min;
     let clicked = crate::line_chart::line_chart(ui, p, "playbag-history", &points, 220.0, &|v| format!("{v:.1}"), Some(&detail));
+    // the tours point at the chart
+    crate::guide::mark(ui, "playbag.history", egui::Rect::from_min_max(chart_top, pos2(ui.max_rect().right(), ui.cursor().min.y)));
     let block = clicked.and_then(|i| bag.blocks.get(i).map(|b| (b.start, b.end)).or(forecast.as_ref().filter(|_| i == bag.blocks.len()).map(|(_, f)| (f.start, 0))));
     if let Some((from, to)) = block {
         use crate::focus::{PERIODS_KEY, Period, periods, periods_value, period_value};
@@ -1427,6 +1435,7 @@ fn window_bar(ui: &mut Ui, p: &Palette, n: usize, at: usize) -> Option<usize> {
     let w = ui.available_width();
     let small = text(16.0);
     let (r, resp) = ui.allocate_exact_size(vec2(w, H + 26.0), Sense::click_and_drag());
+    crate::guide::mark(ui, "playbag.window_bar", r);
     let track = egui::Rect::from_min_size(r.min, vec2(w, H));
     let painter = ui.painter();
     painter.rect_filled(track, H / 2.0, p.header);
@@ -1850,6 +1859,7 @@ fn death_bars(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Ico
     // the "%" button just right of the heading, lit gold while on
     let f = text(18.0);
     let b = egui::Rect::from_min_size(pos2(head.rect.right() + 12.0, head.rect.center().y - 13.0), vec2(30.0, 26.0));
+    crate::guide::mark(ui, "playbag.death.percent", b);
     let resp = ui.interact(b, key.with("button"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if share {
         "Show how many times"
     } else {

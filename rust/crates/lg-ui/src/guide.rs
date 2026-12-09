@@ -190,6 +190,8 @@ struct View {
     open: bool,
     next: &'static str,
     choose: bool,
+    /// The page stays as it is (no grey around the frames): for a step whose effect is to be watched.
+    show: bool,
 }
 
 enum Press {
@@ -577,7 +579,7 @@ impl Guide {
             let u = spots.iter().skip(1).fold(spots[0], |u, r| u.union(*r));
             spots = vec![u];
         }
-        View { head, title, body, waiting: waiting.map(String::from), spots, clicks, on_click, open, next, choose: s == Step::Choose }
+        View { head, title, body, waiting: waiting.map(String::from), spots, clicks, on_click, open, next, choose: s == Step::Choose, show: false }
     }
 
     /// Over the window, after the views drew (and marked their parts): the greyed window, the frames, the glows and
@@ -680,7 +682,7 @@ fn ring(r: Rect) -> Rect {
 /// The window greyed out but for the framed parts (Java `GuideLayer.paintComponent`), the gold frames with a soft
 /// glow, what to click glowing with CLICK ME.
 fn paint_layer(painter: &egui::Painter, p: &Palette, screen: Rect, v: &View, time: f64) {
-    let grey = Color32::from_rgba_unmultiplied(24, 22, 20, 140);
+    let grey = Color32::from_rgba_unmultiplied(24, 22, 20, if v.show { 0 } else { 140 });
     // the grey in the cells of a grid through the frames' edges that no frame covers
     let holes: Vec<Rect> = v.spots.iter().map(|r| ring(*r)).collect();
     let mut xs = vec![screen.left(), screen.right()];
@@ -907,7 +909,54 @@ pub struct TourStep {
     pub spots: Vec<&'static str>,
     pub clicks: Vec<&'static str>,
     pub merged: bool,
+    /// The page stays as it is around the frames (no grey): its effect is to be watched.
+    pub show: bool,
+    /// The step goes on when this happens (not on the click itself): after the click the card steps aside, and
+    /// the next step comes once it happened and its animations are done.
+    pub wait: Option<Wait>,
 }
+
+/// What a step waits for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Wait {
+    /// A period picked on the Playbag's chart has become the focus (its box in the row, Battles open).
+    FocusPeriod,
+}
+
+impl Wait {
+    /// What it watches, as it is now.
+    fn state(self, props: &lg_app::properties::Properties) -> Option<String> {
+        match self {
+            Wait::FocusPeriod => props.get(crate::focus::KEY).map(str::to_string),
+        }
+    }
+
+    /// Whether `state` (changed since the step began) is what it waits for.
+    fn done(self, state: &Option<String>) -> bool {
+        match self {
+            Wait::FocusPeriod => state.as_deref().is_some_and(|v| v.starts_with("period:")),
+        }
+    }
+}
+
+impl TourStep {
+    /// No grey around the frames: the page as it is.
+    fn shown(mut self) -> Self {
+        self.show = true;
+        self
+    }
+
+    /// Goes on when `w` happened, not on the click.
+    fn waits(mut self, w: Wait) -> Self {
+        self.wait = Some(w);
+        self
+    }
+}
+
+/// How long after what a step waited for happened its next step comes (the animations done).
+const WAIT_SETTLE_S: f64 = 0.5;
+/// How long the card stays aside after a click when nothing happens (the click missed): then it comes back.
+const WAIT_GIVE_UP_S: f64 = 3.0;
 
 /// A release's tour: its id is the version it came with ("v0.0.3").
 pub struct Tour {
@@ -916,7 +965,7 @@ pub struct Tour {
 }
 
 fn step(title: &str, body: &str, open: Option<&str>, spots: Vec<&'static str>, clicks: Vec<&'static str>) -> TourStep {
-    TourStep { title: title.into(), body: body.into(), open: open.map(str::to_string), spots, clicks, merged: false }
+    TourStep { title: title.into(), body: body.into(), open: open.map(str::to_string), spots, clicks, merged: false, show: false, wait: None }
 }
 
 const KEY_TOURS_SEEN: &str = "featureToursSeen";
@@ -1151,6 +1200,114 @@ Click one to see where they are.",
                 Vec::new(),
             ),
         ],
+    }, Tour {
+        id: "v0.2.0",
+        steps: vec![
+            step(
+                "Playbag",
+                "New on your Profile: the Playbag (beta). It's the Gobbler's picture of you as a player: how hard your dungeons are, how you perform, your fame and where you die.
+
+Click Playbag.",
+                Some("Profile"),
+                vec!["profile.page.playbag"],
+                vec!["profile.page.playbag"],
+            ),
+            step(
+                "Average dungeon difficulty",
+                "How hard the dungeons you complete are, on average over your last 100. The portal is a dungeon about that hard.
+
+Click it.",
+                Some("Profile:playbag"),
+                vec!["playbag.tile.0"],
+                vec!["playbag.tile.0"],
+            ),
+            step(
+                "Your hundreds",
+                "Every 100 completed dungeons make a point: their average difficulty. Hover a point to see which dungeons rose and fell.
+
+Click a point and watch what happens.",
+                None,
+                vec!["playbag.history"],
+                vec!["playbag.history"],
+            )
+            .shown()
+            .waits(Wait::FocusPeriod),
+            step(
+                "100 dungeons in focus",
+                "That point is now your focus: Battles > Dungeons shows only the 100 or so dungeons of that period.",
+                Some("Battles"),
+                vec!["battles.dungeons"],
+                Vec::new(),
+            )
+            .shown(),
+            step(
+                "Difficulty",
+                "Narrow them down by difficulty: drag the two ends of the slider, and only the dungeons in between stay.
+
+Try it: make it 1 to 6.",
+                None,
+                vec!["battles.difficulty"],
+                Vec::new(),
+            )
+            .shown(),
+            step(
+                "Your new focus",
+                "The period sits in your focus row, like a character. Click it to switch the focus off and on again.
+
+To delete it, drag it onto the cross.",
+                None,
+                vec!["focus.period", "focus.cross"],
+                Vec::new(),
+            ),
+            step(
+                "Dungeon Performance",
+                "Back to the Playbag: how well you play.
+
+Click Dungeon Performance.",
+                Some("Profile:playbag"),
+                vec!["playbag.tile.1"],
+                vec!["playbag.tile.1"],
+            ),
+            step(
+                "100 dungeons at a time",
+                "The damage you dealt and the shots you dodged, your performance over time and the dungeons that need your attention, for 100 dungeons at a time.
+
+Slide the bar to go through your hundreds and watch the charts change.",
+                None,
+                vec!["playbag.window_bar"],
+                Vec::new(),
+            )
+            .shown(),
+            step(
+                "Fame historian",
+                "Your hall of fame and how often you beat your best.
+
+Click Fame historian.",
+                None,
+                vec!["playbag.tile.2"],
+                vec!["playbag.tile.2"],
+            ),
+            step(
+                "Most common death dungeon",
+                "Where you die, and how dangerous each dungeon is for you.
+
+Click Most common death dungeon.",
+                None,
+                vec!["playbag.tile.3"],
+                vec!["playbag.tile.3"],
+            ),
+            step(
+                "How often",
+                "By default, the bars count how many times you died in each dungeon. With % on, they show how often you died of the times you went in.
+
+Click %.",
+                None,
+                vec!["playbag.death.percent"],
+                vec!["playbag.death.percent"],
+            )
+            .shown(),
+            step("That's it for now", "Have fun finding out what the Gobbler understands about you!", None, Vec::new(), Vec::new()),
+        ],
     }]
 }
 
@@ -1169,6 +1326,12 @@ pub struct FeatureTour {
     scroll: Option<Vec<(&'static str, bool)>>,
     /// The step changed: the next frame is drawn at once (the view it opens and its card together).
     moved: bool,
+    /// A waiting step: what it watches as it was when the step began.
+    wait_start: Option<Option<String>>,
+    /// A waiting step: when its glowing part was clicked (the card stepped aside).
+    clicked_at: Option<f64>,
+    /// A waiting step: what it waited for happened; the next step comes at this time.
+    advance_at: Option<f64>,
 }
 
 fn seen_tours(props: &lg_app::properties::Properties) -> Vec<String> {
@@ -1268,6 +1431,9 @@ impl FeatureTour {
         let Some(t) = &self.tour else { return };
         self.index = i.max(-1);
         self.moved = true;
+        self.wait_start = None;
+        self.clicked_at = None;
+        self.advance_at = None;
         if let Some(s) = (self.index >= 0).then(|| t.steps.get(self.index as usize)).flatten() {
             if let Some(o) = &s.open {
                 self.pending.open.push(o.clone());
@@ -1276,11 +1442,42 @@ impl FeatureTour {
         }
     }
 
+    /// The next step, or the end after the last.
+    fn forward(&mut self, props: &lg_app::properties::Properties) {
+        let of = self.tour.as_ref().map_or(0, |t| t.steps.len()) as i32;
+        if self.index >= of - 1 {
+            self.end(props, false);
+        } else {
+            self.go(self.index + 1);
+        }
+    }
+
     pub fn show(&mut self, ctx: &egui::Context, p: &Palette, props: &lg_app::properties::Properties, asks: &mut Vec<Ask>) -> Out {
         if let Some(names) = self.scroll.take() {
             request_scroll(ctx, names);
         }
-        if let Some(t) = &self.tour {
+        // a waiting step: once what it waits for happened (changed since it began), the next one after the
+        // animations; until then, after a click on its glowing part, the card stands aside
+        let now = ctx.input(|i| i.time);
+        let wait = self.tour.as_ref().and_then(|t| (self.index >= 0).then(|| t.steps.get(self.index as usize)).flatten()).and_then(|s| s.wait);
+        if let Some(w) = wait {
+            let state = w.state(props);
+            let start = self.wait_start.get_or_insert_with(|| state.clone()).clone();
+            if self.advance_at.is_none() && state != start && w.done(&state) {
+                self.advance_at = Some(now + WAIT_SETTLE_S);
+            }
+        }
+        if self.advance_at.is_some_and(|at| now >= at) {
+            self.forward(props);
+        }
+        if self.clicked_at.is_some_and(|c| now - c >= WAIT_GIVE_UP_S) && self.advance_at.is_none() {
+            self.clicked_at = None;
+        }
+        let aside = self.advance_at.is_some() || self.clicked_at.is_some();
+        if aside {
+            ctx.request_repaint_after(std::time::Duration::from_millis(30));
+        }
+        if let Some(t) = self.tour.as_ref().filter(|_| !aside) {
             let of = t.steps.len();
             let step = (self.index >= 0).then(|| t.steps.get(self.index as usize)).flatten();
             let last = self.index == of as i32 - 1;
@@ -1305,7 +1502,9 @@ impl FeatureTour {
                 open: true,
                 next: if last && !more { "FINISH" } else { "NEXT" },
                 choose: false,
+                show: step.is_some_and(|s| s.show),
             };
+            let waits = step.is_some_and(|s| s.wait.is_some());
             // a click on what glows does what it always does, then the tour goes on
             let clicked = !v.clicks.is_empty()
                 && ctx.input(|i| {
@@ -1330,6 +1529,8 @@ impl FeatureTour {
                     }
                 }
                 Some(Press::Skip) => self.end(props, true),
+                // a waiting step: the click does its thing, the card stands aside until what it waits for happens
+                _ if clicked && waits => self.clicked_at = Some(now),
                 _ if clicked => {
                     if last {
                         self.end(props, false);

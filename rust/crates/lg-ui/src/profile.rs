@@ -203,6 +203,7 @@ impl Profile {
         let tabs = widgets::segment_rects(ui.painter(), pages_at, 36.0, &PAGES, false);
         crate::guide::mark(&ui, "profile.page.overview", tabs[0]);
         crate::guide::mark(&ui, "profile.page.fame", tabs[2]);
+        crate::guide::mark(&ui, "profile.page.playbag", tabs[3]);
         ui.add_space(8.0);
         let rest = ui.available_rect_before_wrap();
         let (mut ui, _) = widgets::section_slide(&mut ui, &p, self.page, true, rest);

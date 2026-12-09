@@ -1042,6 +1042,7 @@ impl Shell {
         }
         // the cross, behind the last box: red while it is on, or a box is dragged over it
         let cross_r = Rect::from_min_max(pos2(cross_x - TUCK, base - BOX_H), pos2(right, base));
+        crate::guide::mark(ui, "focus.cross", Rect::from_min_max(pos2(cross_x, base - BOX_H), pos2(right, base)));
         let cross_resp = ui
             .interact(Rect::from_min_max(pos2(cross_x, base - BOX_H), pos2(right, base)), ui.scope_id().with("focus-cross"), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1075,6 +1076,10 @@ impl Shell {
             let r = Rect::from_min_size(pos2(xs[i], base - h * rise), vec2(l.w, h));
             let painter = painter.with_clip_rect(Rect::from_min_max(pos2(f32::NEG_INFINITY, f32::NEG_INFINITY), pos2(f32::INFINITY, base)));
             let picked = on == Some(b.id);
+            // the tours point at a period in focus (picked on the Playbag's chart: its id below zero)
+            if picked && b.id < 0 {
+                crate::guide::mark(ui, "focus.period", r);
+            }
             let resp = ui
                 .interact(r, ui.scope_id().with(("focus-box-click", b.id)), Sense::click_and_drag())
                 .on_hover_cursor(egui::CursorIcon::PointingHand);

@@ -272,6 +272,7 @@ Pick several to see the dungeons with any of them"
             let dw = crate::difficulty_filter::DifficultyFilter::width(ui);
             let left = (body.right() - 18.0 - dw).max(x + 24.0);
             self.difficulty.show(ui, &p, left, strip_cy);
+            crate::guide::mark(ui, "battles.difficulty", Rect::from_min_size(pos2(left - 6.0, strip_cy - 16.0), vec2(dw + 12.0, 32.0)));
         }
         let app = c.app;
         let data = app.world.data();
