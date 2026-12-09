@@ -1022,26 +1022,32 @@ pub(crate) fn get_famous(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::pr
         muted(ui, "None to take with the dungeons you know yet.");
     } else {
         use lg_app::fame_bonus::{KEY, toggled, tracked};
-        // what they bring together, and at the right the button putting them all on the quest route (or, all on
-        // already, taking them off again)
+        // what they bring together: what your character gets at the left, the bonuses summed big at the right
         let flat: i64 = now.iter().map(|x| crate::route::parse_bonus(x.0.bonus).1).sum();
         let track_value = props.get(KEY).unwrap_or("").to_string();
         let on_route = tracked(&track_value);
         let all_on = now.iter().all(|(s, ..)| on_route.iter().any(|t| t == s.name));
         let painter = ui.painter().clone();
         let w = ui.max_rect().width();
-        let f = text(18.0);
+        let (f, big) = (text(18.0), widgets::head_px(34.0));
+        let summed = format!("+{} fame + {}%", num(flat), difficulty(total_pct));
+        let sw = crate::jtext::width(&painter, &summed, &big);
+        let gives = widgets::fit(&painter, &format!("Give your {} {} fame", ch.class_name, num(total)), &f, (w - sw - 16.0).max(40.0));
+        let (r, _) = ui.allocate_exact_size(vec2(w, crate::jtext::height(&painter, &big).max(30.0)), Sense::hover());
+        crate::jtext::draw(&painter, pos2(r.left(), r.center().y), Align2::LEFT_CENTER, &gives, &f, p.ink);
+        crate::jtext::draw(&painter, pos2(r.right(), r.center().y), Align2::RIGHT_CENTER, &summed, &big, p.ink);
+        ui.add_space(10.0);
+        // every one of them, none folded away
+        for (s, g, _) in &now {
+            bonus_row(ui, p, s, &format!("+{} fame", num(*g)), &[]);
+        }
+        // under them, in the middle: the button putting them all on the quest route (or, all on already, taking
+        // them off again)
+        ui.add_space(10.0);
         const LABEL: &str = "Activate Suggested";
         let (bw, bh) = (crate::jtext::width(&painter, LABEL, &widgets::small()) + 32.0, 32.0);
-        let said = format!("+{} fame + {}% will give your {} {} fame.", num(flat), difficulty(total_pct), ch.class_name, num(total));
-        let lines = widgets::wrap(&painter, &said, &f, (w - bw - 16.0).max(40.0));
-        let lh = crate::jtext::height(&painter, &f);
-        let (r, _) = ui.allocate_exact_size(vec2(w, (lines.len() as f32 * lh).max(bh)), Sense::hover());
-        let ty = r.center().y - lines.len() as f32 * lh / 2.0;
-        for (k, l) in lines.iter().enumerate() {
-            crate::jtext::draw(&painter, pos2(r.left(), ty + k as f32 * lh), Align2::LEFT_TOP, l, &f, p.ink);
-        }
-        let br = egui::Rect::from_min_size(pos2(r.right() - bw, r.center().y - bh / 2.0), vec2(bw, bh));
+        let (row, _) = ui.allocate_exact_size(vec2(w, bh), Sense::hover());
+        let br = egui::Rect::from_center_size(row.center(), vec2(bw, bh));
         if crate::guide::button(ui, p, br, LABEL, !all_on, true) {
             let mut v = track_value.clone();
             for (s, ..) in &now {
@@ -1057,11 +1063,6 @@ pub(crate) fn get_famous(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::pr
         } else {
             "Put these bonuses on your quest route"
         });
-        ui.add_space(10.0);
-        // every one of them, none folded away
-        for (s, g, _) in &now {
-            bonus_row(ui, p, s, &format!("+{} fame", num(*g)), &[]);
-        }
     }
 
     // --- something new ---
