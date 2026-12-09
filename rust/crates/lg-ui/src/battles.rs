@@ -16,6 +16,8 @@ const TILE_MIN_WIDTH: f32 = 400.0;
 const GAP: f32 = 8.0;
 const ICON: f32 = 64.0;
 const POTION: f32 = 22.0;
+/// The amulet and the other items that saved you, on a dungeon tile.
+const SAVER: f32 = 34.0;
 /// The loot bags on a dungeon tile, a little smaller than the potions.
 const BAG: f32 = 19.0;
 const AMULET: i32 = 23624;
@@ -580,7 +582,7 @@ fn tile(
     // the potions in one row: one of a stat as its picture, more as "3x <picture>"; the amulet after them
     // the amulet in a column of its own (as in the Java app): after the room four potions or two "99x <potion>" take
     let amulet_x = mx + (4.0 * POTION + 3.0 * 6.0).max(2.0 * (jtext::width(painter, "99x", &f) + 3.0 + POTION) + 12.0) + 10.0;
-    let limit = if v.amulet_saves.is_empty() { r.right() - 12.0 } else { amulet_x - 8.0 };
+    let limit = if v.amulet_saves.is_empty() && v.proc_item.is_empty() { r.right() - 12.0 } else { amulet_x - 8.0 };
     let mut px = mx;
     for (k, (stat, count)) in per_stat.iter().enumerate() {
         let label = (*count > 1).then(|| format!("{count}x"));
@@ -615,19 +617,44 @@ fn tile(
             );
         widgets::tip(ui, Rect::from_min_max(pos2(mx, py), pos2(px, py + POTION)), ("potions", v.start), &tip);
     }
+    // what saved you (the amulet first, then the other items with a save proc, as the Matrix): bigger, centred
+    // between the bag row and the potion row; more than once "2x <item>"
+    let mut savers: Vec<(i32, usize)> = Vec::new();
     if !v.amulet_saves.is_empty() {
-        let mut ax = amulet_x;
-        let saves = v.amulet_saves.len();
-        if saves > 1 {
-            let t = jtext::draw(painter, pos2(ax, py + POTION / 2.0), Align2::LEFT_CENTER, &format!("{saves}x"), &f, p.ink);
+        savers.push((AMULET, v.amulet_saves.len()));
+    }
+    for item in &v.proc_item {
+        match savers.iter_mut().find(|s| s.0 == *item) {
+            Some(s) => s.1 += 1,
+            None => savers.push((*item, 1)),
+        }
+    }
+    let rows_mid = (top_y + py + POTION) / 2.0;
+    let mut ax = amulet_x;
+    for (k, (item, n)) in savers.iter().enumerate() {
+        if k > 0 {
+            ax += 8.0;
+        }
+        let start = ax;
+        if *n > 1 {
+            let t = jtext::draw(painter, pos2(ax, rows_mid), Align2::LEFT_CENTER, &format!("{n}x"), &f, p.ink);
             ax = t.right() + 3.0;
         }
-        let ar = Rect::from_min_size(pos2(ax, py + POTION / 2.0 - 14.0), vec2(28.0, 28.0));
-        if let Some(t) = icons.object(ui.ctx(), data, AMULET, 28) {
+        if ax + SAVER > r.right() - 12.0 {
+            break;
+        }
+        let ar = Rect::from_min_size(pos2(ax, rows_mid - SAVER / 2.0), vec2(SAVER, SAVER));
+        if let Some(t) = icons.object(ui.ctx(), data, *item, SAVER as u32) {
             painter.image(t.id(), ar, uv(), Color32::WHITE);
         }
-        let tip = format!("Your Amulet of Restoration saved you here{}", if saves > 1 { format!(" {saves} times") } else { String::new() });
-        widgets::tip(ui, ar, ("amulet", v.start), &tip);
+        ax += SAVER;
+        let name = if *item == AMULET {
+            "Amulet of Restoration".to_string()
+        } else {
+            data.save_procs.get(item).map_or_else(|| format!("Item {item}"), |s| s.name.clone())
+        };
+        let tip = format!("Your {name} saved you here{}", if *n > 1 { format!(" {n} times") } else { String::new() });
+        widgets::tip(ui, Rect::from_min_max(pos2(start, ar.top()), ar.max), ("saver", v.start, *item), &tip);
     }
     // the loot bags you got there, "2x <bag>" each kind
     if !drops.is_empty() {
@@ -798,6 +825,19 @@ fn taken_text(data: &lg_gamedata::GameData, v: &Visit) -> String {
             "{}  \u{00B7}  {dealt_text}",
             if saves == 1 { "Amulet saved you once".to_string() } else { format!("Amulet saved you {saves} times") }
         );
+    }
+    // the other items that saved you, in the order they first did
+    let mut others: Vec<(i32, usize)> = Vec::new();
+    for item in &v.proc_item {
+        match others.iter_mut().find(|o| o.0 == *item) {
+            Some(o) => o.1 += 1,
+            None => others.push((*item, 1)),
+        }
+    }
+    for (item, n) in others.iter().rev() {
+        let name = data.save_procs.get(item).map_or_else(|| format!("Item {item}"), |s| s.name.clone());
+        let times = if *n == 1 { "once".to_string() } else { format!("{n} times") };
+        dealt_text = format!("{name} saved you {times}  \u{00B7}  {dealt_text}");
     }
     format!("{dealt_text}taken {} in {} hits  \u{00B7}  biggest {}{who}", num(total), num(n as i64), v.hit_damage[biggest])
 }

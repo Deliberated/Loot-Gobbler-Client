@@ -64,7 +64,7 @@ fn object_at(s: &str, at: usize) -> Option<(&str, &str, &str, usize)> {
 }
 
 /// Every match of the object pattern, left to right.
-fn objects(s: &str) -> Vec<(&str, &str, &str)> {
+pub(crate) fn objects(s: &str) -> Vec<(&str, &str, &str)> {
     let mut out = Vec::new();
     let mut from = 0;
     while let Some(i) = s[from..].find("<Object type=\"") {
@@ -117,7 +117,7 @@ fn trigger(body: &str) -> Option<(&str, &str, &str)> {
 }
 
 /// `name="([^"]+)"` with `allowed` bytes in the value (None: anything but a quote): the first match's value.
-fn attribute<'a>(s: &'a str, name: &str, allowed: Option<fn(&u8) -> bool>) -> Option<&'a str> {
+pub(crate) fn attribute<'a>(s: &'a str, name: &str, allowed: Option<fn(&u8) -> bool>) -> Option<&'a str> {
     let key = format!("{name}=\"");
     let mut from = 0;
     while let Some(i) = s[from..].find(&key) {
@@ -132,7 +132,7 @@ fn attribute<'a>(s: &'a str, name: &str, allowed: Option<fn(&u8) -> bool>) -> Op
 }
 
 /// `<DisplayId>([^<]+)</DisplayId>`'s first match.
-fn display_id(body: &str) -> Option<&str> {
+pub(crate) fn display_id(body: &str) -> Option<&str> {
     let mut from = 0;
     while let Some(i) = body[from..].find("<DisplayId>") {
         let v = from + i + "<DisplayId>".len();

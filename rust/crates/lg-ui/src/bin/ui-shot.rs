@@ -666,6 +666,13 @@ fn main() {
                 }
                 v.amulet_saves.push(at);
             }
+            // and a Protective Matrix that saved you twice (another item with a save proc)
+            if let Some(v) = app.dungeon_visits.visits.iter_mut().find(|v| v.start == start)
+                && v.proc_item.is_empty()
+            {
+                v.proc_item = vec![0x483, 0x483];
+                v.proc_time = vec![60_000, 300_000];
+            }
             // the guildmates: the two players ranked highest on the visit's last boss beside you, else Valhirs
             let visit = app.dungeon_visits.visits.iter().find(|v| v.start == start).cloned();
             let mut mates: Vec<(String, i32, i32, i32, i32)> = visit

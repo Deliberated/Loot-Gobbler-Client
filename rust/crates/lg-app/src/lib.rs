@@ -45,6 +45,7 @@ pub mod realm_character;
 pub mod resources;
 pub mod saddlebag_log;
 pub mod same_run;
+pub mod save_procs;
 pub mod server;
 pub mod st_forge;
 pub mod suspects;
@@ -101,6 +102,8 @@ pub struct App {
     pub exalts: exalt_store::ExaltStore,
     pub moonlight: moonlight::Moonlight,
     pub amulet_saves: amulet_saves::AmuletSaves,
+    /// The other items that save you when hit low on life.
+    pub save_procs: save_procs::SaveProcs,
     /// Forge resources per side and each game mode run's bank (see `resources`).
     pub resources: resources::Resources,
     /// What went into and out of each pet's saddlebag, and when.
@@ -232,6 +235,7 @@ impl App {
             exalts,
             moonlight: moonlight::Moonlight::default(),
             amulet_saves,
+            save_procs: save_procs::SaveProcs::default(),
             resources: java_data.map(resources::Resources::load).unwrap_or_default(),
             saddlebag_log: java_data.map(saddlebag_log::SaddlebagLog::load).unwrap_or_default(),
             cooldowns: item_cooldowns::ItemCooldowns::new(),
@@ -381,6 +385,7 @@ impl App {
                 self.dungeon_visits.hits(&f, &self.characters, false, now);
                 self.moonlight.tick(&self.world, &mut self.dungeon_visits, now);
                 self.amulet_saves.tick(&self.world, &mut self.dungeon_visits, now);
+                self.save_procs.tick(&self.world, &mut self.dungeon_visits, now);
                 if let Some(me) = self.world.me() {
                     let id = me.char_id;
                     let seasonal = self.characters.get(id).is_some_and(|c| c.seasonal);
@@ -605,6 +610,7 @@ impl App {
                 self.events(now);
                 self.moonlight.notification(&self.world, &mut self.dungeon_visits, n, now);
                 self.amulet_saves.notification(&self.world, &mut self.dungeon_visits, n, now);
+                self.save_procs.notification(&self.world, &mut self.dungeon_visits, n, now);
                 if n.effect == lg_protocol::packets::NotificationEffect::Victory {
                     self.dungeon_visits.victory();
                 }

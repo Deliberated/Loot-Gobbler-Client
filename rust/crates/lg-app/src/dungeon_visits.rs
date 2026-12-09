@@ -97,6 +97,9 @@ pub struct Visit {
     pub mv_phases: Vec<MvPhase>,
     /// When your amulet saved you, ms after entering.
     pub amulet_saves: Vec<i32>,
+    /// The other items that saved you (see [`crate::save_procs`]): which, and when (ms after entering).
+    pub proc_item: Vec<i32>,
+    pub proc_time: Vec<i32>,
     /// The consumables you used from a quick slot, and when (ms after entering).
     pub quick_item: Vec<i32>,
     pub quick_time: Vec<i32>,
@@ -159,6 +162,8 @@ impl Visit {
             lantern_near_ms: 0,
             mv_phases: Vec::new(),
             amulet_saves: Vec::new(),
+            proc_item: Vec::new(),
+            proc_time: Vec::new(),
             quick_item: Vec::new(),
             quick_time: Vec::new(),
             died_at: -1,
@@ -269,6 +274,8 @@ fn read_visit(v: &lg_world::json::Json) -> Result<Visit, crate::java::Thrown> {
         (&mut x.hit_enemy, "hitEnemy"),
         (&mut x.dealt, "dealt"),
         (&mut x.amulet_saves, "amuletSaves"),
+        (&mut x.proc_item, "procItem"),
+        (&mut x.proc_time, "procTime"),
         (&mut x.quick_item, "quickItem"),
         (&mut x.quick_time, "quickTime"),
         (&mut x.moved, "moved"),
@@ -636,6 +643,14 @@ impl DungeonVisits {
         }
     }
 
+    /// Another item saved you: marked on the visit in progress.
+    pub fn proc_fired(&mut self, item: i32, now: i64) {
+        if let Some(v) = self.current.as_mut() {
+            v.proc_item.push(item);
+            v.proc_time.push((now - v.start).max(0) as i32);
+        }
+    }
+
     /// Java `notification`: the game's "Victory" marks the visit.
     pub fn victory(&mut self) {
         if let Some(v) = self.current.as_mut() {
@@ -726,6 +741,7 @@ fn detail(v: &Visit) -> usize {
         + v.dealt.len()
         + v.exalts.len()
         + v.amulet_saves.len()
+        + v.proc_item.len()
         + usize::from(v.run_start != 0)
         + v.quick_item.len()
         + v.moved.len()

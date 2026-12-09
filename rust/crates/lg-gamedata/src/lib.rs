@@ -22,6 +22,7 @@ pub mod enchants;
 pub mod enemy_sprites;
 pub mod extract;
 pub mod items;
+pub mod save_procs;
 pub mod sprites;
 pub mod st_sets;
 pub mod themed_sets;
@@ -157,6 +158,8 @@ pub struct GameData {
     pub items: items::Items,
     /// The amulets that save you (Java: `Amulets`).
     pub amulets: amulets::Amulets,
+    /// The other items that save you when hit low on life (Protective Matrix, Reactors, ...), by item.
+    pub save_procs: HashMap<i32, save_procs::SaveProc>,
     /// Each untiered item's colours, as reviewed (see `colour_table`) or, for items added since, from its picture (the
     /// C-UPE game mode).
     pub ut_colours: HashMap<i32, Vec<colours::Colour>>,
@@ -193,6 +196,7 @@ impl GameData {
         }
         d.dyes = dyes::load(&assets.join("xml"));
         d.amulets = amulets::Amulets::load(&assets.join("xml"));
+        d.save_procs = save_procs::load(&assets.join("xml"), |item| d.amulets.of(item).is_some_and(|a| a.invulnerable()));
         let (items, problems) = items::Items::load(&assets.join("xml"));
         d.items = items;
         d.problems.extend(problems);

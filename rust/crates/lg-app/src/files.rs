@@ -408,6 +408,8 @@ pub(crate) fn visit(v: &crate::dungeon_visits::Visit) -> String {
             .int("lanternRangeMs", v.lantern_range_ms)
             .int("lanternNearMs", v.lantern_near_ms)
             .raw("amuletSaves", Some(ints(&v.amulet_saves)))
+            .raw("procItem", (!v.proc_item.is_empty()).then(|| ints(&v.proc_item)))
+            .raw("procTime", (!v.proc_time.is_empty()).then(|| ints(&v.proc_time)))
             .raw("quickItem", Some(ints(&v.quick_item)))
             .raw("quickTime", Some(ints(&v.quick_time)))
             .int("diedAt", v.died_at)
