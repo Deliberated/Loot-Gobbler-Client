@@ -5,8 +5,8 @@
 //! three or more in a row, a dupe.
 //!
 //! Cheaters: the god mode rule of the damage table, per boss fight: real damage dealt (2 % or more of a fight of 10 s
-//! or longer), but hit 3 times or fewer and under 100 taken (a fight whose hits were not kept proves nothing). A
-//! player is a potential cheater in a fight it holds in, and in the lists once it held in any of their fights. A cheater: no damage taken at all in five sniffed dungeons in a row (of those they
+//! or longer), but hit 3 times or fewer, or under 100 taken (either is enough). A player is a potential cheater in a
+//! fight it holds in, and in the lists once it held in any of their fights. A cheater: no damage taken at all in five sniffed dungeons in a row (of those they
 //! dealt damage in); a dungeon in between where they took any breaks the row.
 
 use crate::dps_history::{Boss, PlayerRow, Run};
@@ -88,12 +88,12 @@ const MAX_HITS: i32 = 3;
 const SURE_ROW: usize = 5;
 
 /// The damage table's god mode rule for one player in one boss fight: real damage dealt (2 % or more of a fight of
-/// 10 s or longer), but hit 3 times or fewer and under 100 taken; a fight whose hits were not kept proves nothing.
-/// Never you.
+/// 10 s or longer), but hit 3 times or fewer, or under 100 taken (either is enough; a fight whose hits were not kept
+/// goes by the damage taken alone). Never you.
 pub fn god_mode(b: &Boss, p: &PlayerRow) -> bool {
     let total: i64 = b.players.iter().map(|x| i64::from(x.damage)).sum();
     let share = if total == 0 { 0.0 } else { 100.0 * f64::from(p.damage) / total as f64 };
-    !p.me && b.fight_ms >= 10_000 && share >= 2.0 && (0..100).contains(&p.taken) && p.hits.is_some_and(|h| h <= MAX_HITS)
+    !p.me && b.fight_ms >= 10_000 && share >= 2.0 && ((0..100).contains(&p.taken) || p.hits.is_some_and(|h| h <= MAX_HITS))
 }
 
 /// A player as the records judge them: their level, the start of the last run a rule held in, their name as last
@@ -274,17 +274,19 @@ mod tests {
     }
 
     #[test]
-    fn god_mode_needs_three_hits_or_fewer_in_the_fight() {
-        let with = |hits: Option<i32>| {
-            let mut r = run(0, 50);
+    fn god_mode_three_hits_or_fewer_or_under_100_taken() {
+        let with = |taken: i32, hits: Option<i32>| {
+            let mut r = run(0, taken);
             r.bosses[0].players[1].hits = hits;
             r
         };
         let held = |r: &Run| god_mode(&r.bosses[0], &r.bosses[0].players[1]);
-        assert!(held(&with(Some(3))));
-        assert!(held(&with(Some(0))));
-        assert!(!held(&with(Some(4))), "under 100 taken, but hit 4 times");
-        assert!(!held(&with(None)), "hits not kept: proves nothing");
+        assert!(held(&with(0, Some(0))));
+        assert!(held(&with(45, Some(6))), "hit 6 times, but under 100 taken");
+        assert!(held(&with(300, Some(3))), "300 taken, but in 3 hits");
+        assert!(!held(&with(300, Some(4))), "100 or more taken in more than 3 hits");
+        assert!(held(&with(50, None)), "hits not kept: the damage taken alone");
+        assert!(!held(&with(300, None)));
         // a boss that left them alone and one that hit them: the first fight holds, the second not
         let mut r = run(0, 0);
         let mut second = r.bosses[0].clone();
