@@ -338,8 +338,29 @@ impl FameBonusesView {
                     let per_row = (((w + GAP) / (CELL_W + GAP)).floor() as usize).max(1);
                     let grid_w = per_row as f32 * CELL_W + (per_row - 1) as f32 * GAP;
                     let left = right_x + ((w - grid_w) / 2.0).max(0.0);
-                    for row in SETS.chunks(per_row) {
-                        for (i, set) in row.iter().enumerate() {
+                    // all the bonuses, the furthest along first: those whose dungeons left you have all completed
+                    // before, then under a line those with a dungeon you never completed
+                    let share_of = |s: &Set| {
+                        let (done, counted, unknown) = fame_bonus::progress(s, counts);
+                        let all = counted + unknown;
+                        if all == 0 { 0.0 } else { done as f32 / all as f32 }
+                    };
+                    let reachable = |s: &Set| fame_bonus::left(s, counts).iter().all(|d| app.playbag.completed(d));
+                    let mut easy: Vec<&'static Set> = SETS.iter().filter(|s| reachable(s)).collect();
+                    let mut hard: Vec<&'static Set> = SETS.iter().filter(|s| !reachable(s)).collect();
+                    easy.sort_by(|a, b| share_of(b).total_cmp(&share_of(a)));
+                    hard.sort_by(|a, b| share_of(b).total_cmp(&share_of(a)));
+                    for (gi, group) in [easy, hard].into_iter().enumerate() {
+                        if gi == 1 && !group.is_empty() {
+                            let hf = crate::theme::head(17.0);
+                            let label = "The harder fame for you to obtain";
+                            let cy = y + 14.0;
+                            let tw = jtext::draw(&painter, pos2(left, cy), Align2::LEFT_CENTER, label, &hf, p.gold).width();
+                            painter.line_segment([pos2(left + tw + 12.0, cy), pos2(left + grid_w, cy)], Stroke::new(1.0, p.line));
+                            y += 28.0 + GAP;
+                        }
+                    for row in group.chunks(per_row) {
+                        for (i, set) in row.iter().copied().enumerate() {
                             let r = Rect::from_min_size(pos2(left + i as f32 * (CELL_W + GAP), y), vec2(CELL_W, CELL_H));
                             let is_tracked = tracked.iter().any(|t| t == set.name);
                             // opened from the quest route: a gold glow, pulsing out
@@ -374,7 +395,7 @@ impl FameBonusesView {
                         y += CELL_H + GAP;
                         // this row's open set: its dungeons in a bar unfolding below it
                         let id = ui.scope_id().with(("fame-bar", row[0].name));
-                        let here = row.iter().find(|s| Some(s.name) == *open);
+                        let here = row.iter().copied().find(|s| Some(s.name) == *open);
                         let t = ui.ctx().animate_bool_with_time(id, here.is_some(), 0.18);
                         if let Some(set) = here.or_else(|| {
                             if t > 0.0 {
@@ -394,6 +415,7 @@ impl FameBonusesView {
                                 y += full * t + GAP;
                             }
                         }
+                    }
                     }
                     let bottom = y.max(famous_bottom);
                     let line_x = right_x - COL_GAP / 2.0;

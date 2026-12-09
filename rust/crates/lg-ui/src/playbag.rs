@@ -985,8 +985,10 @@ const NEW_STEP: f64 = 1.5;
 /// harder than the hardest you tried in your last 200 dungeons.
 pub(crate) fn get_famous(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Properties, icons: &mut crate::icons::Icons) {
     use lg_app::fame_bonus::SETS;
-    heading(ui, p, "Get famous");
-    ui.add_space(4.0);
+    // its title, bigger and in the middle
+    let (tr, _) = ui.allocate_exact_size(vec2(ui.max_rect().width(), 46.0), Sense::hover());
+    crate::jtext::draw(ui.painter(), tr.center(), Align2::CENTER_CENTER, "Get famous", &widgets::head_px(34.0), p.gold);
+    ui.add_space(6.0);
     let Some(ch) = crate::fame_bonuses::character(app, props) else {
         muted(ui, "No character known yet.");
         return;
@@ -1016,23 +1018,46 @@ pub(crate) fn get_famous(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::pr
     let now: Vec<(&lg_app::fame_bonus::Set, i64, f64)> = f.now.iter().map(|(i, g, pct)| (&SETS[*i], *g, *pct)).collect();
     let total: i64 = now.iter().map(|x| x.1).sum();
     let total_pct: f64 = now.iter().map(|x| x.2).sum();
-    wrapped_soft(ui, p, &format!("The bonuses your {} can take with dungeons you have done before.", ch.class_name));
-    ui.add_space(8.0);
     if now.is_empty() {
         muted(ui, "None to take with the dungeons you know yet.");
     } else {
-        widgets::label(ui, &format!("+{} fame", num(total)), &widgets::head_px(34.0), p.ink);
-        wrapped_soft(
-            ui,
-            p,
-            &format!(
-                "+{}% on {} fame and the fame on top, from {}",
-                difficulty(total_pct),
-                num(ch.fame),
-                plural(now.len() as i64, "bonus", "bonuses")
-            ),
-        );
-        ui.add_space(8.0);
+        use lg_app::fame_bonus::{KEY, toggled, tracked};
+        // what they bring together, and at the right the button putting them all on the quest route (or, all on
+        // already, taking them off again)
+        let flat: i64 = now.iter().map(|x| crate::route::parse_bonus(x.0.bonus).1).sum();
+        let track_value = props.get(KEY).unwrap_or("").to_string();
+        let on_route = tracked(&track_value);
+        let all_on = now.iter().all(|(s, ..)| on_route.iter().any(|t| t == s.name));
+        let painter = ui.painter().clone();
+        let w = ui.max_rect().width();
+        let f = text(18.0);
+        const LABEL: &str = "Activate Suggested";
+        let (bw, bh) = (crate::jtext::width(&painter, LABEL, &widgets::small()) + 32.0, 32.0);
+        let said = format!("+{} fame + {}% will give your {} {} fame.", num(flat), difficulty(total_pct), ch.class_name, num(total));
+        let lines = widgets::wrap(&painter, &said, &f, (w - bw - 16.0).max(40.0));
+        let lh = crate::jtext::height(&painter, &f);
+        let (r, _) = ui.allocate_exact_size(vec2(w, (lines.len() as f32 * lh).max(bh)), Sense::hover());
+        let ty = r.center().y - lines.len() as f32 * lh / 2.0;
+        for (k, l) in lines.iter().enumerate() {
+            crate::jtext::draw(&painter, pos2(r.left(), ty + k as f32 * lh), Align2::LEFT_TOP, l, &f, p.ink);
+        }
+        let br = egui::Rect::from_min_size(pos2(r.right() - bw, r.center().y - bh / 2.0), vec2(bw, bh));
+        if crate::guide::button(ui, p, br, LABEL, !all_on, true) {
+            let mut v = track_value.clone();
+            for (s, ..) in &now {
+                let on = on_route.iter().any(|t| t == s.name);
+                if all_on || !on {
+                    v = toggled(&v, s.name);
+                }
+            }
+            crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(KEY.into(), v));
+        }
+        ui.interact(br, egui::Id::unique("get-famous-activate-tip"), Sense::hover()).on_hover_text(if all_on {
+            "These bonuses are on your quest route: click to take them off"
+        } else {
+            "Put these bonuses on your quest route"
+        });
+        ui.add_space(10.0);
         // every one of them, none folded away
         for (s, g, _) in &now {
             bonus_row(ui, p, s, &format!("+{} fame", num(*g)), &[]);
