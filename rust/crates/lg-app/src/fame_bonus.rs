@@ -328,12 +328,20 @@ pub fn plain(name: &str) -> String {
 /// How often a character completed a dungeon (its counts from the character list, with the clears the app saw). One
 /// the game does not count (the Neo alien dungeons): the clears the app saw, None without any (not known).
 pub fn completed(counts: Option<&BTreeMap<String, i32>>, dungeon: &str) -> Option<i32> {
+    // the name as it is first (nearly always there), matched loosely only when not: this runs for every dungeon of
+    // every bonus each frame
     let p = plain(dungeon);
-    let found = counts.and_then(|c| c.iter().find(|(n, _)| plain(n) == p).map(|(_, v)| *v));
-    if !lg_gamedata::char_stats::dungeon_names().any(|n| plain(n) == p) {
+    let found = counts.and_then(|c| c.get(dungeon).copied().or_else(|| c.iter().find(|(n, _)| plain(n) == p).map(|(_, v)| *v)));
+    if !counted_names().contains(&p) {
         return found.filter(|n| *n > 0);
     }
     Some(found.unwrap_or(0))
+}
+
+/// The dungeons the game counts, by their plain names (worked out once).
+fn counted_names() -> &'static std::collections::HashSet<String> {
+    static NAMES: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| lg_gamedata::char_stats::dungeon_names().map(plain).collect())
 }
 
 /// A character's dungeon counts: those its character list sent (at the last login), and where that list has a dungeon

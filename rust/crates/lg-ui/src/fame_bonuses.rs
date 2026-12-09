@@ -134,6 +134,9 @@ impl FameBonusesView {
                     let painter = ui.painter().clone();
                     let data = app.world.data();
                     let mut y = top.y + 14.0;
+                    // the character's counts once a frame, and what each bonus stands at worked out once for them
+                    let counts_owned = ch.and_then(|c| fame_bonus::counts(app, c));
+                    let prep = ch.map(|c| prepared(ui, app, c, counts_owned.as_ref()));
 
                     // the top: Pick a Character; the characters in the focus row; your other favourites (a gold
                     // divider before each group; the one shown framed in gold)
@@ -252,11 +255,12 @@ impl FameBonusesView {
                         }
                     }
                     // at the right: the fame the bonuses done add to the character's, and that on top in percent
-                    if let Some(ch) = ch {
-                        let counts = fame_bonus::counts(app, ch);
+                    if let (Some(ch), Some(prep)) = (ch, prep.as_ref()) {
                         let added: i64 = SETS
                             .iter()
-                            .filter(|s| fame_bonus::left(s, counts.as_ref()).is_empty())
+                            .enumerate()
+                            .filter(|(i, _)| prep.left_empty[*i])
+                            .map(|(_, s)| s)
                             .map(|s| {
                                 let (pct, flat) = crate::route::parse_bonus(s.bonus);
                                 (ch.fame as f64 * pct / 100.0).round() as i64 + flat
@@ -311,8 +315,8 @@ impl FameBonusesView {
                         ui.allocate_exact_size(vec2(w, (y + 40.0).max(famous_bottom) - top.y), Sense::hover());
                         return;
                     };
-                    let counts_owned = fame_bonus::counts(app, ch);
                     let counts = counts_owned.as_ref();
+                    let Some(prep) = prep.as_ref() else { return };
                     if counts.is_none() {
                         jtext::draw(
                             &painter,
@@ -328,7 +332,9 @@ impl FameBonusesView {
                     // the bonus bringing the most fame of those not done (the tours point at it)
                     let best = SETS
                         .iter()
-                        .filter(|s| !fame_bonus::left(s, counts).is_empty())
+                        .enumerate()
+                        .filter(|(i, _)| !prep.left_empty[*i])
+                        .map(|(_, s)| s)
                         .max_by_key(|s| {
                             let (pct, flat) = crate::route::parse_bonus(s.bonus);
                             (ch.fame as f64 * pct / 100.0).round() as i64 + flat
@@ -340,16 +346,8 @@ impl FameBonusesView {
                     let left = right_x + ((w - grid_w) / 2.0).max(0.0);
                     // all the bonuses, the furthest along first: those whose dungeons left you have all completed
                     // before, then under a line those with a dungeon you never completed
-                    let share_of = |s: &Set| {
-                        let (done, counted, unknown) = fame_bonus::progress(s, counts);
-                        let all = counted + unknown;
-                        if all == 0 { 0.0 } else { done as f32 / all as f32 }
-                    };
-                    let reachable = |s: &Set| fame_bonus::left(s, counts).iter().all(|d| app.playbag.completed(d));
-                    let mut easy: Vec<&'static Set> = SETS.iter().filter(|s| reachable(s)).collect();
-                    let mut hard: Vec<&'static Set> = SETS.iter().filter(|s| !reachable(s)).collect();
-                    easy.sort_by(|a, b| share_of(b).total_cmp(&share_of(a)));
-                    hard.sort_by(|a, b| share_of(b).total_cmp(&share_of(a)));
+                    let easy: Vec<&'static Set> = prep.easy.iter().map(|i| &SETS[*i]).collect();
+                    let hard: Vec<&'static Set> = prep.hard.iter().map(|i| &SETS[*i]).collect();
                     for (gi, group) in [easy, hard].into_iter().enumerate() {
                         if gi == 1 && !group.is_empty() {
                             let hf = crate::theme::head(17.0);
@@ -384,7 +382,8 @@ impl FameBonusesView {
                                 crate::guide::mark(ui, "fame.best", r);
                                 crate::guide::mark(ui, "fame.best.track", track_rect(r));
                             }
-                            match cell(ui, &p, r, set, counts, is_tracked, *open == Some(set.name)) {
+                            let prog = SETS.iter().position(|x| x.name == set.name).map_or((0, 0, 0), |k| prep.progress[k]);
+                            match cell(ui, &p, r, set, prog, is_tracked, *open == Some(set.name)) {
                                 CellClick::Open => *open = if *open == Some(set.name) { None } else { Some(set.name) },
                                 CellClick::Track => {
                                     asks.push(crate::window::Ask::Set(fame_bonus::KEY.into(), fame_bonus::toggled(&track_value, set.name)))
@@ -428,6 +427,46 @@ impl FameBonusesView {
     }
 }
 
+/// What each bonus stands at for a character, by its place in SETS: whether none of its dungeons is left, its
+/// progress (done, counted, not counted); and the order the cells go in: those you can finish with dungeons you
+/// completed before, then the rest, each the furthest along first.
+struct Prepared {
+    left_empty: Vec<bool>,
+    progress: Vec<(usize, usize, usize)>,
+    easy: Vec<usize>,
+    hard: Vec<usize>,
+}
+
+/// [`Prepared`] worked out once for the character's counts and the dungeons ever completed (every frame was too slow:
+/// an unfolding bar stuttered).
+fn prepared(ui: &Ui, app: &App, ch: &Char, counts: Option<&std::collections::BTreeMap<String, i32>>) -> std::sync::Arc<Prepared> {
+    let key = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        ch.char_id.hash(&mut h);
+        counts.hash(&mut h);
+        app.playbag.completed_count().hash(&mut h);
+        h.finish()
+    };
+    let id = egui::Id::unique("fame-bonus-prepared").with(key);
+    if let Some(p) = ui.data(|d| d.get_temp::<std::sync::Arc<Prepared>>(id)) {
+        return p;
+    }
+    let lefts: Vec<Vec<String>> = SETS.iter().map(|s| fame_bonus::left(s, counts)).collect();
+    let progress: Vec<(usize, usize, usize)> = SETS.iter().map(|s| fame_bonus::progress(s, counts)).collect();
+    let share = |k: usize| {
+        let (done, counted, unknown) = progress[k];
+        let all = counted + unknown;
+        if all == 0 { 0.0 } else { done as f32 / all as f32 }
+    };
+    let (mut easy, mut hard): (Vec<usize>, Vec<usize>) = (0..SETS.len()).partition(|k| lefts[*k].iter().all(|d| app.playbag.completed(d)));
+    easy.sort_by(|a, b| share(*b).total_cmp(&share(*a)));
+    hard.sort_by(|a, b| share(*b).total_cmp(&share(*a)));
+    let p = std::sync::Arc::new(Prepared { left_empty: lefts.iter().map(Vec::is_empty).collect(), progress, easy, hard });
+    ui.data_mut(|d| d.insert_temp(id, p.clone()));
+    p
+}
+
 enum CellClick {
     None,
     Open,
@@ -441,13 +480,13 @@ fn cell(
     p: &Palette,
     r: Rect,
     set: &Set,
-    counts: Option<&std::collections::BTreeMap<String, i32>>,
+    progress: (usize, usize, usize),
     tracked: bool,
     open: bool,
 ) -> CellClick {
     let painter = ui.painter();
     // of all its dungeons (one the game does not count is done once the app saw you clear it)
-    let (done, counted, unknown) = fame_bonus::progress(set, counts);
+    let (done, counted, unknown) = progress;
     let all = counted + unknown;
     let share = if all == 0 { 0.0 } else { done as f32 / all as f32 };
     let complete = all > 0 && done == all;
