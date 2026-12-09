@@ -196,9 +196,10 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
         Some((d, n)) => (d.to_string(), format!("{} there, more than anywhere", plural(n, "death", "deaths"))),
         None => ("-".to_string(), "no deaths seen".to_string()),
     };
-    let (best, best_sub) = match bag.best_dungeon(&data.difficulty) {
-        Some((d, h)) => (d.to_string(), format!("{h:.1} hits a run, the fewest at your level")),
-        None => ("-".to_string(), "complete a dungeon 3 times".to_string()),
+    let verdict = skill_verdict(app, &windows(ui, app));
+    let (best, best_sub) = match &verdict {
+        Some(v) => (v.0.clone(), v.1.clone()),
+        None => ("-".to_string(), "play 200 dungeons to compare two hundreds".to_string()),
     };
     // the tiles' icons: a dungeon as hard as your average, the fame icon, a gravestone; the best dungeon none yet
     let avg_icon = average_portals(bag, &data.difficulty, |d| crate::fame_bonuses::portal_id(data, d).is_some())
@@ -208,13 +209,11 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
         .map_or(TileIcon::None, |(t, k)| TileIcon::Picture(t, k));
     // the game's own fame icon
     let fame = icons.sprite(ui.ctx(), "lofiObj3", FAME_SPRITE, TILE_ICON as u32).map_or(TileIcon::None, |t| TileIcon::Picture(t, 1.0));
-    // the game's arrows: up when your performance got better over the last hundred, down when worse
-    let scores = window_scores(app, &windows(ui, app));
-    let arrow = match scores.len() {
-        0 | 1 => TileIcon::None,
-        n => {
-            // over the last four bars (four hundred dungeons): the latest against the one four steps back
-            let up = scores[n - 1].0 >= scores[n.saturating_sub(5)].0;
+    // the game's arrows, as the verdict goes: up when the bigger change from the hundred before was a gain
+    let arrow = match &verdict {
+        None => TileIcon::None,
+        Some(v) => {
+            let up = v.2;
             // up in the fame contribution's green, down in the charts' red
             let c = if up { fixed::GREEN } else { crate::damage_graph::BAR };
             icons
@@ -1572,6 +1571,43 @@ fn cluster_tip(
         }
     });
     let _ = bar;
+}
+
+/// A hundred's damage dealt (% of the boss's life, a fight's average) and shots dodged (%), each when known.
+fn window_skills(baseline: f64, w: &lg_app::playbag::Window) -> (Option<f64>, Option<f64>) {
+    let (dealt, fights, hits, ms) = w.rows.iter().fold((0.0, 0u32, 0u32, 0i64), |a, r| (a.0 + r.dealt, a.1 + r.fights, a.2 + r.hits, a.3 + r.hit_ms));
+    ((fights > 0).then(|| dealt / f64::from(fights)), (ms > 0).then(|| dodged_of(baseline, hits, ms)))
+}
+
+/// The Dungeon Performance tile's verdict: the latest hundred's damage dealt and shots dodged against the hundred
+/// before; the one that changed more (by its size) is named, strong when it went up, weak when down, the words taking
+/// turns from hundred to hundred. (headline, the changes said, up).
+fn skill_verdict(app: &App, all: &[lg_app::playbag::Window]) -> Option<(String, String, bool)> {
+    let [.., before, now] = all else { return None };
+    let baseline = app.server.guild_settings.baseline_hpm;
+    let ((d0, s0), (d1, s1)) = (window_skills(baseline, before), window_skills(baseline, now));
+    let dealt = d0.zip(d1).map(|(a, b)| b - a);
+    let dodged = s0.zip(s1).map(|(a, b)| b - a);
+    let (change, damage) = match (dealt, dodged) {
+        (Some(a), Some(b)) => if a.abs() >= b.abs() { (a, true) } else { (b, false) },
+        (Some(a), None) => (a, true),
+        (None, Some(b)) => (b, false),
+        (None, None) => return None,
+    };
+    const STRONG: [&str; 4] = ["Strong", "Sharp", "Rising", "Solid"];
+    const WEAK: [&str; 4] = ["Weak", "Shaky", "Slipping", "Rusty"];
+    const DAMAGE: [&str; 4] = ["Damaging Skills", "Damage Output", "Hitting Power", "Damage Dealing"];
+    const DODGE: [&str; 4] = ["Dodging Skills", "Evasion", "Footwork", "Dodging"];
+    let k = now.index;
+    let up = change >= 0.0;
+    let head = format!(
+        "{} {}",
+        if up { STRONG[k % 4] } else { WEAK[k % 4] },
+        if damage { DAMAGE[(k / 4) % 4] } else { DODGE[(k / 4) % 4] }
+    );
+    let signed = |x: Option<f64>| x.map_or("-".to_string(), |v| format!("{}{:.1}%", if v >= 0.0 { "+" } else { "-" }, v.abs()));
+    let sub = format!("damage dealt {}, shots dodged {} against the 100 dungeons before", signed(dealt), signed(dodged));
+    Some((head, sub, up))
 }
 
 /// The shots you dodged (%) with `hits` taken in `ms`, as Battles counts it against the guild's baseline.
