@@ -4,9 +4,10 @@
 //! dungeon in a row (other dungeons in between don't break the row) with the same modifiers are a potential dupe;
 //! three or more in a row, a dupe.
 //!
-//! Cheaters: the god mode rule of the damage table (real damage dealt, 2 % or more of a boss fight of 10 s or longer,
-//! but under 100 taken). One fight proves little, so a player is a potential cheater once it held in three of the
-//! dungeons they were seen in. A cheater: no damage taken at all in five sniffed dungeons in a row (of those they
+//! Cheaters: the god mode rule of the damage table, over a whole dungeon: real damage dealt (2 % or more of one of its
+//! boss fights of 10 s or longer), but over all of those fights together under 100 taken in 3 hits or fewer (a
+//! dungeon with a fight whose hits were not kept proves nothing). One dungeon proves little, so a player is a
+//! potential cheater once it held in three of the dungeons they were seen in. A cheater: no damage taken at all in five sniffed dungeons in a row (of those they
 //! dealt damage in); a dungeon in between where they took any breaks the row.
 
 use crate::dps_history::{Boss, PlayerRow, Run};
@@ -87,12 +88,18 @@ const MAX_HITS: i32 = 3;
 /// How many sniffed dungeons in a row without a hit taken make a cheater.
 const SURE_ROW: usize = 5;
 
-/// The damage table's god mode rule: real damage dealt (2 % or more of a fight of 10 s or longer) but under 100
-/// taken in 3 hits or fewer (runs saved before the hits were kept: under 100 taken alone). Never you.
-pub fn god_mode(b: &Boss, p: &PlayerRow) -> bool {
+/// Whether a player dealt real damage in a fight: 2 % or more of a boss fight of 10 s or longer. Never you.
+fn dealt_real_damage(b: &Boss, p: &PlayerRow) -> bool {
     let total: i64 = b.players.iter().map(|x| i64::from(x.damage)).sum();
     let share = if total == 0 { 0.0 } else { 100.0 * f64::from(p.damage) / total as f64 };
-    !p.me && b.fight_ms >= 10_000 && share >= 2.0 && (0..100).contains(&p.taken) && p.hits.is_none_or(|h| h <= MAX_HITS)
+    !p.me && b.fight_ms >= 10_000 && share >= 2.0
+}
+
+/// The god mode rule over a dungeon's boss fights of 10 s or longer, given what the player did in all of them
+/// together: real damage dealt in one, but under 100 taken in 3 hits or fewer (`hits` None: a fight's hits were not
+/// kept, which proves nothing).
+fn god_mode(dealt_real: bool, taken: i64, hits: Option<i64>) -> bool {
+    dealt_real && (0..100).contains(&taken) && hits.is_some_and(|h| h <= i64::from(MAX_HITS))
 }
 
 /// A player as the records judge them: their level, the start of the last run a rule held in, their name as last
@@ -114,9 +121,13 @@ pub fn cheaters(runs: &[Run]) -> HashMap<String, Suspect> {
     struct Seen {
         start: i64,
         name: String,
-        god: bool,
+        /// Real damage dealt in one of the fights.
+        real: bool,
         taken: i64,
+        /// The hits over the fights; None once one fight's were not kept.
+        hits: Option<i64>,
         dealt: i64,
+        god: bool,
     }
     let mut seen: HashMap<String, Vec<Seen>> = HashMap::new();
     for r in sorted {
@@ -127,16 +138,21 @@ pub fn cheaters(runs: &[Run]) -> HashMap<String, Suspect> {
                 let s = here.entry(p.name.to_lowercase()).or_insert(Seen {
                     start: r.start,
                     name: p.name.clone(),
-                    god: false,
+                    real: false,
                     taken: 0,
+                    hits: Some(0),
                     dealt: 0,
+                    god: false,
                 });
-                s.god |= god_mode(b, p);
+                s.real |= dealt_real_damage(b, p);
                 s.taken += i64::from(p.taken.max(0));
+                s.hits = s.hits.zip(p.hits).map(|(a, h)| a + i64::from(h.max(0)));
                 s.dealt += i64::from(p.damage);
             }
         }
-        for (name, s) in here {
+        for (name, mut s) in here {
+            // judged over the whole dungeon: a boss where they were left alone does not outweigh one that hit them
+            s.god = god_mode(s.real, s.taken, s.hits);
             seen.entry(name).or_default().push(s);
         }
     }
@@ -220,12 +236,13 @@ mod tests {
     }
 
     fn run(start: i64, taken: i32) -> Run {
-        let p = |name: &str, damage, taken, me| PlayerRow {
+        let p = |name: &str, damage, taken: i32, me| PlayerRow {
             name: name.into(),
             class_type: 0,
             damage,
             taken,
-            hits: None,
+            // a hit for every 30 taken (at least one when any)
+            hits: Some(if taken > 0 { (taken / 30).max(1) } else { 0 }),
             died: false,
             me,
             guild: None,
@@ -271,15 +288,25 @@ mod tests {
     }
 
     #[test]
-    fn god_mode_needs_three_hits_or_fewer() {
-        let with_hits = |hits: Option<i32>| {
-            let mut r = run(0, 50);
+    fn god_mode_needs_three_hits_or_fewer_over_the_whole_dungeon() {
+        let level = |runs: &[Run]| cheaters(runs).get("sus").map(|s| s.level);
+        let with = |start: i64, hits: Option<i32>| {
+            let mut r = run(start, 50);
             r.bosses[0].players[1].hits = hits;
             r
         };
-        let b = |r: &Run| god_mode(&r.bosses[0], &r.bosses[0].players[1]);
-        assert!(b(&with_hits(Some(3))));
-        assert!(!b(&with_hits(Some(4))), "under 100 taken, but hit 4 times");
-        assert!(b(&with_hits(None)), "runs saved before the hits were kept: the damage alone");
+        assert_eq!(level(&[with(0, Some(3)), with(1, Some(3)), with(2, Some(3))]), Some(Level::Potential));
+        assert_eq!(level(&[with(0, Some(4)), with(1, Some(4)), with(2, Some(4))]), None, "under 100 taken, but hit 4 times");
+        assert_eq!(level(&[with(0, None), with(1, None), with(2, None)]), None, "hits not kept: proves nothing");
+        // a boss that left them alone and one that hit them: the dungeon as a whole does not hold
+        let two = |start: i64| {
+            let mut r = run(start, 0);
+            let mut second = r.bosses[0].clone();
+            second.players[1].taken = 140;
+            second.players[1].hits = Some(18);
+            r.bosses.push(second);
+            r
+        };
+        assert_eq!(level(&[two(0), two(1), two(2)]), None);
     }
 }
