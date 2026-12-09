@@ -852,6 +852,11 @@ pub fn completed(v: &Visit, history: &crate::dps_history::DpsHistory, data: &lg_
         if has("ALIEN_MIDBOSS") && !has("ALIEN_BOSS") {
             return Some(false);
         }
+        // the Shatters: the Bridge Sentinel and the Twilight Archmage are only its minibosses; without the Forgotten
+        // King (its one BOSS) the run is only partly done
+        if has("SHATTERS") && !has("BOSS") {
+            return Some(false);
+        }
     }
     let Some(main) = run.and_then(|r| r.main_boss()) else {
         return if v.run_start == 0 { Some(false) } else { None };
