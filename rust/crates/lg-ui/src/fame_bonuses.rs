@@ -251,6 +251,35 @@ impl FameBonusesView {
                             x += CARD;
                         }
                     }
+                    // at the right: the fame the bonuses done add to the character's, and that on top in percent
+                    if let Some(ch) = ch {
+                        let counts = fame_bonus::counts(app, ch);
+                        let added: i64 = SETS
+                            .iter()
+                            .filter(|s| fame_bonus::left(s, counts.as_ref()).is_empty())
+                            .map(|s| {
+                                let (pct, flat) = crate::route::parse_bonus(s.bonus);
+                                (ch.fame as f64 * pct / 100.0).round() as i64 + flat
+                            })
+                            .sum();
+                        let share = if ch.fame > 0 { added as f64 * 100.0 / ch.fame as f64 } else { 0.0 };
+                        let big = format!("+{} fame", crate::profile::num(added));
+                        let small = format!("+{share:.1}% on top of {}", crate::profile::num(ch.fame));
+                        let (bf, sf) = (crate::theme::head(26.0), text(14.0));
+                        let right = top.x + w - 12.0;
+                        let tw = jtext::width(&painter, &big, &bf).max(jtext::width(&painter, &small, &sf));
+                        if right - tw > x + 24.0 {
+                            let cy = y + CARD / 2.0;
+                            jtext::draw(&painter, pos2(right, cy + 2.0), Align2::RIGHT_BOTTOM, &big, &bf, if added > 0 { fixed::GREEN } else { fixed::MUTED });
+                            jtext::draw(&painter, pos2(right, cy + 6.0), Align2::RIGHT_TOP, &small, &sf, p.ink_soft);
+                            ui.interact(
+                                Rect::from_min_max(pos2(right - tw, cy - 30.0), pos2(right, cy + 26.0)),
+                                ui.scope_id().with("fame-added"),
+                                Sense::hover(),
+                            )
+                            .on_hover_text("What the fame bonuses this character has done add to its fame when it dies, and that as a share of its fame now");
+                        }
+                    }
                     y += CARD + 4.0 + jtext::height(&painter, &text(14.0)) + 12.0;
                     painter.rect_filled(Rect::from_min_size(pos2(top.x, y), vec2(w, 2.0)), 0.0, p.gold.gamma_multiply(0.85));
                     y += 2.0 + 16.0;
