@@ -13,7 +13,6 @@ use lg_protocol::packets::data::WorldPos;
 use lg_world::fight::Fight;
 use lg_world::{Map, stats};
 
-const MAX_VISITS: usize = 500;
 /// A run's start may be a little before the visit's.
 const LINK_SLACK_MS: i64 = 60_000;
 const HITS_INTERVAL_MS: i64 = 1000;
@@ -490,7 +489,6 @@ impl DungeonVisits {
             left.run_start = run.start;
         }
         self.visits.insert(0, left);
-        self.visits.truncate(MAX_VISITS);
         self.dirty = true;
     }
 
@@ -779,7 +777,6 @@ impl DungeonVisits {
         changed |= self.without_copies();
         if changed {
             self.visits.sort_by_key(|v| std::cmp::Reverse(v.start));
-            self.visits.truncate(MAX_VISITS);
             self.dirty = true;
         }
         Ok(changed)

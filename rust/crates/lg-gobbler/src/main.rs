@@ -140,6 +140,18 @@ fn main() -> ExitCode {
     if first && o.java.as_deref().is_some_and(lg_app::files::holds_data) {
         lg_app::applog::line("app", &format!("took the Java app's records over into {}", own.display()));
     }
+    // once: the battles an earlier version dropped (it kept only the newest ones) back from the Java app's folder
+    let mut props = lg_app::properties::Properties::load(&own);
+    if props.get(OLDER_BATTLES).is_none() {
+        if let Some(j) = o.java.clone().or_else(|| java_folder(&own)).filter(|j| lg_app::files::holds_data(j))
+            && app.take_older_battles(&j)
+        {
+            lg_app::applog::line("app", "took the older battles back from the Java app's records");
+        }
+        if let Err(e) = props.set(OLDER_BATTLES, "done", now_ms(), &app.zone) {
+            lg_app::applog::err(&format!("cannot save the settings: {e}"));
+        }
+    }
     lg_app::applog::line("app", &format!("your records: {}", own.display()));
     app.chat.load_blocked(&own); // the chat's spam phrases kept next to the records
     if !o.offline {
@@ -209,6 +221,8 @@ fn main() -> ExitCode {
 /// and without own game data, the Java app's.
 /// The setting marking that the first start's greeting offered the Java app's folder ("pending" once taken).
 pub const JAVA_OFFER: &str = "javaOffer";
+/// Set once the older battles were taken back from the Java app's records (see `App::take_older_battles`).
+const OLDER_BATTLES: &str = "olderBattlesTaken";
 
 /// Where the Java app keeps its records by default, unless that is this app's own folder: on Windows
 /// %APPDATA%\LootGobbler, on Linux ~/.local/share/LootGobbler (its rpm's; the portable folders are unknown).

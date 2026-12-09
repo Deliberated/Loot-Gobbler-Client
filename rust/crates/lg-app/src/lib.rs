@@ -172,6 +172,32 @@ impl App {
         App::importing(world, now, None)
     }
 
+    /// The runs and dungeons the Java app kept from before the oldest ones here (this app once kept only its newest
+    /// 300 runs and 500 dungeons, dropping older ones): taken in from the Java app's folder, read only. True if any.
+    pub fn take_older_battles(&mut self, java_data: &std::path::Path) -> bool {
+        let oldest_run = self.dps_history.runs.iter().map(|r| r.start).min().unwrap_or(i64::MAX);
+        let runs: Vec<_> = dps_history::DpsHistory::import(java_data).runs.into_iter().filter(|r| r.start < oldest_run).collect();
+        let took_runs = !runs.is_empty();
+        if took_runs {
+            self.dps_history.runs.extend(runs);
+            self.dps_history.runs.sort_by_key(|r| std::cmp::Reverse(r.start));
+            self.dps_history.dirty = true;
+        }
+        let oldest_visit = self.dungeon_visits.visits.iter().map(|v| v.start).min().unwrap_or(i64::MAX);
+        let visits: Vec<_> = dungeon_visits::DungeonVisits::import(java_data, &self.dps_history, &self.exalts)
+            .visits
+            .into_iter()
+            .filter(|v| v.start < oldest_visit)
+            .collect();
+        let took_visits = !visits.is_empty();
+        if took_visits {
+            self.dungeon_visits.visits.extend(visits);
+            self.dungeon_visits.visits.sort_by_key(|v| std::cmp::Reverse(v.start));
+            self.dungeon_visits.dirty = true;
+        }
+        took_runs || took_visits
+    }
+
     /// The same, taking over what the Java app kept in its folder (only read, never changed): so far the exalts,
     /// the amulet saves, the pets and the friends.
     pub fn importing(world: World, now: i64, java_data: Option<&std::path::Path>) -> App {

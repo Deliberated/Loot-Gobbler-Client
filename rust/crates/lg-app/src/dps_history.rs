@@ -5,7 +5,6 @@ use lg_world::fight::Fight;
 use lg_world::{Entity, Map, stats};
 use std::collections::HashMap;
 
-const MAX_RUNS: usize = 300;
 const LIVE_INTERVAL_MS: i64 = 1000;
 const GUILD_HALL: &str = "{s.guildhall}";
 /// The guild hall's weapon rack: the icon of shooting range results.
@@ -299,7 +298,7 @@ impl DpsHistory {
     }
 
     /// Java `mergeSync`: another PC's runs taken in (repaired first, so a broken run matches its repaired copy here);
-    /// a run removed there is removed here too. Newest first, at most `MAX_RUNS`. True if anything changed.
+    /// a run removed there is removed here too. Newest first, all kept. True if anything changed.
     pub fn merge_sync(&mut self, remote: &lg_world::json::Json) -> Result<bool, crate::java::Thrown> {
         let theirs = crate::gson::root_list(&remote.write(), read_run)?;
         let mut changed = false;
@@ -327,7 +326,6 @@ impl DpsHistory {
         changed |= self.without_copies();
         if changed {
             self.runs.sort_by_key(|r| std::cmp::Reverse(r.start));
-            self.runs.truncate(MAX_RUNS);
             self.dirty = true;
         }
         Ok(changed)
@@ -377,7 +375,6 @@ impl DpsHistory {
         if let Some(r) = run {
             self.soon |= !r.guild_hall; // the guild's quest map may move on
             self.runs.insert(0, r);
-            self.runs.truncate(MAX_RUNS);
             self.dirty = true;
         }
     }
