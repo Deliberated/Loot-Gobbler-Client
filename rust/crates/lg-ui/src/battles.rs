@@ -243,7 +243,17 @@ impl BattlesView {
         if let Some(n) = now.filter(|n| now_its(n)) {
             all.push(n);
         }
-        let sums = self.day_sums(app, &all);
+        // the days' sums: worked out again at most once a second, or when the dungeons shown change
+        let stamp = (all.len(), all.first().map_or(0, |v| v.start), focus, c.now / 1000);
+        let sums_id = egui::Id::unique("battles-day-sums");
+        let sums = match ui.ctx().data(|d| d.get_temp::<(SumsStamp, std::sync::Arc<HashMap<String, DaySum>>)>(sums_id)) {
+            Some((s, sums)) if s == stamp => sums,
+            _ => {
+                let sums = std::sync::Arc::new(self.day_sums(app, &all));
+                ui.ctx().data_mut(|d| d.insert_temp(sums_id, (stamp, sums.clone())));
+                sums
+            }
+        };
         let shown = now
             .filter(|n| n.start == self.selected)
             .or_else(|| visits.iter().copied().find(|v| v.start == self.selected))
@@ -361,15 +371,18 @@ impl BattlesView {
                             continue;
                         }
                         let tr = Rect::from_min_size(pos2(x + col as f32 * (tw + GAP), y), vec2(tw, th));
-                        if tile(ui, &p, icons, app, v, current, shown == Some(v.start), tr) {
-                            picked = Some(v.start);
-                        }
-                        if !(if current { now_its(v) } else { its(v) }) {
-                            painter.rect_filled(tr, 0.0, Color32::from_black_alpha(150));
-                        }
-                        // "Show dupes" on: the visits that don't look duped greyed out
-                        if self.show_dupes && !current && !dupes.contains_key(&v.start) {
-                            painter.rect_filled(tr, 0.0, Color32::from_black_alpha(150));
+                        // only the tiles in sight are drawn (hundreds of them took a frame 100 ms and more)
+                        if ui.clip_rect().intersects(tr) {
+                            if tile(ui, &p, icons, app, v, current, shown == Some(v.start), tr) {
+                                picked = Some(v.start);
+                            }
+                            if !(if current { now_its(v) } else { its(v) }) {
+                                painter.rect_filled(tr, 0.0, Color32::from_black_alpha(150));
+                            }
+                            // "Show dupes" on: the visits that don't look duped greyed out
+                            if self.show_dupes && !current && !dupes.contains_key(&v.start) {
+                                painter.rect_filled(tr, 0.0, Color32::from_black_alpha(150));
+                            }
                         }
                         if reveal && shown == Some(v.start) {
                             ui.scroll_to_rect(tr, Some(egui::Align::Center));
@@ -565,8 +578,9 @@ fn tile(
     }
     let f = text(18.0);
     // the potions in one row: one of a stat as its picture, more as "3x <picture>"; the amulet after them
-    let amulet_room = if v.amulet_saves.is_empty() { 0.0 } else { 70.0 };
-    let limit = r.right() - 12.0 - amulet_room;
+    // the amulet in a column of its own (as in the Java app): after the room four potions or two "99x <potion>" take
+    let amulet_x = mx + (4.0 * POTION + 3.0 * 6.0).max(2.0 * (jtext::width(painter, "99x", &f) + 3.0 + POTION) + 12.0) + 10.0;
+    let limit = if v.amulet_saves.is_empty() { r.right() - 12.0 } else { amulet_x - 8.0 };
     let mut px = mx;
     for (k, (stat, count)) in per_stat.iter().enumerate() {
         let label = (*count > 1).then(|| format!("{count}x"));
@@ -602,7 +616,7 @@ fn tile(
         widgets::tip(ui, Rect::from_min_max(pos2(mx, py), pos2(px, py + POTION)), ("potions", v.start), &tip);
     }
     if !v.amulet_saves.is_empty() {
-        let mut ax = if per_stat.is_empty() { mx } else { px + 14.0 };
+        let mut ax = amulet_x;
         let saves = v.amulet_saves.len();
         if saves > 1 {
             let t = jtext::draw(painter, pos2(ax, py + POTION / 2.0), Align2::LEFT_CENTER, &format!("{saves}x"), &f, p.ink);
@@ -1261,6 +1275,9 @@ fn detail(ui: &mut Ui, c: &mut Ctx, v: &Visit, current: bool, side: Rect) -> Opt
     c.asks.extend(c_asks.take());
     asked.take()
 }
+
+/// What the days' sums were worked out for: the dungeons shown (how many, the newest), whose, and the second.
+type SumsStamp = (usize, i64, Option<i32>, i64);
 
 /// The drops you got in a visit (and in the minute after it, as a bag picked up on the way out), oldest first.
 fn visit_drops<'a>(app: &'a lg_app::App, v: &Visit, current: bool) -> Vec<(i32, &'a lg_app::collection::Find)> {
