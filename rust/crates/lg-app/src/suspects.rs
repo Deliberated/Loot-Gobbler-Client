@@ -81,15 +81,18 @@ pub fn dupe_on_entry(visits: &[Visit], entered: &Visit) -> Option<DupeOnEntry> {
     (alike > 0).then_some(DupeOnEntry { in_a_row: alike + 1, done: before.len() })
 }
 
+/// The god mode rule holds for players hit at most this many times in a fight.
+const MAX_HITS: i32 = 3;
+
 /// How many sniffed dungeons in a row without a hit taken make a cheater.
 const SURE_ROW: usize = 5;
 
 /// The damage table's god mode rule: real damage dealt (2 % or more of a fight of 10 s or longer) but under 100
-/// taken. Never you.
+/// taken in 3 hits or fewer (runs saved before the hits were kept: under 100 taken alone). Never you.
 pub fn god_mode(b: &Boss, p: &PlayerRow) -> bool {
     let total: i64 = b.players.iter().map(|x| i64::from(x.damage)).sum();
     let share = if total == 0 { 0.0 } else { 100.0 * f64::from(p.damage) / total as f64 };
-    !p.me && b.fight_ms >= 10_000 && share >= 2.0 && (0..100).contains(&p.taken)
+    !p.me && b.fight_ms >= 10_000 && share >= 2.0 && (0..100).contains(&p.taken) && p.hits.is_none_or(|h| h <= MAX_HITS)
 }
 
 /// A player as the records judge them: their level, the start of the last run a rule held in, their name as last
@@ -222,6 +225,7 @@ mod tests {
             class_type: 0,
             damage,
             taken,
+            hits: None,
             died: false,
             me,
             guild: None,
@@ -264,5 +268,18 @@ mod tests {
         assert_eq!(level(&of(&[0, 0, 400, 0, 0, 0, 0, 400])), Some(Level::Potential));
         assert_eq!(level(&of(&[400, 0, 0, 0, 0, 0, 400])), Some(Level::Sure));
         assert!(!cheaters(&of(&[0, 0, 0, 0, 0])).contains_key("me"));
+    }
+
+    #[test]
+    fn god_mode_needs_three_hits_or_fewer() {
+        let with_hits = |hits: Option<i32>| {
+            let mut r = run(0, 50);
+            r.bosses[0].players[1].hits = hits;
+            r
+        };
+        let b = |r: &Run| god_mode(&r.bosses[0], &r.bosses[0].players[1]);
+        assert!(b(&with_hits(Some(3))));
+        assert!(!b(&with_hits(Some(4))), "under 100 taken, but hit 4 times");
+        assert!(b(&with_hits(None)), "runs saved before the hits were kept: the damage alone");
     }
 }

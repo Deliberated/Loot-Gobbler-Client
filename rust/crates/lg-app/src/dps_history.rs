@@ -21,6 +21,8 @@ pub struct PlayerRow {
     pub class_type: i32,
     pub damage: i32,
     pub taken: i32,
+    /// How many times they were hit in the fight; None in runs saved before it was kept.
+    pub hits: Option<i32>,
     pub died: bool,
     pub me: bool,
     /// Their guild in this run ("" none); None in runs saved before it was kept.
@@ -87,6 +89,7 @@ impl Run {
                     Some(x) => {
                         x.damage = x.damage.saturating_add(p.damage);
                         x.taken = if x.taken < 0 || p.taken < 0 { x.taken.max(p.taken) } else { x.taken.saturating_add(p.taken) };
+                        x.hits = x.hits.zip(p.hits).map(|(a, b)| a.saturating_add(b));
                         x.died |= p.died;
                     }
                     None => o.players.push(p.clone()),
@@ -232,6 +235,7 @@ fn read_run(v: &lg_world::json::Json) -> Result<Run, crate::java::Thrown> {
             if let Some(n) = gson::string(p.get("name"))? {
                 y.name = n.unwrap_or_default();
             }
+            y.hits = gson::int(p.get("hits"))?;
             for (f, k) in [
                 (&mut y.class_type, "classType"),
                 (&mut y.damage, "damage"),
@@ -425,7 +429,9 @@ impl DpsHistory {
                     PlayerRow { name: f.name(o).ok()?.unwrap_or_else(|| "?".into()), class_type: o.object_type, ..Default::default() };
                 self.look(f.data, &mut p, o);
                 p.damage = d.damage;
-                p.taken = Fight::damage_taken(o, Some(e)).0;
+                let (taken, hits) = Fight::damage_taken(o, Some(e));
+                p.taken = taken;
+                p.hits = Some(hits);
                 p.died = dead.contains(&p.name.as_str());
                 p.me = o.is_user;
                 p.guild = Some(o.text(stats::GUILD_NAME).unwrap_or("").to_string());

@@ -324,6 +324,7 @@ pub(crate) fn runs(h: &crate::dps_history::DpsHistory) -> String {
                     .int("classType", p.class_type)
                     .int("damage", p.damage)
                     .int("taken", p.taken)
+                    .raw("hits", p.hits.map(|h| h.to_string()))
                     .bool("died", p.died)
                     .bool("me", p.me)
                     .opt_str("guild", p.guild.as_deref())
