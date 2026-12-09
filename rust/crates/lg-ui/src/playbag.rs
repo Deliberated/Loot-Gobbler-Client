@@ -18,8 +18,6 @@ const HARDEST: usize = 6;
 const RADAR_H: f32 = 340.0;
 const TREEMAP_H: f32 = 300.0;
 const GAP: f32 = 16.0;
-/// What the average's tile says while its bar is open: how the points come about.
-const AVERAGE_MORE: &str = "The Gobbler looks at your previous dungeons and for every 100 dungeons, a new score is calculated.";
 /// Where the headline bar keeps which tile is open.
 const BAR_ID: &str = "playbag-headline-bar";
 
@@ -226,15 +224,8 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
     };
     let grave = crate::battles::grave_icon(ui.ctx()).map_or(TileIcon::None, |t| TileIcon::Picture(t, 1.0));
     let (row_top, row_w) = (ui.cursor().min, ui.available_width());
-    let open = ui.ctx().animate_bool_with_time(
-        egui::Id::unique(BAR_ID).with("more"),
-        open_tile(ui, props) == 0,
-        0.22,
-    );
     let tiles: Vec<widgets::Card<'_, ()>> = vec![
-        // how the points come about: its room always kept (the tiles never change size), the words showing while
-        // the bar is open
-        Box::new(|ui: &mut Ui, _: &mut ()| head_tile(ui, p, 0, "Average dungeon difficulty", &avg, &avg_sub, avg_icon.clone(), Some((AVERAGE_MORE, open)))),
+        Box::new(|ui: &mut Ui, _: &mut ()| head_tile(ui, p, 0, "Average dungeon difficulty", &avg, &avg_sub, avg_icon.clone(), None)),
         Box::new(|ui: &mut Ui, _: &mut ()| head_tile(ui, p, 1, "Dungeon Performance", &best, &best_sub, arrow.clone(), None)),
         Box::new(|ui: &mut Ui, _: &mut ()| head_tile(ui, p, 2, "Fame historian", &potential, &potential_sub, fame.clone(), None)),
         Box::new(|ui: &mut Ui, _: &mut ()| head_tile(ui, p, 3, "Most common death dungeon", &death, &death_sub, grave.clone(), None)),
@@ -1604,7 +1595,7 @@ fn distance(dealt: Option<f64>, dodged: Option<f64>) -> f64 {
 
 /// The ten dungeons furthest from a perfect run over `span` (the hundreds summed): a diverging bar each, the portal
 /// in the middle, the damage dealt to the left and the shots dodged to the right, both against 100%; the bars as
-/// tall as their rows, so they touch, and only the coloured part drawn.
+/// 24 px tall with rounded corners, and only the coloured part drawn.
 fn attention_bars(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, span: &[lg_app::playbag::Window]) {
     heading(ui, p, "Dungeons that need your attention");
     ui.add_space(4.0);
@@ -1653,7 +1644,8 @@ fn attention_bars(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons:
     for (i, (name, dealt, dodged, _)) in rows.iter().enumerate() {
         let (r, resp) = ui.allocate_exact_size(vec2(w, ICON + 6.0), Sense::hover());
         let cy = r.center().y;
-        let (top, bottom) = (r.top(), r.bottom());
+        // bars 24 px tall (between the thin 12 and the full row), rounded
+        let (top, bottom) = (cy - 12.0, cy + 12.0);
         let slot = egui::Rect::from_center_size(pos2(mid, cy), vec2(ICON, ICON));
         match crate::fame_bonuses::portal_id(data, name).and_then(|id| icons.portal(ui.ctx(), data, id, ICON)) {
             Some((t, k)) => {
@@ -1667,10 +1659,10 @@ fn attention_bars(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons:
         let left = dealt.map_or(0.0, |v| (v.min(100.0) / 100.0) as f32 * room);
         let right = dodged.map_or(0.0, |v| (v.min(100.0) / 100.0) as f32 * room);
         if dealt.is_some() {
-            painter.rect_filled(egui::Rect::from_min_max(pos2(inner_l - left.max(2.0), top), pos2(inner_l, bottom)), 0.0, dealt_c);
+            painter.rect_filled(egui::Rect::from_min_max(pos2(inner_l - left.max(2.0), top), pos2(inner_l, bottom)), 6.0, dealt_c);
         }
         if dodged.is_some() {
-            painter.rect_filled(egui::Rect::from_min_max(pos2(inner_r, top), pos2(inner_r + right.max(2.0), bottom)), 0.0, dodged_c);
+            painter.rect_filled(egui::Rect::from_min_max(pos2(inner_r, top), pos2(inner_r + right.max(2.0), bottom)), 6.0, dodged_c);
         }
         if resp.hovered() {
             let d = data.difficulty.get(*name).copied().unwrap_or(0.0);
