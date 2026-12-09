@@ -869,8 +869,15 @@ fn main() {
                         win.inventory.sets_themed = themed;
                         let data = app.world.data();
                         let sets = if themed { &data.themed_sets } else { &data.st_sets };
-                        if let Some(s) = rest.strip_prefix(':').and_then(|t| sets.iter().find(|s| s.title == t)) {
+                        // ":<set title>[:<piece id>]": that set clicked (that piece alone)
+                        let rest = rest.strip_prefix(':').unwrap_or("");
+                        let (title, piece) = match rest.rsplit_once(':').and_then(|(t, n)| n.parse::<i32>().ok().map(|n| (t, n))) {
+                            Some((t, n)) => (t, Some(n)),
+                            None => (rest, None),
+                        };
+                        if let Some(s) = sets.iter().find(|s| s.title == title) {
                             win.inventory.st_selected = Some(s.name.clone());
+                            win.inventory.st_piece = piece;
                         }
                     }
                     // "Inventory:st:set:<title>[:<piece id>]": ST Sets with that set's bar open (that piece alone)
