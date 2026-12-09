@@ -792,7 +792,11 @@ fn fame_graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, points: &[
         let y = rest_y(x);
         let key = members[s.start].start;
         let rest = Rect::from_min_max(pos2(x - ICON / 2.0 - 6.0, y - 8.0), pos2(x + ICON / 2.0, y + ICON));
-        let keep = was_open == Some(key) && free.is_some_and(|q| panel_of(s, x, y).0.union(rest).expand(4.0).contains(q));
+        // kept open only over the panel, the stack, or the strip between the two (not the empty corners of their
+        // bounding box: it closes as soon as the mouse is off them)
+        let panel = panel_of(s, x, y).0;
+        let bridge = Rect::from_min_max(pos2(rest.left(), panel.bottom() - 2.0), pos2(rest.right(), rest.top() + 2.0));
+        let keep = was_open == Some(key) && free.is_some_and(|q| panel.expand(2.0).contains(q) || rest.contains(q) || bridge.contains(q));
         if keep || hover.is_some_and(|q| rest.contains(q)) {
             open = Some(key);
         }

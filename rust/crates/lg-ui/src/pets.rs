@@ -334,7 +334,7 @@ fn detail(ui: &mut Ui, c: &mut Ctx, pet: &Pet, side: Rect) {
         },
     );
     let _ = num;
-    widgets::section_box(
+    y += widgets::section_box(
         ui,
         &p,
         pos2(side.left(), y),
@@ -386,6 +386,70 @@ fn detail(ui: &mut Ui, c: &mut Ctx, pet: &Pet, side: Rect) {
                     }
                 }
                 ty += 54.0;
+            }
+            ty - r.top()
+        },
+    );
+    // what went in and out, the newest first (seen in the character list, so at the time it came)
+    let log: Vec<&lg_app::saddlebag_log::Entry> = app.saddlebag_log.entries.iter().rev().filter(|e| e.pet == pet.instance_id).collect();
+    widgets::section_box(
+        ui,
+        &p,
+        pos2(side.left(), y),
+        w,
+        "Saddlebag History",
+        fixed::PURPLE,
+        |_, _| {},
+        |ui, r| {
+            let painter = ui.painter().clone();
+            let f = text(16.0);
+            let lh = jtext::height(&painter, &f).max(28.0);
+            if log.is_empty() {
+                let t = jtext::draw(
+                    &painter,
+                    r.min,
+                    Align2::LEFT_TOP,
+                    "Nothing put in or taken out since the app started keeping track.",
+                    &text(16.0),
+                    fixed::MUTED,
+                );
+                return t.height();
+            }
+            const SHOWN: usize = 30;
+            let mut ty = r.top();
+            for e in log.iter().take(SHOWN) {
+                let cy = ty + lh / 2.0;
+                // "12-08 21:40", the sign in green or red, the item's picture and name, the side
+                let t = app.zone.local_date_time(e.at);
+                let when = format!("{} {}", t.get(5..10).unwrap_or(""), t.get(11..16).unwrap_or(""));
+                jtext::draw(&painter, pos2(r.left(), cy), Align2::LEFT_CENTER, &when, &f, fixed::MUTED);
+                let x = r.left() + 96.0;
+                let (sign, colour) = if e.put { ("+", fixed::GREEN) } else { ("-", fixed::RED) };
+                jtext::draw(&painter, pos2(x + 6.0, cy), Align2::CENTER_CENTER, sign, &crate::theme::head(20.0), colour);
+                if let Some(tex) = icons.object(ui.ctx(), data, e.item, 26) {
+                    painter.image(
+                        tex.id(),
+                        Rect::from_center_size(pos2(x + 30.0, cy), vec2(26.0, 26.0)),
+                        crate::detail::uv(),
+                        Color32::WHITE,
+                    );
+                }
+                let name = data.items.item(e.item).map_or(format!("Item {}", e.item), |i| i.name.clone());
+                let name = if e.seasonal { format!("{name} (seasonal)") } else { name };
+                let room = r.right() - (x + 50.0) - 4.0;
+                jtext::draw(&painter, pos2(x + 50.0, cy), Align2::LEFT_CENTER, &widgets::fit(&painter, &name, &f, room), &f, p.ink);
+                ty += lh;
+            }
+            if log.len() > SHOWN {
+                let t = jtext::draw(
+                    &painter,
+                    pos2(r.left(), ty + 2.0),
+                    Align2::LEFT_TOP,
+                    &format!("and {} earlier", log.len() - SHOWN),
+                    &text(14.0),
+                    fixed::MUTED,
+                );
+                ty = t.bottom();
             }
             ty - r.top()
         },

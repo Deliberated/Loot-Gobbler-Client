@@ -3640,10 +3640,15 @@ type Cards = Vec<(i32, Vec<lg_app::loadout::Held>)>;
 const FORGE_KINDS: [&str; 8] =
     ["Essences", "Set Tokens", "Shards", "Engravings", "Blueprints", "Ores, Sulphur and Nildrops", "Marks", "Other Materials"];
 
-/// A forge material: what the game keeps in the forge's storage (its FORGESTORE label), the vials, and the stacks
+/// A forge material: what the game keeps in the forge's storage (its FORGESTORE label), the vials (not the ambrosia
+/// ones, pet food), and the stacks
 /// the game gives no labels at all ("Retrowinds Weapon Token x10", "Blood Ritual Shard x2"; not the skin tokens).
 fn is_forge_material(i: &lg_gamedata::items::Item) -> bool {
     let n = i.name.to_lowercase();
+    // the ambrosia vials are pet food, not for the forge
+    if n.starts_with("vial of") && n.contains("ambrosia") {
+        return false;
+    }
     if i.labels.contains("FORGESTORE") || n.starts_with("vial of") {
         return true;
     }

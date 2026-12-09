@@ -366,6 +366,12 @@ struct Entry {
     taken: bool,
 }
 
+/// Whether the mouse at `q` is on what this ui shows: inside its clip (not scrolled away under the bars above) and
+/// on its layer (no window over it).
+fn visible_at(ui: &Ui, q: Pos2) -> bool {
+    ui.clip_rect().contains(q) && ui.ctx().layer_id_at(q) == Some(ui.layer_id())
+}
+
 /// A stack's dungeons folded open above it while the mouse is on it (as the fame graph's stacks open): their portals
 /// in a grid with their difficulty under each, the one taken marked in gold. Open while the mouse is on the stack, the
 /// panel, or crossing the gap between them. Whether it is open.
@@ -380,7 +386,8 @@ fn stack_panel(ui: &Ui, p: &Palette, data: &lg_gamedata::GameData, icons: &mut I
     let hover = ui.input(|i| i.pointer.hover_pos());
     let id = ui.scope_id().with(("route-stack", salt));
     let was_open: bool = ui.data(|m| m.get_temp(id)).unwrap_or(false);
-    let on_stack = hover.is_some_and(|q| ir.expand(6.0).contains(q));
+    // only where the stack is seen: not where it is scrolled under the bars above, nor under another window
+    let on_stack = hover.is_some_and(|q| ir.expand(6.0).contains(q) && visible_at(ui, q));
     let gap = Rect::from_min_max(pos2(ir.left(), panel.bottom() - 2.0), pos2(ir.right(), ir.top() + 2.0));
     let open = on_stack || (was_open && hover.is_some_and(|q| panel.contains(q) || gap.contains(q)));
     ui.data_mut(|m| m.insert_temp(id, open));
@@ -718,7 +725,8 @@ fn item_panel(
     let hover = ui.input(|i| i.pointer.hover_pos());
     let id = ui.scope_id().with(id);
     let was_open: bool = ui.data(|m| m.get_temp(id)).unwrap_or(false);
-    let on_stack = hover.is_some_and(|q| ir.expand(6.0).contains(q));
+    // only where the stack is seen: not where it is scrolled under the bars above, nor under another window
+    let on_stack = hover.is_some_and(|q| ir.expand(6.0).contains(q) && visible_at(ui, q));
     let gap = Rect::from_min_max(pos2(ir.left(), panel.bottom() - 2.0), pos2(ir.right(), ir.top() + 2.0));
     let open = on_stack || (was_open && hover.is_some_and(|q| panel.contains(q) || gap.contains(q)));
     ui.data_mut(|m| m.insert_temp(id, open));
