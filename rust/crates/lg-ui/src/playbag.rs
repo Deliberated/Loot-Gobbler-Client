@@ -975,12 +975,10 @@ fn fame_waterfall(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons:
     }
 }
 
-/// How many dungeons back "something new" looks for the hardest you tried.
+/// How many completed dungeons back "something new" looks for the hardest you finished.
 const TRIED_RUNS: usize = 200;
 /// How much harder than that a dungeon must be to count as new.
 const NEW_STEP: f64 = 1.5;
-/// The most bonuses each list shows.
-const FAME_ROWS: usize = 8;
 
 /// The potential's second column, "Get famous": the fame bonuses the character can take now (their dungeons left
 /// all ones you completed before), what they bring together, and under a line the bonuses with a dungeon 1.5
@@ -1035,11 +1033,9 @@ pub(crate) fn get_famous(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::pr
             ),
         );
         ui.add_space(8.0);
-        for (s, g, _) in now.iter().take(FAME_ROWS) {
+        // every one of them, none folded away
+        for (s, g, _) in &now {
             bonus_row(ui, p, s, &format!("+{} fame", num(*g)), &[]);
-        }
-        if now.len() > FAME_ROWS {
-            muted(ui, &format!("and {} more", now.len() - FAME_ROWS));
         }
     }
 
@@ -1060,7 +1056,7 @@ pub(crate) fn get_famous(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::pr
         ui,
         p,
         &format!(
-            "Bonuses with dungeons you have never done, up to difficulty {}: {} above the hardest of your last {TRIED_RUNS} dungeons ({}).",
+            "Bonuses with dungeons you have never done, up to difficulty {}: {} above the hardest of your last {TRIED_RUNS} completed dungeons ({}).",
             difficulty(goal),
             difficulty(NEW_STEP),
             difficulty(hardest)
@@ -1071,7 +1067,7 @@ pub(crate) fn get_famous(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::pr
         muted(ui, "No bonus with a dungeon new to you within reach.");
         return;
     }
-    for (i, hard) in f.new.iter().take(FAME_ROWS) {
+    for (i, hard) in &f.new {
         let s = &SETS[*i];
         let portals: Vec<(String, Option<(egui::TextureHandle, f32)>)> = hard
             .iter()
@@ -1080,13 +1076,11 @@ pub(crate) fn get_famous(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::pr
             .collect();
         bonus_row(ui, p, s, s.bonus, &portals);
     }
-    if f.new.len() > FAME_ROWS {
-        muted(ui, &format!("and {} more", f.new.len() - FAME_ROWS));
-    }
 }
 
 /// What "Get famous" shows, worked out: the bonuses to take now (their place in SETS, fame, percent), the hardest
-/// dungeon of your last ones, and the bonuses with dungeons new to you (their place, those dungeons).
+/// dungeon of your last ones, and the bonuses with dungeons new to you (their place, the dungeons blocking them, the
+/// hardest first).
 struct Famous {
     now: Vec<(usize, i64, f64)>,
     hardest: f64,
@@ -1114,25 +1108,32 @@ fn famous(app: &App, ch: &lg_app::characters::Char, data: &lg_gamedata::GameData
         })
         .collect();
     now.sort_by(|a, b| b.1.cmp(&a.1).then(SETS[a.0].name.cmp(SETS[b.0].name)));
-    let mut runs: Vec<&lg_app::dungeon_visits::Visit> = app.dungeon_visits.visits.iter().filter(|v| !v.hidden).collect();
+    // only the runs you finished: a dungeon entered and left unfinished does not raise the bar
+    let mut runs: Vec<&lg_app::dungeon_visits::Visit> = app
+        .dungeon_visits
+        .visits
+        .iter()
+        .filter(|v| !v.hidden && lg_app::dungeon_visits::completed(v, &app.dps_history, data) == Some(true))
+        .collect();
     runs.sort_by_key(|v| std::cmp::Reverse(v.start));
     let hardest = runs.iter().take(TRIED_RUNS).filter_map(|v| data.difficulty.get(&v.dungeon).copied()).fold(0.0f64, f64::max);
     let goal = hardest + NEW_STEP;
-    let mut new: Vec<(usize, Vec<String>)> = SETS
+    // (its place, how many new dungeons within reach, the dungeons blocking it: all it still wants that you never
+    // completed, the hardest first)
+    let mut new: Vec<(usize, usize, Vec<String>)> = SETS
         .iter()
         .enumerate()
         .filter_map(|(i, s)| {
-            // the dungeons it still wants that you never completed and are within reach
             let reach = |d: &str| s.dungeons.iter().find(|x| x.0 == d).map_or(0.0, |x| data.difficulty.get(d).copied().unwrap_or(x.1));
-            let mut hard: Vec<String> = left(s, counts.as_ref())
-                .into_iter()
-                .filter(|d| !app.playbag.completed(d) && reach(d) > 0.0 && reach(d) <= goal + 1e-9)
-                .collect();
-            hard.sort_by(|a, b| reach(b).total_cmp(&reach(a)).then(a.cmp(b)));
-            (!hard.is_empty()).then_some((i, hard))
+            let mut blocking: Vec<String> = left(s, counts.as_ref()).into_iter().filter(|d| !app.playbag.completed(d)).collect();
+            blocking.sort_by(|a, b| reach(b).total_cmp(&reach(a)).then(a.cmp(b)));
+            // shown when one of them is new to you and within reach
+            let near = blocking.iter().filter(|d| reach(d) > 0.0 && reach(d) <= goal + 1e-9).count();
+            (near > 0).then_some((i, near, blocking))
         })
         .collect();
-    new.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(SETS[a.0].name.cmp(SETS[b.0].name)));
+    new.sort_by(|a, b| b.1.cmp(&a.1).then(SETS[a.0].name.cmp(SETS[b.0].name)));
+    let new: Vec<(usize, Vec<String>)> = new.into_iter().map(|(i, _, b)| (i, b)).collect();
     Famous { now, hardest, new }
 }
 

@@ -31,7 +31,8 @@ pub const LAST_RUNS: u32 = 50;
 const BEST_MIN_RUNS: u32 = 3;
 /// The version of the document's shape.
 /// 3: a run through the Oryx chain counts as the part left from; older counts are not taken over.
-const VERSION: i32 = 3;
+/// 4: the Shatters count as completed only with the Forgotten King killed; older Shatters clears are dropped.
+const VERSION: i32 = 4;
 
 /// A dungeon's latest runs (at most [`LAST_RUNS`]): how they went.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -217,6 +218,19 @@ impl Playbag {
             for d in p.dungeons.values_mut() {
                 *d = Dungeon { first: d.first, last_clear: d.last_clear, ..Dungeon::default() };
             }
+        }
+        // counted before the Shatters rule (its minibosses alone were taken as completed): its clears are dropped,
+        // the app's own visits count them again
+        if (num(root.get("version")) as i32) < 4 {
+            let shatters = crate::fame_bonus::plain("The Shatters");
+            for (name, d) in p.dungeons.iter_mut() {
+                if crate::fame_bonus::plain(name) == shatters {
+                    d.clears = 0;
+                    d.last_clear = 0;
+                    d.last.clears = 0;
+                }
+            }
+            p.recent.retain(|c| crate::fame_bonus::plain(&c.dungeon) != shatters);
         }
         if let Some(Json::Object(cs)) = root.get("classes") {
             for (name, ms) in cs {
@@ -788,9 +802,21 @@ mod tests {
         // the same again changes nothing
         assert!(!p.merge_sync(&json::parse(&theirs.json()).unwrap()));
         // a document from before the Oryx chain rule: only what was completed comes over
-        let old = theirs.json().replace("\"version\":3", "\"version\":2");
+        let old = theirs.json().replace("\"version\":4", "\"version\":2");
         let back = Playbag::from_json(&json::parse(&old).unwrap());
         assert!(back.recent.is_empty() && back.completed("Spider Den") && back.dungeons["Spider Den"].runs == 0);
+    }
+
+    #[test]
+    fn drops_shatters_clears_from_before_the_shatters_rule() {
+        let theirs = bag(&[("The Shatters", 5, true, 10.0), ("Spider Den", 30, true, 1.5)]);
+        let old = theirs.json().replace("\"version\":4", "\"version\":3");
+        let back = Playbag::from_json(&json::parse(&old).unwrap());
+        assert!(!back.completed("The Shatters") && back.completed("Spider Den"));
+        assert!(back.recent.iter().all(|c| c.dungeon != "The Shatters"));
+        // a document of this version keeps them
+        let now = Playbag::from_json(&json::parse(&theirs.json()).unwrap());
+        assert!(now.completed("The Shatters"));
     }
 
     #[test]
