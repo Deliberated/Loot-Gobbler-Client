@@ -200,18 +200,28 @@ impl Shell {
         let bar = ui.interact(menu, ui.scope_id().with("title-bar"), Sense::click_and_drag());
         // the title bar is clickable (double click) but drags the window: no hand over it
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(crate::widgets::NO_HAND), bar.id));
-        // opened without the system making it the active window (as when another program starts it), the system's
-        // move does not start until it is: it asks to be the active one on its first frame and when dragged inactive
-        let focused = ui.input(|i| i.viewport().focused.unwrap_or(true));
+        // opened without the system making it the active window (as when another program starts it) it asks to be
+        // the active one on its first frame
         let first =
             ui.ctx().data_mut(|d| !std::mem::replace(d.get_temp_mut_or_default::<bool>(egui::Id::unique("lg-title-focused-once")), true));
-        if first || (!focused && bar.drag_started()) {
+        if first {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
         }
-        if bar.drag_started() {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        // the system moves it from the press on (as the overlays): waiting for the drag to start missed it on a window
+        // just opened or not active; the system then keeps the release, so a double click is counted from the presses
+        let pressed = bar.hovered() && ui.input(|i| i.pointer.primary_pressed());
+        let mut double = false;
+        if pressed {
+            let now = ui.input(|i| i.time);
+            let last_id = egui::Id::unique("lg-title-last-press");
+            let last = ui.ctx().data(|d| d.get_temp::<f64>(last_id));
+            double |= last.is_some_and(|t| now - t < 0.4);
+            ui.ctx().data_mut(|d| d.insert_temp(last_id, if double { f64::MIN } else { now }));
+            if !double {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
         }
-        if bar.double_clicked() {
+        if double {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
         }
         let icon = ui.ctx().data_mut(|d| d.get_temp::<egui::TextureHandle>(egui::Id::unique("lg-title-icon"))).unwrap_or_else(|| {
