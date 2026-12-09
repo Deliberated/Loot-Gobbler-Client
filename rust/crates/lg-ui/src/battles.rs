@@ -54,7 +54,25 @@ pub struct BattlesView {
     pub example_visit: Option<Visit>,
     /// "Show dupes": the visits that don't look duped greyed out.
     pub show_dupes: bool,
+    /// "Show": only the dungeons with any of these picked ([`SHOW`]: procs, exaltations, loot, teammates, died in).
+    pub show_only: [bool; 5],
+    /// How many dungeons the list holds beyond the first [`FIRST_SHOWN`]: 100 more each time it is scrolled to its
+    /// end, for as long as the app runs (a new start shows the first ones again).
+    pub more_shown: usize,
 }
+
+/// The dungeons listed at first; scrolled to the end, [`MORE_SHOWN`] more each time.
+const FIRST_SHOWN: usize = 500;
+const MORE_SHOWN: usize = 100;
+
+/// The "Show" picks above the dungeons, and what each means.
+const SHOW: [(&str, &str); 5] = [
+    ("PROCS", "Dungeons where the Protective Matrix, your amulet or the Heart of the Eternal Pyre saved you"),
+    ("EXALTATIONS", "Dungeons with exaltation progress"),
+    ("LOOT", "Dungeons you got loot in"),
+    ("TEAMMATES", "Dungeons with guildmates who fought along"),
+    ("DIED IN", "Dungeons you died in"),
+];
 
 /// What a day adds up to (Java `DaySum`).
 #[derive(Default, Clone)]
@@ -215,6 +233,31 @@ impl BattlesView {
         if flipped {
             self.show_dupes = !self.show_dupes;
         }
+        // "Show": picks after the switch, in the strip above (none picked: every dungeon)
+        {
+            let strip_cy = body.top() - 8.0 - 25.0;
+            let painter = ui.painter().clone();
+            let caption =
+                jtext::draw(&painter, pos2(body.left() + 14.0 + 230.0 + 40.0, strip_cy), Align2::LEFT_CENTER, "Show", &small(), p.ink);
+            let mut x = caption.right() + 14.0;
+            for (k, (label, tip)) in SHOW.iter().enumerate() {
+                let w = crate::guide::button_w(&painter, label);
+                let r = Rect::from_min_size(pos2(x, strip_cy - 15.0), vec2(w, 30.0));
+                if crate::guide::button(ui, &p, r, label, self.show_only[k], true) {
+                    self.show_only[k] = !self.show_only[k];
+                }
+                widgets::tip(
+                    ui,
+                    r,
+                    ("battles-show", k),
+                    &format!(
+                        "{tip}
+Pick several to see the dungeons with any of them"
+                    ),
+                );
+                x += w + 8.0;
+            }
+        }
         let app = c.app;
         let data = app.world.data();
         let zone = &app.zone;
@@ -228,6 +271,14 @@ impl BattlesView {
         let season = crate::account::loot_filter(app, c.props).0;
         let season = lg_app::collection::LootFilter { seasonal: None, ..season };
         let mut visits: Vec<&Visit> = app.dungeon_visits.visits.iter().filter(|v| !v.hidden && season.time_ok(v.start)).collect();
+        if self.show_only.iter().any(|b| *b) {
+            let shows = Shows::new(app, self.show_only);
+            visits.retain(|v| shows.any(app, v));
+        }
+        let limit = FIRST_SHOWN + self.more_shown;
+        let more_left = visits.len() > limit;
+        visits.truncate(limit);
+        let mut load_more = false;
         if !self.example {
             self.example_visit = None;
         } else if self.example_visit.is_none() {
@@ -400,10 +451,18 @@ impl BattlesView {
                     if col > 0 {
                         y += row_h;
                     }
+                    // scrolled near the end with more dungeons kept: the next ones join the list
+                    if more_left && ui.clip_rect().bottom() + 300.0 >= y {
+                        load_more = true;
+                    }
                     ui.allocate_exact_size(vec2(r.width() - 12.0, y + 10.0 - top.y), Sense::hover());
                 });
             },
         );
+        if load_more {
+            self.more_shown += MORE_SHOWN;
+            ui.ctx().request_repaint();
+        }
         let side = Rect::from_min_max(pos2(main.right() + 8.0, body.top()), body.max);
         let shown_visit = now
             .filter(|n| Some(n.start) == shown)
@@ -1322,6 +1381,46 @@ fn detail(ui: &mut Ui, c: &mut Ctx, v: &Visit, current: bool, side: Rect) -> Opt
 
 /// What the days' sums were worked out for: the dungeons shown (how many, the newest), whose, and the second.
 type SumsStamp = (usize, i64, Option<i32>, i64);
+
+/// The "Show" picks at work: the drops' times by dungeon (looked up per visit), and which picks are on.
+struct Shows {
+    on: [bool; 5],
+    drops: HashMap<String, Vec<i64>>,
+}
+
+impl Shows {
+    fn new(app: &lg_app::App, on: [bool; 5]) -> Shows {
+        let mut drops: HashMap<String, Vec<i64>> = HashMap::new();
+        if on[2] {
+            for (_, e) in app.collection.all() {
+                for f in e.history.iter().flatten().filter(|f| f.source == lg_app::collection::DROP) {
+                    drops.entry(f.r#where.clone()).or_default().push(f.at);
+                }
+            }
+            for t in drops.values_mut() {
+                t.sort_unstable();
+            }
+        }
+        Shows { on, drops }
+    }
+
+    /// The visit has any of the picks on.
+    fn any(&self, app: &lg_app::App, v: &Visit) -> bool {
+        let data = app.world.data();
+        let procs = || !v.amulet_saves.is_empty() || v.proc_item.iter().any(|i| saver_rank(data, *i).is_some());
+        let exalts = || v.exalts.iter().any(|e| e.after > e.before);
+        let loot = || {
+            self.drops.get(&v.dungeon).is_some_and(|t| {
+                let end = v.start + v.duration_ms.max(0) + 60_000;
+                let i = t.partition_point(|&at| at < v.start);
+                t.get(i).is_some_and(|&at| at <= end)
+            })
+        };
+        let mates = || !app.server.mates.fought(dungeon_visits::run_of(v, &app.dps_history), &v.dungeon).is_empty();
+        let died = || v.died_at >= 0;
+        (self.on[0] && procs()) || (self.on[1] && exalts()) || (self.on[2] && loot()) || (self.on[3] && mates()) || (self.on[4] && died())
+    }
+}
 
 /// Where an item that saved you stands on a tile (None: not shown for now): the Protective Matrix, the Amulet of
 /// Restoration, the Heart of the Eternal Pyre.
