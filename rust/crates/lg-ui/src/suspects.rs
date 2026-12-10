@@ -19,7 +19,7 @@ pub fn dupes(ctx: &egui::Context, app: &App) -> Dupes {
     {
         return d;
     }
-    let d: Dupes = Arc::new(lg_app::suspects::dupes(v));
+    let d: Dupes = Arc::new(lg_app::suspects::dupes(v, &app.world.data().dungeons.event_modifiers));
     ctx.data_mut(|x| x.insert_temp(id, (stamp, d.clone())));
     d
 }

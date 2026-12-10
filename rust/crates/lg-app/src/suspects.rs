@@ -11,7 +11,7 @@
 
 use crate::dps_history::{Boss, PlayerRow, Run};
 use crate::dungeon_visits::Visit;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
@@ -23,16 +23,17 @@ const DAY_MS: i64 = 86_400_000;
 /// How far back "the last week" reaches.
 pub const WEEK_MS: i64 = 7 * DAY_MS;
 
-/// A visit's modifiers as compared: sorted (the grade left out).
-fn key(v: &Visit) -> Vec<&str> {
-    let mut k: Vec<&str> = v.modifiers.iter().map(String::as_str).filter(|m| !m.starts_with('|')).collect();
+/// A visit's modifiers as compared: sorted, the grade and the event modifiers (`events`: those a key can not roll,
+/// the same on every key while the event runs) left out.
+fn key<'a>(v: &'a Visit, events: &HashSet<String>) -> Vec<&'a str> {
+    let mut k: Vec<&str> = v.modifiers.iter().map(String::as_str).filter(|m| !m.starts_with('|') && !events.contains(*m)).collect();
     k.sort_unstable();
     k
 }
 
 /// Each visit that looks duped, by its start: the same dungeon with the same modifiers as the visit of that dungeon
 /// before or after it. Visits without modifiers known count as different from any.
-pub fn dupes(visits: &[Visit]) -> HashMap<i64, Level> {
+pub fn dupes(visits: &[Visit], events: &HashSet<String>) -> HashMap<i64, Level> {
     let mut by_dungeon: HashMap<&str, Vec<&Visit>> = HashMap::new();
     for v in visits.iter().filter(|v| !v.hidden) {
         by_dungeon.entry(v.dungeon.as_str()).or_default().push(v);
@@ -42,9 +43,9 @@ pub fn dupes(visits: &[Visit]) -> HashMap<i64, Level> {
         list.sort_by_key(|v| v.start);
         let mut i = 0;
         while i < list.len() {
-            let k = key(list[i]);
+            let k = key(list[i], events);
             let mut j = i + 1;
-            while !k.is_empty() && j < list.len() && key(list[j]) == k {
+            while !k.is_empty() && j < list.len() && key(list[j], events) == k {
                 j += 1;
             }
             let n = j - i;
@@ -60,6 +61,9 @@ pub fn dupes(visits: &[Visit]) -> HashMap<i64, Level> {
     out
 }
 
+/// How many visits of a dungeon in a row with the same modifiers, the one entered included, sound the dupe alert.
+pub const ALERT_ROW: usize = 3;
+
 /// What entering a dungeon tells when its modifiers are those of the visits of it before.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DupeOnEntry {
@@ -70,14 +74,14 @@ pub struct DupeOnEntry {
 }
 
 /// The dungeon just entered against the visits of it before: alike when its modifiers are those of the last one.
-pub fn dupe_on_entry(visits: &[Visit], entered: &Visit) -> Option<DupeOnEntry> {
-    let k = key(entered);
+pub fn dupe_on_entry(visits: &[Visit], entered: &Visit, events: &HashSet<String>) -> Option<DupeOnEntry> {
+    let k = key(entered, events);
     if k.is_empty() {
         return None;
     }
     let mut before: Vec<&Visit> = visits.iter().filter(|v| !v.hidden && v.dungeon == entered.dungeon && v.start < entered.start).collect();
     before.sort_by_key(|v| v.start);
-    let alike = before.iter().rev().take_while(|v| key(v) == k).count();
+    let alike = before.iter().rev().take_while(|v| key(v, events) == k).count();
     (alike > 0).then_some(DupeOnEntry { in_a_row: alike + 1, done: before.len() })
 }
 
@@ -195,7 +199,7 @@ mod tests {
             visit("Ice Citadel", 5, &["X", "Y", "|S"]),
             visit("Pirate Cave", 6, &["B"]),
         ];
-        let d = dupes(&v);
+        let d = dupes(&v, &HashSet::new());
         assert_eq!(d.get(&2), Some(&Level::Sure));
         assert_eq!(d.get(&4), Some(&Level::Sure));
         assert_eq!(d.get(&5), Some(&Level::Sure));
@@ -203,7 +207,7 @@ mod tests {
         assert_eq!(d.get(&3), Some(&Level::Potential));
         assert_eq!(d.get(&6), Some(&Level::Potential));
         // no modifiers known: never alike
-        assert!(dupes(&[visit("Pirate Cave", 1, &[]), visit("Pirate Cave", 2, &[])]).is_empty());
+        assert!(dupes(&[visit("Pirate Cave", 1, &[]), visit("Pirate Cave", 2, &[])], &HashSet::new()).is_empty());
     }
 
     #[test]
@@ -214,10 +218,17 @@ mod tests {
             visit("Pirate Cave", 3, &["X", "Y"]),
             visit("Ice Citadel", 4, &["Y", "X"]),
         ];
-        assert_eq!(dupe_on_entry(&v, &visit("Ice Citadel", 5, &["X", "Y", "|S"])), Some(DupeOnEntry { in_a_row: 3, done: 3 }));
-        assert_eq!(dupe_on_entry(&v, &visit("Pirate Cave", 5, &["X", "Y"])), Some(DupeOnEntry { in_a_row: 2, done: 1 }));
-        assert_eq!(dupe_on_entry(&v, &visit("Ice Citadel", 5, &["Z"])), None);
-        assert_eq!(dupe_on_entry(&v, &visit("Ice Citadel", 5, &[])), None);
+        assert_eq!(dupe_on_entry(&v, &visit("Ice Citadel", 5, &["X", "Y", "|S"]), &HashSet::new()), Some(DupeOnEntry { in_a_row: 3, done: 3 }));
+        assert_eq!(dupe_on_entry(&v, &visit("Pirate Cave", 5, &["X", "Y"]), &HashSet::new()), Some(DupeOnEntry { in_a_row: 2, done: 1 }));
+        assert_eq!(dupe_on_entry(&v, &visit("Ice Citadel", 5, &["Z"]), &HashSet::new()), None);
+        assert_eq!(dupe_on_entry(&v, &visit("Ice Citadel", 5, &[]), &HashSet::new()), None);
+        // an event's modifier is left out: alike by the rest, and with nothing else not alike at all
+        let events: HashSet<String> = ["REMNANT".to_string()].into();
+        let w = vec![visit("Pirate Cave", 1, &["REMNANT", "X"]), visit("Pirate Cave", 2, &["X"])];
+        assert_eq!(dupe_on_entry(&w, &visit("Pirate Cave", 3, &["X", "REMNANT"]), &events).map(|d| d.in_a_row), Some(3));
+        let only = vec![visit("Pirate Cave", 1, &["REMNANT"]), visit("Pirate Cave", 2, &["REMNANT"])];
+        assert_eq!(dupe_on_entry(&only, &visit("Pirate Cave", 3, &["REMNANT"]), &events), None);
+        assert!(dupes(&only, &events).is_empty());
     }
 
     fn run(start: i64, taken: i32) -> Run {
