@@ -162,8 +162,8 @@ fn average_portals(bag: &lg_app::playbag::Playbag, diff: &std::collections::Hash
 }
 
 /// The chord chart's height, and how many players it shows at most.
-const CHORD_H: f32 = 680.0;
-const CHORD_MOST: usize = 10;
+const CHORD_H: f32 = 600.0;
+const CHORD_MOST: usize = 6;
 
 /// Who plays with whom (see `lg_app::playbag::together`), worked out again only when the runs or the guild change.
 fn together(ui: &Ui, app: &App) -> std::sync::Arc<lg_app::playbag::Together> {
@@ -343,10 +343,16 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
         .mates
         .iter()
         .enumerate()
-        .map(|(i, m)| crate::chord::Node {
-            name: if m.me { format!("{} (you)", m.name) } else { m.name.clone() },
-            icon: icons.skin(ui.ctx(), data, if m.skin > 0 { m.skin } else { m.class_type }, m.tex1, m.tex2, 40),
-            colour: palette[i % palette.len()],
+        .map(|(i, m)| {
+            // the last: everyone past the most played with, stacked
+            if together.others > 0 && i + 1 == together.mates.len() {
+                return crate::chord::Node { name: format!("{} others", together.others), icon: None, colour: p.ink_muted };
+            }
+            crate::chord::Node {
+                name: if m.me { format!("{} (you)", m.name) } else { m.name.clone() },
+                icon: icons.skin(ui.ctx(), data, if m.skin > 0 { m.skin } else { m.class_type }, m.tex1, m.tex2, 40),
+                colour: palette[i % palette.len()],
+            }
         })
         .collect();
     let cards: Vec<widgets::Card<'_, ()>> = vec![Box::new(|ui: &mut Ui, _: &mut ()| {

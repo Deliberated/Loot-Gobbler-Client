@@ -22,8 +22,11 @@ pub fn colours(p: &Palette) -> [Color32; 10] {
 }
 
 const ICON: f32 = 34.0;
-/// The room kept outside the pictures for the names.
-const NAME: f32 = 84.0;
+/// The room kept outside the pictures for the names: above and below the ring, and to its sides; and how far apart
+/// two pictures stand at least, so their names (beside or over them) do not run into each other.
+const NAME_H: f32 = 18.0;
+const NAME_W: f32 = 96.0;
+const APART: f32 = 96.0;
 /// The ring's width, and the gap between the arcs (radians).
 const RING_W: f32 = 12.0;
 const GAP: f32 = 0.05;
@@ -125,7 +128,7 @@ pub fn chord(ui: &mut Ui, p: &Palette, id: &str, nodes: &[Node], m: &[Vec<u32>],
     }
     let c = rect.center();
     // room outside the ring for the pictures and, past them, the names
-    let outer = (h / 2.0 - ICON - 14.0 - NAME).min(rect.width() / 2.0 - ICON - 14.0 - NAME);
+    let outer = (h / 2.0 - ICON - 14.0 - NAME_H).min(rect.width() / 2.0 - ICON - 14.0 - NAME_W);
     let inner = outer - RING_W;
     let r = inner - 3.0;
     // each player's arc from the top, clockwise; within it a piece for each other player, in the players' order
@@ -135,7 +138,10 @@ pub fn chord(ui: &mut Ui, p: &Palette, id: &str, nodes: &[Node], m: &[Vec<u32>],
     let mut a = -TAU / 4.0 + GAP / 2.0;
     for i in 0..n {
         start[i] = a;
-        for j in 0..n {
+        // the pieces in the order the others lie as seen from here: the one before this player first, the one after
+        // it last; so each band leaves toward its player and the fans do not cross
+        for k in (0..n).rev() {
+            let j = (i + k) % n;
             let w = room * m[i][j] as f32 / all as f32;
             piece[i][j] = (a, a + w);
             a += w;
@@ -147,7 +153,7 @@ pub fn chord(ui: &mut Ui, p: &Palette, id: &str, nodes: &[Node], m: &[Vec<u32>],
     let pointer = resp.hover_pos();
     // each picture at its arc's middle, pushed along the ring where they would touch (clockwise, from the top)
     let icon_r = outer + ICON / 2.0 + 8.0;
-    let least = (ICON + 6.0) / icon_r;
+    let least = (APART / icon_r).min(TAU / n as f32 * 0.9);
     let mut mids: Vec<f32> = (0..n).map(|i| (span(i).0 + span(i).1) / 2.0).collect();
     for i in 1..n {
         mids[i] = mids[i].max(mids[i - 1] + least);
@@ -215,17 +221,24 @@ pub fn chord(ui: &mut Ui, p: &Palette, id: &str, nodes: &[Node], m: &[Vec<u32>],
                 painter.circle_filled(ic, ICON / 3.0, node.colour);
             }
         }
-        // the name past the picture, running out from the ring (turned over on the left, so it reads left to right)
+        // the name past the picture: beside it on the sides, over or under it at the top and bottom
         let lit = hovered.is_none_or(|h| h == i) && hovered_band.is_none_or(|(a, b)| a == i || b == i);
         let ink = if lit { p.ink } else { p.ink_muted };
-        let galley = painter.layout_no_wrap(node.name.clone(), egui::FontId::proportional(13.0), ink);
-        let (w, th) = (galley.size().x, galley.size().y);
-        let np = at(c, icon_r + ICON / 2.0 * big + 5.0, mids[i]);
-        let right = mids[i].cos() >= 0.0;
-        let angle = if right { mids[i] } else { mids[i] + TAU / 2.0 };
-        let rot = |x: f32, y: f32| vec2(x * angle.cos() - y * angle.sin(), x * angle.sin() + y * angle.cos());
-        let pos = np - if right { rot(0.0, th / 2.0) } else { rot(w, th / 2.0) };
-        painter.add(egui::epaint::TextShape::new(pos, galley, ink).with_angle(angle));
+        let (dx, dy) = (mids[i].cos(), mids[i].sin());
+        let side = dx.abs() > 0.5;
+        let np = if side {
+            ic + vec2(dx.signum() * (ICON / 2.0 * big + 6.0), 0.0)
+        } else {
+            ic + vec2(0.0, dy.signum() * (ICON / 2.0 * big + 3.0))
+        };
+        let align = if side {
+            if dx > 0.0 { egui::Align2::LEFT_CENTER } else { egui::Align2::RIGHT_CENTER }
+        } else if dy > 0.0 {
+            egui::Align2::CENTER_TOP
+        } else {
+            egui::Align2::CENTER_BOTTOM
+        };
+        painter.text(np, align, &node.name, egui::FontId::proportional(13.0), ink);
     }
     // the hover's words
     if let Some(i) = hovered {

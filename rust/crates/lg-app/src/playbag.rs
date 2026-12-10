@@ -756,11 +756,14 @@ pub struct Mate {
 
 /// Who plays with whom in your guild, as far as this app saw it: the players of each run's damage tables that were
 /// in your guild (by the guild the run saw them in, or the server's member list), you included. `pairs[i][j]`: in
-/// how many runs `mates[i]` and `mates[j]` fought together. At most `most` players, those in the most runs.
+/// how many runs `mates[i]` and `mates[j]` fought together. At most `most` players, those in the most runs; with
+/// more, the rest stacked into one last entry (`others` of them, named after none): its runs and pairs count the runs
+/// with any of them.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Together {
     pub mates: Vec<Mate>,
     pub pairs: Vec<Vec<u32>>,
+    pub others: usize,
 }
 
 pub fn together(dps: &DpsHistory, guild: &str, members: &std::collections::HashSet<String>, most: usize) -> Together {
@@ -768,7 +771,7 @@ pub fn together(dps: &DpsHistory, guild: &str, members: &std::collections::HashS
     let mut index: HashMap<String, usize> = HashMap::new();
     let mut mates: Vec<Mate> = Vec::new();
     let mut seen: Vec<i64> = Vec::new();
-    let mut pair: HashMap<(usize, usize), u32> = HashMap::new();
+    let mut groups: Vec<Vec<usize>> = Vec::new();
     let mut runs: Vec<&crate::dps_history::Run> = dps.runs.iter().filter(|r| !r.hidden && !r.guild_hall).collect();
     runs.sort_by_key(|r| r.start);
     for r in runs {
@@ -805,29 +808,39 @@ pub fn together(dps: &DpsHistory, guild: &str, members: &std::collections::HashS
         for &i in &here {
             mates[i].runs += 1;
         }
-        for (k, &a) in here.iter().enumerate() {
-            for &b in &here[k + 1..] {
-                *pair.entry((a.min(b), a.max(b))).or_default() += 1;
-            }
-        }
+        groups.push(here);
     }
     // the players in the most runs together, you always among them when you were with anyone
     let mut order: Vec<usize> = (0..mates.len()).filter(|i| mates[*i].runs > 0).collect();
     order.sort_by(|a, b| mates[*b].me.cmp(&mates[*a].me).then(mates[*b].runs.cmp(&mates[*a].runs)).then(mates[*a].name.cmp(&mates[*b].name)));
+    let others = order.len().saturating_sub(most);
     order.truncate(most);
-    // shown by runs, the most first (you where your runs put you)
+    // shown by runs, the most first (you where your runs put you); the rest last
     order.sort_by(|a, b| mates[*b].runs.cmp(&mates[*a].runs).then(mates[*a].name.cmp(&mates[*b].name)));
-    let n = order.len();
+    let rest = order.len();
+    let n = rest + usize::from(others > 0);
+    let at: HashMap<usize, usize> = order.iter().enumerate().map(|(x, &i)| (i, x)).collect();
+    let mut shown: Vec<Mate> = order.iter().map(|&i| mates[i].clone()).collect();
+    if others > 0 {
+        shown.push(Mate { name: String::new(), me: false, class_type: 0, skin: 0, tex1: 0, tex2: 0, runs: 0 });
+    }
     let mut pairs = vec![vec![0u32; n]; n];
-    for (x, &a) in order.iter().enumerate() {
-        for (y, &b) in order.iter().enumerate() {
-            if x != y {
-                pairs[x][y] = pair.get(&(a.min(b), a.max(b))).copied().unwrap_or(0);
+    for here in &groups {
+        // each run once per pair: the rest's entry counts a run with any of them
+        let mut at_run: Vec<usize> = here.iter().map(|i| at.get(i).copied().unwrap_or(rest)).collect();
+        at_run.sort_unstable();
+        at_run.dedup();
+        if others > 0 && at_run.contains(&rest) {
+            shown[rest].runs += 1;
+        }
+        for (k, &a) in at_run.iter().enumerate() {
+            for &b in &at_run[k + 1..] {
+                pairs[a][b] += 1;
+                pairs[b][a] += 1;
             }
         }
     }
-    let mates = order.iter().map(|&i| mates[i].clone()).collect();
-    Together { mates, pairs }
+    Together { mates: shown, pairs, others }
 }
 
 #[cfg(test)]
@@ -872,9 +885,11 @@ mod tests {
         assert_eq!(names, ["Me", "Ann", "Bob", "Cid"]);
         assert_eq!(t.mates[0].runs, 3);
         assert_eq!((t.pairs[0][1], t.pairs[1][0], t.pairs[1][2], t.pairs[0][3], t.pairs[2][3]), (2, 2, 1, 1, 0));
-        // at most 2: you and the one with the most runs
+        // at most 2: the rest stacked (Bob and Cid), a run counted once however many of them were in it
         let t = together(&dps, "G", &members, 2);
-        assert_eq!(t.mates.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["Me", "Ann"]);
+        assert_eq!(t.mates.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["Me", "Ann", ""]);
+        assert_eq!((t.others, t.mates[2].runs), (2, 2));
+        assert_eq!((t.pairs[0][2], t.pairs[1][2], t.pairs[2][2]), (2, 1, 0));
     }
 
     #[test]
