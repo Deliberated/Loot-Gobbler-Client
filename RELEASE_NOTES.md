@@ -1,29 +1,30 @@
-v0.1.5: Loot in Battles
+v0.2.0: Playbag
 
-**Battles:** 
-- Each dungeon tile shows the loot bags you got there, and the exaltation potions below them in one row
-- Click a dungeon to see a new Loot list below Exaltations: every item you got, its bag and the time; click one to open it in your Inventory
-- Besides your Amulet of Restoration, the Protective Matrix and the Heart of the Eternal Pyre are shown on a tile when they saved you
-- New Show picks above the dungeons: only those with procs, exaltations, loot, teammates or a death
-- Every dungeon and boss fight is kept now (before, only the newest 500 and 300); older ones from the Java app's records are taken back once
-- The list shows 500 dungeons, and 100 more each time you scroll to its end
-- The list is much quicker with many dungeons
-- The rank and the time on a tile are the same size; the dungeon's modifiers stand further right
+**Playbag (beta):** 
+- New Profile page: the Gobbler's understanding about you, in four tiles
+- Average dungeon difficulty: over your last 100 completed dungeons, with its course over time; click a point to focus Battles on those dungeons
+- Dungeon Performance: says whether your damaging or dodging skills got stronger or weaker against the 100 dungeons before
+- Damage dealt and shots dodged per difficulty, your performance over time, hits taken per run and the dungeons that need your attention
+- A bar to slide through your dungeons, 100 at a time
+- Fame historian: your hall of fame and beating your best
+- Most common death dungeon: where you died, counted or as a % of the times you went in
+
+**Focus:** 
+- Periods picked on the Playbag join the focus row; click one to switch it off and on, drag it onto the cross to delete it
+- Battles has a difficulty slider to narrow the dungeons down, for example to difficulty 1 to 6
+
+**Fame Bonuses:** 
+- The character bar is on top, with Get famous at the left and the bonuses at the right
+- Get famous shows what the suggested bonuses give your character, every one of them, and an Activate Suggested button for the quest route
+- The bonuses are sorted by your progress; the harder ones, with a dungeon you never completed, come below a line
+- The page opens smoothly
+
+**The Shatters:** 
+- Count as completed only when the Forgotten King was killed; older clears without him are dropped
+- A run left after the Bridge Sentinel or the Twilight Archmage is tagged PARTIAL in Battles
 
 **Cheaters:** 
-- The potential cheater tag now needs a player to have been hit 3 times or fewer in the boss fight
+- A potential cheater is judged per boss fight and shown on that fight's row: hit 3 times or fewer, or under 100 damage taken, while dealing at least 2% of the damage
 
-**Pets:** 
-- Each pet's saddlebag keeps a history of what went in and out, shown on the Pets page
-- Your characters are fetched again when you enter the Nexus, so the saddlebags stay up to date
-
-**Fame bonuses:** 
-- The character bar shows how much fame your bonuses add, and that in percent
-
-**Inventory:** 
-- Items and Sets: clicking a piece or a copy in a set's bar highlights it as on the set's card, and it pulses faster in the collection
-- The white bag column no longer slides along when you switch pages
-- Forge: the amounts are bigger and closer to the picture; Ambrosia vials are left out (pet food)
-
-**Window:** 
-- The window can be dragged right after opening
+**What's New tour:** 
+- A tour through the Playbag, the new focus and the difficulty slider
