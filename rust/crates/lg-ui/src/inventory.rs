@@ -4569,16 +4569,17 @@ fn st_bar(
             let content = seasonal_h + SIDE_GAP + side_h(forge.is_some(), n_side(false), max_rows, lh16);
             let most = (content - view.height() + 8.0).max(0.0);
             let key = ui.scope_id().with(("st-col-scroll", &set.name, *id));
-            off = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(0.0);
+            off = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(0.0).clamp(0.0, most);
             if ui.rect_contains_pointer(view) {
                 let d = ui.input(|i| i.smooth_scroll_delta.y);
-                if d != 0.0 {
-                    off -= d;
-                    // the wheel is this column's: the page does not scroll with it
+                let moved = (off - d).clamp(0.0, most);
+                // the wheel is this column's only while it can still move that way (nothing hidden, or at its end:
+                // the page scrolls as anywhere else)
+                if d != 0.0 && moved != off {
+                    off = moved;
                     ui.ctx().input_mut(|i| i.smooth_scroll_delta.y = 0.0);
                 }
             }
-            off = off.clamp(0.0, most);
             ui.data_mut(|d| d.insert_temp(key, off));
         }
         let painter = if focus { painter.with_clip_rect(view.intersect(painter.clip_rect())) } else { painter.clone() };
@@ -5013,15 +5014,17 @@ fn showcase(
         + (lh16 + 8.0)
         + lhs;
     let key = ui.scope_id().with(("st-showcase-scroll", item));
-    let mut off = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(0.0);
+    let most = (content - view.height()).max(0.0);
+    let mut off = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(0.0).clamp(0.0, most);
     if ui.rect_contains_pointer(view) {
         let d = ui.input(|i| i.smooth_scroll_delta.y);
-        if d != 0.0 {
-            off -= d;
+        let moved = (off - d).clamp(0.0, most);
+        // the wheel is the bar's only while it can still move that way, else the page scrolls
+        if d != 0.0 && moved != off {
+            off = moved;
             ui.ctx().input_mut(|i| i.smooth_scroll_delta.y = 0.0);
         }
     }
-    off = off.clamp(0.0, (content - view.height()).max(0.0));
     ui.data_mut(|d| d.insert_temp(key, off));
     // the item, as a piece of the set is shown
     let mut top = ui.ctx().layer_painter(layer).with_clip_rect(r);
