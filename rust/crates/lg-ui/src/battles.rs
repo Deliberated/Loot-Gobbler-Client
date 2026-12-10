@@ -828,7 +828,17 @@ fn tile(
         );
     }
     let not_done = !current && v.died_at < 0 && dungeon_visits::completed(v, &app.dps_history, app.world.data()) == Some(false);
-    if not_done {
+    let partial = if not_done { dungeon_visits::shatters_partial(v, &app.dps_history, app.world.data()) } else { None };
+    if let Some(names) = &partial {
+        let tw = crate::widgets::tag_width(painter, "PARTIAL");
+        let br = crate::widgets::tag(painter, pos2(rx - 10.0 - tw, name.center().y), "PARTIAL", crate::widgets::tag_colour::SNIFFED);
+        let tip = if names.is_empty() {
+            "Left before the Forgotten King was killed".to_string()
+        } else {
+            format!("Fought {}, but left before the Forgotten King was killed", names.join(" and "))
+        };
+        widgets::tip(ui, br, ("open", v.start), &tip);
+    } else if not_done {
         let tw = crate::widgets::tag_width(painter, "NOT COMPLETED");
         let br = crate::widgets::tag(painter, pos2(rx - 10.0 - tw, name.center().y), "NOT COMPLETED", crate::widgets::tag_colour::DIED);
         widgets::tip(ui, br, ("open", v.start), "You left before its boss was killed");

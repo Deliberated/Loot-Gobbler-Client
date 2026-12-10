@@ -842,6 +842,29 @@ impl DungeonVisits {
 
 /// Java `DungeonVisits.completed`: whether its boss died (None: not known). In an alien dungeon, a run that met a
 /// mid-boss but never its final boss is not completed (the mid-boss, the biggest seen, would pass for it).
+/// The Shatters left after a miniboss (the Bridge Sentinel or the Twilight Archmage) but before the Forgotten King:
+/// the names of the bosses fought, for a PARTIAL tag. None for any other run.
+pub fn shatters_partial(v: &Visit, history: &crate::dps_history::DpsHistory, data: &lg_gamedata::GameData) -> Option<Vec<String>> {
+    if v.victory {
+        return None;
+    }
+    let r = run_of(v, history)?;
+    let has = |label: &str| r.bosses.iter().any(|b| data.object(b.object_type).is_some_and(|o| o.has_label(label)));
+    if !has("SHATTERS") || has("BOSS") {
+        return None;
+    }
+    let mut names: Vec<String> = Vec::new();
+    for b in &r.bosses {
+        if let Some(o) = data.object(b.object_type).filter(|o| o.has_label("SHATTERS")) {
+            let n = o.name().to_string();
+            if !names.contains(&n) {
+                names.push(n);
+            }
+        }
+    }
+    Some(names)
+}
+
 pub fn completed(v: &Visit, history: &crate::dps_history::DpsHistory, data: &lg_gamedata::GameData) -> Option<bool> {
     if v.victory {
         return Some(true);
