@@ -162,7 +162,7 @@ fn average_portals(bag: &lg_app::playbag::Playbag, diff: &std::collections::Hash
 }
 
 /// The chord chart's height, and how many players it shows at most.
-const CHORD_H: f32 = 520.0;
+const CHORD_H: f32 = 680.0;
 const CHORD_MOST: usize = 10;
 
 /// Who plays with whom (see `lg_app::playbag::together`), worked out again only when the runs or the guild change.

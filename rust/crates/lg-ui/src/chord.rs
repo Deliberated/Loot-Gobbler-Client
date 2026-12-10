@@ -22,6 +22,8 @@ pub fn colours(p: &Palette) -> [Color32; 10] {
 }
 
 const ICON: f32 = 34.0;
+/// The room kept outside the pictures for the names.
+const NAME: f32 = 84.0;
 /// The ring's width, and the gap between the arcs (radians).
 const RING_W: f32 = 12.0;
 const GAP: f32 = 0.05;
@@ -122,7 +124,8 @@ pub fn chord(ui: &mut Ui, p: &Palette, id: &str, nodes: &[Node], m: &[Vec<u32>],
         return;
     }
     let c = rect.center();
-    let outer = (h / 2.0 - ICON - 14.0).min(rect.width() / 2.0 - ICON - 14.0);
+    // room outside the ring for the pictures and, past them, the names
+    let outer = (h / 2.0 - ICON - 14.0 - NAME).min(rect.width() / 2.0 - ICON - 14.0 - NAME);
     let inner = outer - RING_W;
     let r = inner - 3.0;
     // each player's arc from the top, clockwise; within it a piece for each other player, in the players' order
@@ -212,6 +215,17 @@ pub fn chord(ui: &mut Ui, p: &Palette, id: &str, nodes: &[Node], m: &[Vec<u32>],
                 painter.circle_filled(ic, ICON / 3.0, node.colour);
             }
         }
+        // the name past the picture, running out from the ring (turned over on the left, so it reads left to right)
+        let lit = hovered.is_none_or(|h| h == i) && hovered_band.is_none_or(|(a, b)| a == i || b == i);
+        let ink = if lit { p.ink } else { p.ink_muted };
+        let galley = painter.layout_no_wrap(node.name.clone(), egui::FontId::proportional(13.0), ink);
+        let (w, th) = (galley.size().x, galley.size().y);
+        let np = at(c, icon_r + ICON / 2.0 * big + 5.0, mids[i]);
+        let right = mids[i].cos() >= 0.0;
+        let angle = if right { mids[i] } else { mids[i] + TAU / 2.0 };
+        let rot = |x: f32, y: f32| vec2(x * angle.cos() - y * angle.sin(), x * angle.sin() + y * angle.cos());
+        let pos = np - if right { rot(0.0, th / 2.0) } else { rot(w, th / 2.0) };
+        painter.add(egui::epaint::TextShape::new(pos, galley, ink).with_angle(angle));
     }
     // the hover's words
     if let Some(i) = hovered {
@@ -225,5 +239,4 @@ pub fn chord(ui: &mut Ui, p: &Palette, id: &str, nodes: &[Node], m: &[Vec<u32>],
     } else if let Some((i, j)) = hovered_band {
         widgets::tip(ui, rect, (id, "chord-band", i, j), &format!("{} and {}: {}", nodes[i].name, nodes[j].name, what(m[i][j])));
     }
-    let _ = p;
 }
