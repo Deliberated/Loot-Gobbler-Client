@@ -245,6 +245,7 @@ mod tests {
             skin: 0,
             tex1: 0,
             tex2: 0,
+            shared: false,
         };
         Run {
             dungeon: "D".into(),

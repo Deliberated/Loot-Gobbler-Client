@@ -586,6 +586,22 @@ pub struct RunLook {
     /// Items used from a quick slot and when; None from older clients / servers.
     pub quick_used: Option<Vec<i32>>,
     pub quick_at: Option<Vec<i64>>,
+    /// Their own run's boss fights as their client sniffed them (none from older servers / clients).
+    pub fights: Vec<RunFight>,
+}
+
+/// A guildmate's boss fight from their own DPS record: their damage, the damage they took, their hits; when it began
+/// (ms after the asked "from"; far below 0 for records without the time).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RunFight {
+    pub object_type: i32,
+    pub name: String,
+    pub fight_start: i64,
+    pub fight_ms: i64,
+    pub damage: i32,
+    pub taken: i32,
+    pub hits: Option<i32>,
+    pub died: bool,
 }
 
 fn run_look_of(j: &Json) -> RunLook {
@@ -605,7 +621,55 @@ fn run_look_of(j: &Json) -> RunLook {
         dealt: long(j.get("dealt")),
         quick_used: matches!(j.get("quickUsed"), Some(Json::Array(_))).then(|| list(j.get("quickUsed"), |x| int(Some(x), 0))),
         quick_at: matches!(j.get("quickAt"), Some(Json::Array(_))).then(|| longs(j.get("quickAt"))),
+        fights: list(j.get("fights"), |f| RunFight {
+            object_type: int(f.get("objectType"), 0),
+            name: text(f.get("name")),
+            fight_start: long(f.get("fightStart")),
+            fight_ms: long(f.get("fightMs")),
+            damage: long(f.get("damage")).clamp(0, i64::from(i32::MAX)) as i32,
+            taken: long(f.get("taken")).clamp(-1, i64::from(i32::MAX)) as i32,
+            hits: matches!(f.get("hits"), Some(Json::Number(_))).then(|| int(f.get("hits"), 0)),
+            died: matches!(f.get("died"), Some(Json::Bool(true))),
+        }),
     }
+}
+
+/// A run with its guildmates' own sniffed rows in place of what this client only observed of them: per boss fight
+/// and guildmate, their fight of the same boss that began nearest (`from`: the start the looks were asked with; by
+/// order where the times are not known). Those rows are marked `shared`; each fight's rows sorted by damage again.
+pub fn with_shared(run: &crate::dps_history::Run, looks: &std::collections::HashMap<String, Vec<RunLook>>, from: i64) -> crate::dps_history::Run {
+    const SANE: i64 = 1_000_000_000_000; // epoch ms around 2001: a time that was recorded
+    let mut out = run.clone();
+    let mut used: std::collections::HashMap<String, Vec<bool>> = std::collections::HashMap::new();
+    for b in &mut out.bosses {
+        let mut changed = false;
+        for p in &mut b.players {
+            if p.me {
+                continue;
+            }
+            let key = p.name.to_lowercase();
+            let Some(fights) = looks.get(&key).and_then(|l| l.iter().find(|x| x.source == "visit")).map(|l| &l.fights) else { continue };
+            let taken = used.entry(key).or_insert_with(|| vec![false; fights.len()]);
+            let pick = fights
+                .iter()
+                .enumerate()
+                .filter(|(i, f)| f.object_type == b.object_type && !taken[*i])
+                .min_by_key(|(i, f)| {
+                    let at = from + f.fight_start;
+                    if at >= SANE && b.fight_start >= SANE { (at - b.fight_start).abs() } else { *i as i64 }
+                })
+                .map(|(i, _)| i);
+            let Some(i) = pick else { continue };
+            taken[i] = true;
+            let f = &fights[i];
+            (p.damage, p.taken, p.hits, p.died, p.shared) = (f.damage, f.taken, f.hits, f.died || p.died, true);
+            changed = true;
+        }
+        if changed {
+            b.players.sort_by_key(|x| std::cmp::Reverse(x.damage));
+        }
+    }
+    out
 }
 
 /// What the server said about a run's guildmates.
@@ -1074,6 +1138,35 @@ fn add_item(c: &mut Caravan, id: i64, ign: &str, item: CaravanItem) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guildmates_own_numbers_replace_the_observed() {
+        use crate::dps_history::{Boss, PlayerRow, Run};
+        let t0 = 1_800_000_000_000;
+        let row = |name: &str, me: bool, damage: i32| PlayerRow { name: name.into(), me, damage, taken: 7, ..Default::default() };
+        let boss = |start: i64| Boss {
+            object_type: 9,
+            fight_start: start,
+            fight_ms: 60_000,
+            players: vec![row("Me", true, 500), row("Bob", false, 300), row("Zed", false, 200)],
+            ..Default::default()
+        };
+        // the same boss twice; Bob's record has both, the later first
+        let run = Run { dungeon: "Nest".into(), start: t0, bosses: vec![boss(t0 + 100_000), boss(t0 + 400_000)], ..Default::default() };
+        let fight = |at: i64, damage: i32| RunFight { object_type: 9, fight_start: at, damage, taken: 55, hits: Some(3), ..Default::default() };
+        let j = lg_world::json::parse(
+            r#"{"looks":[{"player":"Bob","source":"visit","fights":[{"objectType":9,"fightStart":401000,"damage":900,"taken":55,"hits":3},{"objectType":9,"fightStart":99000,"damage":800,"taken":44}]}]}"#,
+        )
+        .expect("json");
+        let looks = run_looks_of(&j);
+        assert_eq!(looks["bob"][0].fights[0], fight(401_000, 900));
+        let out = with_shared(&run, &looks, t0);
+        let (first, second) = (&out.bosses[0].players, &out.bosses[1].players);
+        // each fight by its time; Bob above you now, Zed as observed
+        assert_eq!((first[0].name.as_str(), first[0].damage, first[0].taken, first[0].hits, first[0].shared), ("Bob", 800, 44, None, true));
+        assert_eq!((second[0].name.as_str(), second[0].damage, second[0].hits), ("Bob", 900, Some(3)));
+        assert!(first.iter().any(|p| p.name == "Zed" && p.damage == 200 && !p.shared));
+    }
 
     #[test]
     fn gupe_verdicts_as_java() {

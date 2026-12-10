@@ -214,9 +214,26 @@ Off: show only what you click.",
                         }
                         Some(run) => {
                             let is_live = shown_live && live.is_some_and(|l| std::ptr::eq(l, run));
-                            // bosses of the same name as one (The Third Dimension's cube blocks)
-                            let run = &run.merged();
                             let visit = if run.guild_hall { None } else { visit_of(app, run, is_live) };
+                            // the guildmates' own numbers in place of what was observed of them, once the visit is
+                            // over (asked from the server like the dungeon views do)
+                            let shared = visit.filter(|_| !is_live && app.server.user.is_some() && app.server.state == lg_app::server::State::Online).and_then(|v| {
+                                let key = format!("{}/{}", v.dungeon, v.start);
+                                match app.server.mates.looks.get(&key) {
+                                    None => {
+                                        pending.borrow_mut().push(crate::window::Ask::Server(crate::window::ServerAsk::RunLooks(
+                                            v.dungeon.clone(),
+                                            v.start,
+                                            v.duration_ms,
+                                        )));
+                                        None
+                                    }
+                                    Some(lg_app::guild::Looks::Got(l)) => Some(lg_app::guild::with_shared(run, l, v.start)),
+                                    Some(_) => None,
+                                }
+                            });
+                            // bosses of the same name as one (The Third Dimension's cube blocks)
+                            let run = &shared.as_ref().unwrap_or(run).merged();
                             // Moonlight Village: the three dancers' subtotal above them (under Umi)
                             let mut interim = visit.filter(|v| v.mv_phases.iter().any(|ph| DANCERS.contains(&ph.boss)));
                             for i in (0..run.bosses.len()).rev() {
@@ -848,8 +865,23 @@ fn table(
                     let tr = jtext::draw(painter, pos2(cx, cy), Align2::LEFT_CENTER, t, &f, if gold { fixed::GOLD } else { p.ink });
                     // the damage: how it was come by, yours sniffed (your own packets), the others' observed
                     if i == 4 {
-                        let (label, c) = if pl.me { ("SNIFFED", tag_colour::SNIFFED) } else { ("OBSERVED", tag_colour::OBSERVED) };
-                        crate::widgets::tag(painter, pos2(tr.right() + 8.0, cy), label, c);
+                        // a guildmate's own sniffed numbers, through the server
+                        let (label, c) = if pl.me {
+                            ("SNIFFED", tag_colour::SNIFFED)
+                        } else if pl.shared {
+                            ("SNIFFED", tag_colour::GUILD)
+                        } else {
+                            ("OBSERVED", tag_colour::OBSERVED)
+                        };
+                        let r = crate::widgets::tag(painter, pos2(tr.right() + 8.0, cy), label, c);
+                        if pl.shared {
+                            crate::widgets::tip(
+                                ui,
+                                r,
+                                ("shared", b.object_type, row),
+                                &format!("{}'s own numbers: sniffed by their Gobbler, shared through the server", pl.name),
+                            );
+                        }
                     }
                 }
             }

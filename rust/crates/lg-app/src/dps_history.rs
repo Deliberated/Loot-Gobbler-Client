@@ -31,6 +31,8 @@ pub struct PlayerRow {
     pub skin: i32,
     pub tex1: i32,
     pub tex2: i32,
+    /// Their own numbers, from their client through the server (never saved).
+    pub shared: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
