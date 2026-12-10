@@ -161,6 +161,29 @@ fn average_portals(bag: &lg_app::playbag::Playbag, diff: &std::collections::Hash
     out
 }
 
+/// The chord chart's height, and how many players it shows at most.
+const CHORD_H: f32 = 520.0;
+const CHORD_MOST: usize = 10;
+
+/// Who plays with whom (see `lg_app::playbag::together`), worked out again only when the runs or the guild change.
+fn together(ui: &Ui, app: &App) -> std::sync::Arc<lg_app::playbag::Together> {
+    use std::hash::{Hash, Hasher};
+    let dps = &app.dps_history;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (dps.runs.len(), dps.runs.last().map(|r| (r.start, r.hidden)), dps.runs.iter().filter(|r| r.hidden).count()).hash(&mut h);
+    app.profile.guild.hash(&mut h);
+    let mut names: Vec<&String> = app.server.mates.names.iter().collect();
+    names.sort();
+    names.hash(&mut h);
+    let key = egui::Id::unique("playbag-together").with(h.finish());
+    if let Some(t) = ui.ctx().data(|d| d.get_temp::<std::sync::Arc<lg_app::playbag::Together>>(key)) {
+        return t;
+    }
+    let t = std::sync::Arc::new(lg_app::playbag::together(dps, &app.profile.guild, &app.server.mates.names, CHORD_MOST));
+    ui.ctx().data_mut(|d| d.insert_temp(key, t.clone()));
+    t
+}
+
 fn plural(n: impl Into<i64>, one: &str, many: &str) -> String {
     let n = n.into();
     format!("{} {}", num(n), if n == 1 { one } else { many })
@@ -313,6 +336,33 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
             icon: crate::fame_bonuses::portal_id(data, d).and_then(|id| icons.portal(ui.ctx(), data, id, 36.0)),
         })
         .collect();
+    // --- who plays with whom in your guild ---
+    let together = together(ui, app);
+    let palette = crate::chord::colours(p);
+    let nodes: Vec<crate::chord::Node> = together
+        .mates
+        .iter()
+        .enumerate()
+        .map(|(i, m)| crate::chord::Node {
+            name: if m.me { format!("{} (you)", m.name) } else { m.name.clone() },
+            icon: icons.skin(ui.ctx(), data, if m.skin > 0 { m.skin } else { m.class_type }, m.tex1, m.tex2, 40),
+            colour: palette[i % palette.len()],
+        })
+        .collect();
+    let cards: Vec<widgets::Card<'_, ()>> = vec![Box::new(|ui: &mut Ui, _: &mut ()| {
+        heading(ui, p, "Who plays with whom");
+        ui.add_space(4.0);
+        soft(ui, p, "Your guildmates in the dungeons the Gobbler saw you run: the wider a band, the more runs together.");
+        ui.add_space(10.0);
+        if nodes.len() < 2 {
+            muted(ui, "Run dungeons with your guildmates to see them here.");
+            return;
+        }
+        crate::chord::chord(ui, p, "together", &nodes, &together.pairs, CHORD_H, &|n| plural(n as i64, "run", "runs"));
+    })];
+    row(ui, p, GAP, &mut (), cards);
+    ui.add_space(20.0);
+
     let hardest = bag.hardest_not_completed(&data.difficulty, HARDEST);
     let cards: Vec<widgets::Card<'_, ()>> = vec![
         Box::new(|ui: &mut Ui, _: &mut ()| {

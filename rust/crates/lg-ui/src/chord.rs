@@ -1,0 +1,229 @@
+//! A chord chart: who plays with whom. Each player is an arc on a ring, as long as the runs they had together with
+//! the others; a band joins two players, as wide at each end as their runs together. Each player wears their
+//! character's picture outside the ring. Hovering a player (their arc or picture) lights their bands and dims the
+//! rest, and tells with whom they played how often; hovering a band tells its pair.
+
+use crate::theme::{Palette, fixed};
+use crate::widgets;
+use egui::{Color32, Pos2, Sense, Ui, epaint::Mesh, pos2, vec2};
+use std::f32::consts::TAU;
+
+/// One player: their name, picture and colour.
+pub struct Node {
+    pub name: String,
+    pub icon: Option<egui::TextureHandle>,
+    pub colour: Color32,
+}
+
+/// The colours the players take, in order (the app's colours first).
+pub fn colours(p: &Palette) -> [Color32; 10] {
+    let hex = |c: u32| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
+    [p.gold, fixed::BLUE, fixed::RED, fixed::GREEN, fixed::PURPLE, hex(0x2A9D8F), hex(0xD9822B), hex(0xC2577F), hex(0x5C7AA6), hex(0x8A8F3C)]
+}
+
+const ICON: f32 = 34.0;
+/// The ring's width, and the gap between the arcs (radians).
+const RING_W: f32 = 12.0;
+const GAP: f32 = 0.05;
+/// Points along a band's side and an arc.
+const STEPS: usize = 28;
+
+fn at(c: Pos2, r: f32, a: f32) -> Pos2 {
+    c + vec2(a.cos(), a.sin()) * r
+}
+
+fn bezier(p0: Pos2, c: Pos2, p1: Pos2, t: f32) -> Pos2 {
+    let u = 1.0 - t;
+    pos2(u * u * p0.x + 2.0 * u * t * c.x + t * t * p1.x, u * u * p0.y + 2.0 * u * t * c.y + t * t * p1.y)
+}
+
+/// A filled band between the arcs [a0, a1] and [b0, b1] of the circle `r` around `c`, its sides bent through the
+/// middle.
+fn band(mesh: &mut Mesh, c: Pos2, r: f32, (a0, a1): (f32, f32), (b0, b1): (f32, f32), colour: Color32) {
+    let (pa0, pa1, pb0, pb1) = (at(c, r, a0), at(c, r, a1), at(c, r, b0), at(c, r, b1));
+    let side_l = |t: f32| bezier(pa0, c, pb1, t);
+    let side_r = |t: f32| bezier(pa1, c, pb0, t);
+    let base = mesh.vertices.len() as u32;
+    for k in 0..=STEPS {
+        let t = k as f32 / STEPS as f32;
+        mesh.colored_vertex(side_l(t), colour);
+        mesh.colored_vertex(side_r(t), colour);
+    }
+    for k in 0..STEPS as u32 {
+        let (l0, r0, l1, r1) = (base + 2 * k, base + 2 * k + 1, base + 2 * k + 2, base + 2 * k + 3);
+        mesh.add_triangle(l0, r0, r1);
+        mesh.add_triangle(l0, r1, l1);
+    }
+    // the slivers between each end's chord and its arc
+    for (s, e) in [(a0, a1), (b0, b1)] {
+        let mid = mesh.vertices.len() as u32;
+        mesh.colored_vertex(pos2((at(c, r, s).x + at(c, r, e).x) / 2.0, (at(c, r, s).y + at(c, r, e).y) / 2.0), colour);
+        let n = 8;
+        for k in 0..=n {
+            mesh.colored_vertex(at(c, r, s + (e - s) * k as f32 / n as f32), colour);
+        }
+        for k in 0..n as u32 {
+            mesh.add_triangle(mid, mid + 1 + k, mid + 2 + k);
+        }
+    }
+}
+
+/// An arc of the ring, from `a0` to `a1`, between the radii `r0` and `r1`.
+fn arc(mesh: &mut Mesh, c: Pos2, (r0, r1): (f32, f32), (a0, a1): (f32, f32), colour: Color32) {
+    let base = mesh.vertices.len() as u32;
+    for k in 0..=STEPS {
+        let a = a0 + (a1 - a0) * k as f32 / STEPS as f32;
+        mesh.colored_vertex(at(c, r0, a), colour);
+        mesh.colored_vertex(at(c, r1, a), colour);
+    }
+    for k in 0..STEPS as u32 {
+        let (i0, o0, i1, o1) = (base + 2 * k, base + 2 * k + 1, base + 2 * k + 2, base + 2 * k + 3);
+        mesh.add_triangle(i0, o0, o1);
+        mesh.add_triangle(i0, o1, i1);
+    }
+}
+
+/// Whether `q` lies in the band's shape (tested against its outline).
+fn in_band(q: Pos2, c: Pos2, r: f32, (a0, a1): (f32, f32), (b0, b1): (f32, f32)) -> bool {
+    let (pa0, pa1, pb0, pb1) = (at(c, r, a0), at(c, r, a1), at(c, r, b0), at(c, r, b1));
+    let mut poly: Vec<Pos2> = Vec::new();
+    for k in 0..=8 {
+        poly.push(at(c, r, a0 + (a1 - a0) * k as f32 / 8.0));
+    }
+    for k in 0..=STEPS {
+        poly.push(bezier(pa1, c, pb0, k as f32 / STEPS as f32));
+    }
+    for k in 0..=8 {
+        poly.push(at(c, r, b0 + (b1 - b0) * k as f32 / 8.0));
+    }
+    for k in 0..=STEPS {
+        poly.push(bezier(pb1, c, pa0, k as f32 / STEPS as f32));
+    }
+    let mut inside = false;
+    let mut j = poly.len() - 1;
+    for i in 0..poly.len() {
+        let (pi, pj) = (poly[i], poly[j]);
+        if (pi.y > q.y) != (pj.y > q.y) && q.x < (pj.x - pi.x) * (q.y - pi.y) / (pj.y - pi.y) + pi.x {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+/// The chart, `h` tall and as wide as the room. `m[i][j]`: the runs `nodes[i]` and `nodes[j]` had together.
+pub fn chord(ui: &mut Ui, p: &Palette, id: &str, nodes: &[Node], m: &[Vec<u32>], h: f32, what: &dyn Fn(u32) -> String) {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+    let painter = ui.painter_at(rect.expand(4.0));
+    let n = nodes.len();
+    let totals: Vec<u32> = (0..n).map(|i| m[i].iter().sum()).collect();
+    let all: u32 = totals.iter().sum();
+    if n < 2 || all == 0 {
+        return;
+    }
+    let c = rect.center();
+    let outer = (h / 2.0 - ICON - 14.0).min(rect.width() / 2.0 - ICON - 14.0);
+    let inner = outer - RING_W;
+    let r = inner - 3.0;
+    // each player's arc from the top, clockwise; within it a piece for each other player, in the players' order
+    let room = TAU - GAP * n as f32;
+    let mut start = vec![0.0f32; n];
+    let mut piece = vec![vec![(0.0f32, 0.0f32); n]; n];
+    let mut a = -TAU / 4.0 + GAP / 2.0;
+    for i in 0..n {
+        start[i] = a;
+        for j in 0..n {
+            let w = room * m[i][j] as f32 / all as f32;
+            piece[i][j] = (a, a + w);
+            a += w;
+        }
+        a += GAP;
+    }
+    let span = |i: usize| (start[i], start[i] + room * totals[i] as f32 / all as f32);
+    // what the pointer is on: a player (arc or picture), else a band
+    let pointer = resp.hover_pos();
+    // each picture at its arc's middle, pushed along the ring where they would touch (clockwise, from the top)
+    let icon_r = outer + ICON / 2.0 + 8.0;
+    let least = (ICON + 6.0) / icon_r;
+    let mut mids: Vec<f32> = (0..n).map(|i| (span(i).0 + span(i).1) / 2.0).collect();
+    for i in 1..n {
+        mids[i] = mids[i].max(mids[i - 1] + least);
+    }
+    // past the full turn: the last ones pulled back, and those before them as far as needed
+    let end = mids[0] + TAU - least;
+    if mids[n - 1] > end {
+        mids[n - 1] = end;
+        for i in (0..n - 1).rev() {
+            mids[i] = mids[i].min(mids[i + 1] - least);
+        }
+    }
+    let icon_at = |i: usize| at(c, icon_r, mids[i]);
+    let mut hovered: Option<usize> = None;
+    let mut hovered_band: Option<(usize, usize)> = None;
+    if let Some(q) = pointer {
+        let d = q - c;
+        let dist = d.length();
+        let mut ang = d.y.atan2(d.x);
+        while ang < -TAU / 4.0 {
+            ang += TAU;
+        }
+        hovered = (0..n).find(|i| {
+            let (s, e) = span(*i);
+            ((inner - 2.0..=outer + 4.0).contains(&dist) && (s..=e).contains(&ang)) || icon_at(*i).distance(q) <= ICON / 2.0 + 4.0
+        });
+        if hovered.is_none() && dist < r {
+            'find: for i in 0..n {
+                for j in i + 1..n {
+                    if m[i][j] > 0 && in_band(q, c, r, piece[i][j], piece[j][i]) {
+                        hovered_band = Some((i, j));
+                        break 'find;
+                    }
+                }
+            }
+        }
+    }
+    let t = ui.ctx().animate_bool_with_time(ui.scope_id().with((id, "chord-hover")), hovered.is_some() || hovered_band.is_some(), 0.15);
+    let mut mesh = Mesh::default();
+    // the bands, the narrow ones on top; each in the colour of its player with more runs
+    let mut bands: Vec<(usize, usize)> = (0..n).flat_map(|i| (i + 1..n).map(move |j| (i, j))).filter(|(i, j)| m[*i][*j] > 0).collect();
+    bands.sort_by_key(|(i, j)| std::cmp::Reverse(m[*i][*j]));
+    for (i, j) in &bands {
+        let lit = hovered.is_some_and(|h| h == *i || h == *j) || hovered_band == Some((*i, *j));
+        let alpha = if lit { 0.82 } else { 0.55 - 0.45 * t };
+        let colour = nodes[if totals[*i] >= totals[*j] { *i } else { *j }].colour.gamma_multiply(alpha);
+        band(&mut mesh, c, r, piece[*i][*j], piece[*j][*i], colour);
+    }
+    for i in 0..n {
+        let lit = hovered.is_none_or(|h| h == i) && hovered_band.is_none_or(|(a, b)| a == i || b == i);
+        let colour = if lit { nodes[i].colour } else { nodes[i].colour.gamma_multiply(1.0 - 0.6 * t) };
+        arc(&mut mesh, c, (inner, outer), span(i), colour);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+    // the players' pictures outside the ring
+    for (i, node) in nodes.iter().enumerate() {
+        let ic = icon_at(i);
+        let big = if hovered == Some(i) { 1.15 } else { 1.0 };
+        let ir = egui::Rect::from_center_size(ic, vec2(ICON, ICON) * big);
+        match &node.icon {
+            Some(tex) => {
+                painter.image(tex.id(), ir, crate::detail::uv(), Color32::WHITE);
+            }
+            None => {
+                painter.circle_filled(ic, ICON / 3.0, node.colour);
+            }
+        }
+    }
+    // the hover's words
+    if let Some(i) = hovered {
+        let mut with: Vec<(usize, u32)> = (0..n).filter(|j| m[i][*j] > 0).map(|j| (j, m[i][j])).collect();
+        with.sort_by_key(|(_, k)| std::cmp::Reverse(*k));
+        let mut tip = format!("{}", nodes[i].name);
+        for (j, k) in with {
+            tip.push_str(&format!("\nwith {}: {}", nodes[j].name, what(k)));
+        }
+        widgets::tip(ui, rect, (id, "chord-node", i), &tip);
+    } else if let Some((i, j)) = hovered_band {
+        widgets::tip(ui, rect, (id, "chord-band", i, j), &format!("{} and {}: {}", nodes[i].name, nodes[j].name, what(m[i][j])));
+    }
+    let _ = p;
+}

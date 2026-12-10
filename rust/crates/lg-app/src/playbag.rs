@@ -741,6 +741,95 @@ pub fn loot(collection: &Collection, filter: &LootFilter) -> Loot {
     Loot { items, top, rarity }
 }
 
+/// One player in [`together`]: their name, their look in the latest run seen with them (class, skin, dyes), and in
+/// how many runs they were with any of the others.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mate {
+    pub name: String,
+    pub me: bool,
+    pub class_type: i32,
+    pub skin: i32,
+    pub tex1: i32,
+    pub tex2: i32,
+    pub runs: u32,
+}
+
+/// Who plays with whom in your guild, as far as this app saw it: the players of each run's damage tables that were
+/// in your guild (by the guild the run saw them in, or the server's member list), you included. `pairs[i][j]`: in
+/// how many runs `mates[i]` and `mates[j]` fought together. At most `most` players, those in the most runs.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Together {
+    pub mates: Vec<Mate>,
+    pub pairs: Vec<Vec<u32>>,
+}
+
+pub fn together(dps: &DpsHistory, guild: &str, members: &std::collections::HashSet<String>, most: usize) -> Together {
+    let guild = guild.trim().to_lowercase();
+    let mut index: HashMap<String, usize> = HashMap::new();
+    let mut mates: Vec<Mate> = Vec::new();
+    let mut seen: Vec<i64> = Vec::new();
+    let mut pair: HashMap<(usize, usize), u32> = HashMap::new();
+    let mut runs: Vec<&crate::dps_history::Run> = dps.runs.iter().filter(|r| !r.hidden && !r.guild_hall).collect();
+    runs.sort_by_key(|r| r.start);
+    for r in runs {
+        let mut here: Vec<usize> = Vec::new();
+        for b in &r.bosses {
+            for pl in &b.players {
+                let key = pl.name.to_lowercase();
+                let in_guild = pl.me
+                    || (!guild.is_empty() && pl.guild.as_deref().is_some_and(|g| g.trim().to_lowercase() == guild))
+                    || members.contains(&key);
+                if !in_guild || key.is_empty() {
+                    continue;
+                }
+                let i = *index.entry(key).or_insert_with(|| {
+                    mates.push(Mate { name: pl.name.clone(), me: pl.me, class_type: 0, skin: 0, tex1: 0, tex2: 0, runs: 0 });
+                    seen.push(0);
+                    mates.len() - 1
+                });
+                // the look of the latest run seen with them
+                if r.start >= seen[i] {
+                    let m = &mut mates[i];
+                    (m.class_type, m.skin, m.tex1, m.tex2) = (pl.class_type, pl.skin, pl.tex1, pl.tex2);
+                    m.me |= pl.me;
+                    seen[i] = r.start;
+                }
+                if !here.contains(&i) {
+                    here.push(i);
+                }
+            }
+        }
+        if here.len() < 2 {
+            continue;
+        }
+        for &i in &here {
+            mates[i].runs += 1;
+        }
+        for (k, &a) in here.iter().enumerate() {
+            for &b in &here[k + 1..] {
+                *pair.entry((a.min(b), a.max(b))).or_default() += 1;
+            }
+        }
+    }
+    // the players in the most runs together, you always among them when you were with anyone
+    let mut order: Vec<usize> = (0..mates.len()).filter(|i| mates[*i].runs > 0).collect();
+    order.sort_by(|a, b| mates[*b].me.cmp(&mates[*a].me).then(mates[*b].runs.cmp(&mates[*a].runs)).then(mates[*a].name.cmp(&mates[*b].name)));
+    order.truncate(most);
+    // shown by runs, the most first (you where your runs put you)
+    order.sort_by(|a, b| mates[*b].runs.cmp(&mates[*a].runs).then(mates[*a].name.cmp(&mates[*b].name)));
+    let n = order.len();
+    let mut pairs = vec![vec![0u32; n]; n];
+    for (x, &a) in order.iter().enumerate() {
+        for (y, &b) in order.iter().enumerate() {
+            if x != y {
+                pairs[x][y] = pair.get(&(a.min(b), a.max(b))).copied().unwrap_or(0);
+            }
+        }
+    }
+    let mates = order.iter().map(|&i| mates[i].clone()).collect();
+    Together { mates, pairs }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -752,6 +841,40 @@ mod tests {
     /// Runs given oldest first, taken newest first as the visits are kept.
     fn bag(visits: &[(&str, i64, bool, f64)]) -> Playbag {
         Playbag::of(visits.iter().rev().map(|(d, s, done, x)| run(d, *s, *done, *x)))
+    }
+
+    #[test]
+    fn who_plays_with_whom_in_the_guild() {
+        use crate::dps_history::{Boss, DpsHistory, PlayerRow, Run as DpsRun};
+        let pl = |name: &str, me: bool, guild: &str| PlayerRow {
+            name: name.into(),
+            me,
+            guild: Some(guild.into()),
+            class_type: 782,
+            ..Default::default()
+        };
+        let fight = |players: Vec<PlayerRow>, start: i64| DpsRun {
+            dungeon: "Pirate Cave".into(),
+            start,
+            bosses: vec![Boss { players, ..Default::default() }],
+            ..Default::default()
+        };
+        let mut dps = DpsHistory::default();
+        dps.runs = vec![
+            fight(vec![pl("Me", true, "G"), pl("Ann", false, "G"), pl("Bob", false, "g"), pl("Stranger", false, "Other")], 1),
+            fight(vec![pl("Me", true, "G"), pl("Ann", false, "G")], 2),
+            fight(vec![pl("Me", true, "G"), pl("Cid", false, "")], 3),
+            fight(vec![pl("Me", true, "G")], 4),
+        ];
+        let members: std::collections::HashSet<String> = ["cid".to_string()].into();
+        let t = together(&dps, "G", &members, 10);
+        let names: Vec<&str> = t.mates.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["Me", "Ann", "Bob", "Cid"]);
+        assert_eq!(t.mates[0].runs, 3);
+        assert_eq!((t.pairs[0][1], t.pairs[1][0], t.pairs[1][2], t.pairs[0][3], t.pairs[2][3]), (2, 2, 1, 1, 0));
+        // at most 2: you and the one with the most runs
+        let t = together(&dps, "G", &members, 2);
+        assert_eq!(t.mates.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["Me", "Ann"]);
     }
 
     #[test]

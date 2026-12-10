@@ -9,6 +9,7 @@ pub mod caravan;
 pub mod card;
 pub mod characters;
 pub mod charts;
+pub mod chord;
 pub mod classes;
 pub mod damage_graph;
 pub mod detail;
