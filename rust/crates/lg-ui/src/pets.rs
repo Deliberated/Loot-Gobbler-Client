@@ -403,7 +403,6 @@ fn detail(ui: &mut Ui, c: &mut Ctx, pet: &Pet, side: Rect) {
         |ui, r| {
             let painter = ui.painter().clone();
             let f = text(16.0);
-            let lh = jtext::height(&painter, &f).max(28.0);
             if log.is_empty() {
                 let t = jtext::draw(
                     &painter,
@@ -416,41 +415,67 @@ fn detail(ui: &mut Ui, c: &mut Ctx, pet: &Pet, side: Rect) {
                 return t.height();
             }
             const SHOWN: usize = 30;
-            let mut ty = r.top();
-            for e in log.iter().take(SHOWN) {
-                let cy = ty + lh / 2.0;
-                // "12-08 21:40", the sign in green or red, the item's picture and name, the side
-                let t = app.zone.local_date_time(e.at);
-                let when = format!("{} {}", t.get(5..10).unwrap_or(""), t.get(11..16).unwrap_or(""));
-                jtext::draw(&painter, pos2(r.left(), cy), Align2::LEFT_CENTER, &when, &f, fixed::MUTED);
-                let x = r.left() + 96.0;
-                let (sign, colour) = if e.put { ("+", fixed::GREEN) } else { ("-", fixed::RED) };
-                jtext::draw(&painter, pos2(x + 6.0, cy), Align2::CENTER_CENTER, sign, &crate::theme::head(20.0), colour);
-                if let Some(tex) = icons.object(ui.ctx(), data, e.item, 26) {
-                    painter.image(
-                        tex.id(),
-                        Rect::from_center_size(pos2(x + 30.0, cy), vec2(26.0, 26.0)),
-                        crate::detail::uv(),
-                        Color32::WHITE,
-                    );
-                }
-                let name = data.items.item(e.item).map_or(format!("Item {}", e.item), |i| i.name.clone());
-                let name = if e.seasonal { format!("{name} (seasonal)") } else { name };
-                let room = r.right() - (x + 50.0) - 4.0;
-                jtext::draw(&painter, pos2(x + 50.0, cy), Align2::LEFT_CENTER, &widgets::fit(&painter, &name, &f, room), &f, p.ink);
-                ty += lh;
-            }
-            if log.len() > SHOWN {
-                let t = jtext::draw(
+            // two columns: the seasonal side at the left, the regular at the right, each the newest first
+            const GAP: f32 = 24.0;
+            let col_w = (r.width() - GAP) / 2.0;
+            let mut bottom = r.top();
+            for (k, seasonal) in [true, false].into_iter().enumerate() {
+                let left = r.left() + k as f32 * (col_w + GAP);
+                let right = left + col_w;
+                let side: Vec<&&lg_app::saddlebag_log::Entry> = log.iter().filter(|e| e.seasonal == seasonal).collect();
+                let cap = jtext::draw(
                     &painter,
-                    pos2(r.left(), ty + 2.0),
+                    pos2(left, r.top()),
                     Align2::LEFT_TOP,
-                    &format!("and {} earlier", log.len() - SHOWN),
-                    &text(14.0),
+                    if seasonal { "SEASONAL" } else { "REGULAR" },
+                    &f,
                     fixed::MUTED,
                 );
-                ty = t.bottom();
+                let mut ty = cap.bottom() + 6.0;
+                if side.is_empty() {
+                    let t = jtext::draw(&painter, pos2(left, ty), Align2::LEFT_TOP, "none", &text(14.0), fixed::MUTED);
+                    ty = t.bottom();
+                }
+                let fs = text(13.0);
+                let lhs = jtext::height(&painter, &fs);
+                let row_h = (jtext::height(&painter, &f) + lhs + 2.0).max(34.0) + 4.0;
+                for e in side.iter().take(SHOWN) {
+                    let cy = ty + row_h / 2.0;
+                    // the sign in green or red, the item's picture, its name and below it "12-08 21:40"
+                    let (sign, colour) = if e.put { ("+", fixed::GREEN) } else { ("-", fixed::RED) };
+                    jtext::draw(&painter, pos2(left + 6.0, cy), Align2::CENTER_CENTER, sign, &crate::theme::head(20.0), colour);
+                    if let Some(tex) = icons.object(ui.ctx(), data, e.item, 26) {
+                        painter.image(
+                            tex.id(),
+                            Rect::from_center_size(pos2(left + 30.0, cy), vec2(26.0, 26.0)),
+                            crate::detail::uv(),
+                            Color32::WHITE,
+                        );
+                    }
+                    let x = left + 50.0;
+                    let room = right - x - 4.0;
+                    let name = data.items.item(e.item).map_or(format!("Item {}", e.item), |i| i.name.clone());
+                    let t = app.zone.local_date_time(e.at);
+                    let when = format!("{} {}", t.get(5..10).unwrap_or(""), t.get(11..16).unwrap_or(""));
+                    let block = jtext::height(&painter, &f) + 2.0 + lhs;
+                    let nt = jtext::draw(&painter, pos2(x, cy - block / 2.0), Align2::LEFT_TOP, &widgets::fit(&painter, &name, &f, room), &f, p.ink);
+                    jtext::draw(&painter, pos2(x, nt.bottom() + 2.0), Align2::LEFT_TOP, &when, &fs, fixed::MUTED);
+                    ty += row_h;
+                }
+                if side.len() > SHOWN {
+                    let t = jtext::draw(
+                        &painter,
+                        pos2(left, ty + 2.0),
+                        Align2::LEFT_TOP,
+                        &format!("and {} earlier", side.len() - SHOWN),
+                        &text(14.0),
+                        fixed::MUTED,
+                    );
+                    ty = t.bottom();
+                }
+                bottom = bottom.max(ty);
             }
+            let ty = bottom;
             ty - r.top()
         },
     );
