@@ -883,13 +883,34 @@ fn report_tip(r: &lg_app::reports::Reported, zone: &lg_app::localtime::Zone) -> 
     t
 }
 
-/// A player's row, right-clicked: report them as a cheater (with why; the run's dungeon goes along), take your report
-/// back, or (moderators) clear every report of them.
+/// A player's row, right-clicked or by its three dots at the right end: report them as a cheater (with why; the run's
+/// dungeon goes along), take your report back, or (moderators) clear every report of them.
 fn report_menu(ui: &Ui, row: Rect, key: (i32, usize), name: &str, reported: Option<&lg_app::reports::Reported>, who: Who) {
-    use crate::window::{Ask, ServerAsk};
     let resp = ui.interact(row, ui.scope_id().with(("report-row", key)), Sense::click());
+    resp.context_menu(|ui| report_menu_body(ui, name, reported, who));
+    // the three dots: over the row, so their click is theirs
+    let dr = Rect::from_center_size(pos2(row.right() - 18.0, row.center().y), vec2(26.0, row.height() - 8.0));
+    let dots = ui.interact(dr, ui.scope_id().with(("report-dots", key)), Sense::click()).on_hover_text("Report as a cheater");
+    let open = egui::Popup::menu(&dots).is_open();
+    let painter = ui.painter();
+    if dots.hovered() || open {
+        painter.rect_filled(dr, 4.0, Color32::from_white_alpha(28));
+    }
+    let ink = if dots.hovered() || open { fixed::GOLD } else { fixed::MUTED };
+    for k in -1..=1 {
+        painter.circle_filled(pos2(dr.center().x + k as f32 * 6.0, dr.center().y), 2.0, ink);
+    }
+    if dots.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    egui::Popup::menu(&dots).show(|ui| report_menu_body(ui, name, reported, who));
+}
+
+/// The report menu's contents.
+fn report_menu_body(ui: &mut Ui, name: &str, reported: Option<&lg_app::reports::Reported>, who: Who) {
+    use crate::window::{Ask, ServerAsk};
     let reason_id = egui::Id::unique(("report-reason", name.to_lowercase()));
-    resp.context_menu(|ui| {
+    {
         ui.set_min_width(300.0);
         let online = who.server.user.is_some() && who.server.state == lg_app::server::State::Online;
         ui.label(egui::RichText::new(name).strong());
@@ -941,7 +962,7 @@ fn report_menu(ui: &Ui, row: Rect, key: (i32, usize), name: &str, reported: Opti
             ui.separator();
             ui.label(egui::RichText::new(&who.server.report_feedback).small());
         }
-    });
+    }
 }
 
 /// Java's line end in `String.format("%n")`.
