@@ -36,6 +36,9 @@ pub struct Profile {
     /// look, and changing it then changes only the new season's (the earlier ones stay, for their library).
     /// `balloon` and `tether` are the current season's.
     pub looks: std::collections::BTreeMap<String, Look>,
+    /// When the caravan's look (balloon, tether, paint, wheels, `looks`) was last picked (ms; 0 never): synced on its
+    /// own, so a profile from another PC that is newer for something else does not take back a look picked here.
+    pub look_at: i64,
     /// The season running now (its id), "" while not known: not saved.
     pub season: String,
     /// Set when the file should be written.
@@ -71,6 +74,7 @@ impl Profile {
             if let Some(x) = gson::long(v.get("updatedAt")).ok()? {
                 p.updated_at = x;
             }
+            p.look_at = gson::long(v.get("lookAt")).ok().flatten().unwrap_or(0);
             p.balloon = gson::int(v.get("balloon")).ok().flatten();
             p.tether = gson::int(v.get("tether")).ok().flatten();
             p.paint = gson::int(v.get("paint")).ok().flatten();
@@ -103,12 +107,28 @@ impl Profile {
     /// Java `mergeSync`: the other PC's profile, if it was updated later. True if it was taken.
     pub fn merge_sync(&mut self, remote: &lg_world::json::Json) -> Result<bool, crate::java::Thrown> {
         let Some(theirs) = Profile::parse(&remote.write()).ok_or(crate::java::Thrown)? else { return Ok(false) };
+        // the caravan's look goes by when it was picked, the rest by when the profile was updated: the newer of each
+        let ours_look = self.look_at > theirs.look_at;
+        let their_look = theirs.look_at > self.look_at;
         if theirs.updated_at <= self.updated_at {
-            return Ok(false);
+            if !their_look {
+                return Ok(false);
+            }
+            // ours is newer, but their look was picked later: it is taken into ours (uploaded as newer than theirs)
+            self.take_look(&theirs);
+            self.updated_at = self.updated_at.max(theirs.updated_at) + 1;
+            self.dirty = true;
+            return Ok(true);
         }
         // the season running stays known here (it is not synced)
         let season = std::mem::take(&mut self.season);
+        let mine = ours_look.then(|| self.clone());
         *self = Profile { dirty: true, ..theirs };
+        if let Some(mine) = mine {
+            // a look picked here after theirs stays: the combination uploaded as newer than theirs
+            self.take_look(&mine);
+            self.updated_at += 1;
+        }
         let now = self.updated_at;
         self.set_season(&season, now);
         Ok(true)
@@ -130,8 +150,19 @@ impl Profile {
         };
         self.balloon = Some((colour + N * (side + 1)) as i32);
         self.keep_look();
+        self.look_at = now;
         self.updated_at = now;
         self.dirty = true;
+    }
+
+    /// The caravan's look (every season's) as the other profile has it.
+    fn take_look(&mut self, other: &Profile) {
+        self.balloon = other.balloon;
+        self.tether = other.tether;
+        self.paint = other.paint;
+        self.wheels = other.wheels;
+        self.looks = other.looks.clone();
+        self.look_at = other.look_at;
     }
 
     /// The look as it is now.
@@ -146,6 +177,7 @@ impl Profile {
         }
         self.wheels = Some(wheels);
         self.keep_look();
+        self.look_at = now;
         self.updated_at = now;
         self.dirty = true;
     }
@@ -203,6 +235,7 @@ impl Profile {
         }
         self.paint = Some(paint);
         self.keep_look();
+        self.look_at = now;
         self.updated_at = now;
         self.dirty = true;
     }
@@ -214,6 +247,7 @@ impl Profile {
         }
         self.tether = Some(style);
         self.keep_look();
+        self.look_at = now;
         self.updated_at = now;
         self.dirty = true;
     }
@@ -365,5 +399,34 @@ mod balloon_tests {
             assert_ne!(Some(side), last, "the same sides twice");
             last = Some(side);
         }
+    }
+    #[test]
+    fn a_look_picked_on_one_pc_survives_a_newer_profile_from_another() {
+        let json = |p: &Profile| lg_world::json::parse(&crate::files::profile(p)).unwrap();
+        let mut a = Profile { ign: "Me".into(), updated_at: 50, ..Default::default() };
+        let mut b = a.clone();
+        a.set_balloon(3, 100);
+        let picked = a.balloon;
+        // the other PC changes something else later, its look still the old one
+        b.update(None, Some("Guild"), Some(20), 200);
+        // a takes b's guild but keeps its balloon, and is newer than b now
+        assert!(a.merge_sync(&json(&b)).unwrap());
+        assert_eq!((a.balloon, a.guild.as_str()), (picked, "Guild"));
+        assert!(a.updated_at > b.updated_at);
+        // b takes it all
+        assert!(b.merge_sync(&json(&a)).unwrap());
+        assert_eq!((b.balloon, b.guild.as_str()), (picked, "Guild"));
+        // and the other way round: b is older but its look newer
+        let mut c = Profile { ign: "Me".into(), updated_at: 500, ..Default::default() };
+        let mut d = c.clone();
+        d.set_tether(2, 300);
+        d.updated_at = 300;
+        c.look_at = 0;
+        assert!(c.merge_sync(&json(&d)).unwrap());
+        assert_eq!(c.tether, Some(2));
+        assert!(c.updated_at > 500);
+        // nothing newer anywhere: nothing taken
+        let e = c.clone();
+        assert!(!c.merge_sync(&json(&e)).unwrap());
     }
 }

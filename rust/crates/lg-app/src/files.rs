@@ -295,6 +295,7 @@ pub(crate) fn profile(p: &crate::profile::Profile) -> String {
         .str("guild", &p.guild)
         .int("guildRank", p.guild_rank)
         .int("updatedAt", p.updated_at)
+        .raw("lookAt", (p.look_at > 0).then(|| p.look_at.to_string()))
         .raw("balloon", p.balloon.map(|b| b.to_string()))
         .raw("tether", p.tether.map(|b| b.to_string()))
         .raw("paint", p.paint.map(|b| b.to_string()))
