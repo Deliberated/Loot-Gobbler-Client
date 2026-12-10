@@ -145,6 +145,11 @@ pub enum ServerAsk {
     /// The vote for the caravan's animal; your vote (0-3).
     AnimalLoad,
     AnimalVote(i32),
+    /// Cheater reports: a player reported (why, the dungeon), your report taken back, a player's reports cleared
+    /// (moderators).
+    ReportCheater { ign: String, reason: String, dungeon: String },
+    WithdrawReport(String),
+    ClearReports(String),
     /// The quest maps again.
     MapsLoad,
     /// The Profile's guild card again.

@@ -336,6 +336,8 @@ pub fn new_password_problem(password: &str, again: &str) -> Option<String> {
 }
 
 const KEY_URL: &str = "serverUrl";
+/// How often the cheater reports are asked again.
+const REPORTS_EVERY_MS: i64 = 300_000;
 /// Telling the server the seasons failed: again after this long.
 const SEASONS_RETRY_MS: i64 = 300_000;
 const KEY_TOKEN: &str = "serverToken";
@@ -386,6 +388,14 @@ pub struct Connection {
     seasons_next_at: i64,
     /// The server knows no season caravan (from before seasons): the all-time one is asked.
     caravan_all_time: bool,
+    /// The players the server's members reported as cheaters (lower-case name); `reports_version` counts their
+    /// changes, `report_feedback` is the last report's outcome. Asked every few minutes; the server and account
+    /// they came from, so another's are never shown.
+    pub reports: std::collections::HashMap<String, crate::reports::Reported>,
+    pub reports_version: u64,
+    pub report_feedback: String,
+    reports_from: String,
+    reports_at: i64,
     /// Your guildmates (Java `Guildmates`).
     pub mates: crate::guild::Mates,
     /// The Profile's guild card.
@@ -982,6 +992,11 @@ impl Connection {
                         self.seasons_sent.clear();
                         self.seasons_next_at = now_ms() + SEASONS_RETRY_MS;
                     }
+                    "reports" => self.reports_at = now_ms() + REPORTS_EVERY_MS,
+                    t if t.starts_with("report:") => {
+                        self.report_feedback = e.message();
+                        self.reports_version += 1;
+                    }
                     "upe" => self.upe_done(Err(e)),
                     t if t.starts_with("gupe:") => self.gupe_done(t[5..].parse().unwrap_or(0), None),
                     "pg-caravan" | "pg-maps" | "pg-facts" => self.profile_guild_done(tag, Err(e)),
@@ -1109,6 +1124,14 @@ impl Connection {
                     self.caravan_load();
                 }
             }
+            t if t == "reports" || t.starts_with("report:") => {
+                self.reports = crate::reports::reports_of(&j);
+                self.reports_from = self.account_key();
+                if let Some(done) = t.strip_prefix("report:") {
+                    self.report_feedback = done.into();
+                }
+                self.reports_version += 1;
+            }
             "animal" => {
                 self.guild.animal_vote = Some(crate::guild::animal_vote_of(&j));
                 self.guild.version += 1;
@@ -1207,6 +1230,68 @@ impl Connection {
         }
         self.seasons_sent = sent;
         self.call("POST", "/seasons", Some(body), "seasons");
+    }
+
+    /// "server|account": whose the reports are.
+    fn account_key(&self) -> String {
+        format!("{}|{}", self.url, self.user.as_ref().map_or(0, |u| u.id))
+    }
+
+    /// Once a frame: the cheater reports asked every few minutes (at once for another server or account); logged out,
+    /// none shown.
+    pub fn reports_tick(&mut self, now: i64) {
+        if self.user.is_none() || self.state != State::Online {
+            if !self.reports.is_empty() {
+                self.reports.clear();
+                self.reports_version += 1;
+            }
+            return;
+        }
+        let key = self.account_key();
+        if key != self.reports_from && !self.reports.is_empty() {
+            self.reports.clear();
+            self.reports_version += 1;
+        }
+        if key != self.reports_from || now >= self.reports_at {
+            self.reports_from = key;
+            self.reports_at = now + REPORTS_EVERY_MS;
+            self.call("GET", "/reports", None, "reports");
+        }
+    }
+
+    /// Whether a player was reported, by any member.
+    pub fn reported(&self, ign: &str) -> Option<&crate::reports::Reported> {
+        self.reports.get(&ign.to_lowercase())
+    }
+
+    /// Whether you can clear a player's reports (moderators and admins).
+    pub fn moderates(&self) -> bool {
+        self.user.as_ref().is_some_and(|u| u.role == "moderator" || u.role == "admin")
+    }
+
+    /// Report a player as a cheater (why, and in which dungeon); made again, it replaces your report.
+    pub fn report_cheater(&mut self, ign: &str, reason: &str, dungeon: &str) {
+        if !crate::reports::reportable(ign) {
+            self.report_feedback = "Not a player's name.".into();
+            return;
+        }
+        self.report_feedback = "Reporting...".into();
+        let body = crate::gson_out::Obj::new().str("ign", ign).str("reason", reason.trim()).str("dungeon", dungeon).end();
+        self.call("POST", "/reports", Some(body), &format!("report:Reported {ign}."));
+    }
+
+    /// Your report of a player taken back.
+    pub fn withdraw_report(&mut self, ign: &str) {
+        if crate::reports::reportable(ign) {
+            self.call("DELETE", &format!("/reports/{ign}"), None, &format!("report:Your report of {ign} was taken back."));
+        }
+    }
+
+    /// Every report of a player removed (moderators).
+    pub fn clear_reports(&mut self, ign: &str) {
+        if crate::reports::reportable(ign) {
+            self.call("DELETE", &format!("/admin/reports/{ign}"), None, &format!("report:{ign}'s reports were cleared."));
+        }
     }
 
     pub fn drop_log_tick(&mut self, now: i64) {

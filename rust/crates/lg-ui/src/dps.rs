@@ -229,7 +229,15 @@ Off: show only what you click.",
                                 }
                                 let key = boss_key(run, is_live, b, i);
                                 let open = is_live != self.expanded.contains(&key);
-                                let who = (&app.server.mates.names, &app.friends, &*suspects);
+                                let who = Who {
+                                    mates: &app.server.mates.names,
+                                    friends: &app.friends,
+                                    suspects: &suspects,
+                                    server: &app.server,
+                                    pending: &pending,
+                                    dungeon: &run.dungeon,
+                                    zone,
+                                };
                                 let (h, clicked) =
                                     boss_block(ui, &p, icons, data, run, b, open, pos2(x, y), w, &key, zone, visit, c_now, who);
                                 if clicked {
@@ -297,8 +305,14 @@ Off: show only what you click.",
                                 lg_app::suspects::god_mode(b, x).then_some(lg_app::suspects::Level::Potential)
                             }
                         })
-                        .max()?;
-                    Some(crate::suspects::tag_of(level, "CHEATER"))
+                        .max();
+                    // reported by the server's members: above a potential cheater, below a cheater by the records
+                    if level != Some(lg_app::suspects::Level::Sure)
+                        && r.bosses.iter().flat_map(|b| &b.players).any(|x| !x.me && app.server.reported(&x.name).is_some())
+                    {
+                        return Some(("REPORTED".into(), crate::suspects::colours("CHEATER").1));
+                    }
+                    Some(crate::suspects::tag_of(level?, "CHEATER"))
                 };
                 let mut marks: Vec<(f32, Color32)> = Vec::new();
                 let mut area = egui::ScrollArea::vertical().id_salt("run-history");
@@ -678,7 +692,7 @@ fn boss_block(
     if !open {
         return (head_h, clicked);
     }
-    let mut h = table(painter, p, data, b, run.guild_hall, pos2(at.x, hr.bottom()), w, who);
+    let mut h = table(ui, p, data, b, run.guild_hall, pos2(at.x, hr.bottom()), w, who);
     // Moonlight Village: the boss's phases below its damage table
     if let Some(v) = visit {
         let phases: Vec<&lg_app::dungeon_visits::MvPhase> = v.mv_phases.iter().filter(|ph| ph.boss == b.object_type).collect();
@@ -692,12 +706,22 @@ fn boss_block(
 /// The damage table (Java `bossTable` / `rangeTable`): #, player with a share bar, class, DPS, damage, taken, %.
 /// Your guildmates' names (lower case) and your friends, for the marks after a player's name.
 /// And the players the god mode rule makes suspects of.
-type Who<'a> =
-    (&'a std::collections::HashSet<String>, &'a lg_app::friends::Friends, &'a std::collections::HashMap<String, lg_app::suspects::Suspect>);
+/// And the server: the players its members reported as cheaters, where a report from the table goes (with the run's
+/// dungeon).
+#[derive(Clone, Copy)]
+struct Who<'a> {
+    mates: &'a std::collections::HashSet<String>,
+    friends: &'a lg_app::friends::Friends,
+    suspects: &'a std::collections::HashMap<String, lg_app::suspects::Suspect>,
+    server: &'a lg_app::server::Connection,
+    pending: &'a std::cell::RefCell<Vec<crate::window::Ask>>,
+    dungeon: &'a str,
+    zone: &'a lg_app::localtime::Zone,
+}
 
 #[allow(clippy::too_many_arguments)]
 fn table(
-    painter: &egui::Painter,
+    ui: &Ui,
     p: &Palette,
     data: &lg_gamedata::GameData,
     b: &Boss,
@@ -706,6 +730,7 @@ fn table(
     w: f32,
     who: Who,
 ) -> f32 {
+    let painter = &ui.painter().clone();
     let cols: &[&str] =
         if range { &["#", "Name", "Class", "DPS", "DMG", "%"] } else { &["#", "Player", "Class", "DPS", "DMG", "DMG Taken", "%"] };
     let n = cols.len();
@@ -763,20 +788,25 @@ fn table(
                     let nr = jtext::draw(painter, pos2(cx, cy), Align2::LEFT_CENTER, t, &f, if pl.me { fixed::GOLD } else { p.ink });
                     // the tags: GUILD, FRIEND, DIED, and a suspect by the god mode rule over the dungeons they were in
                     let mine = b.players.iter().find(|x| x.me).and_then(|m| m.guild.as_deref()).filter(|g| !g.is_empty());
-                    let guildmate = mine.is_some_and(|g| pl.guild.as_deref() == Some(g)) || who.0.contains(&pl.name.to_lowercase());
+                    let guildmate = mine.is_some_and(|g| pl.guild.as_deref() == Some(g)) || who.mates.contains(&pl.name.to_lowercase());
                     let mut marks: Vec<(String, Color32)> = Vec::new();
                     // a suspect first: the tag least to be left out. A cheater by their record; else a potential one
                     // when the god mode rule holds in this very fight
-                    let sure = who.2.get(&pl.name.to_lowercase()).is_some_and(|s| s.level == lg_app::suspects::Level::Sure);
+                    let sure = who.suspects.get(&pl.name.to_lowercase()).is_some_and(|s| s.level == lg_app::suspects::Level::Sure);
                     if !pl.me && sure {
                         marks.push(crate::suspects::tag_of(lg_app::suspects::Level::Sure, "CHEATER"));
                     } else if lg_app::suspects::god_mode(b, pl) {
                         marks.push(crate::suspects::tag_of(lg_app::suspects::Level::Potential, "CHEATER"));
                     }
+                    // reported by the server's members: how many
+                    let reported = if pl.me { None } else { who.server.reported(&pl.name) };
+                    if let Some(r) = reported {
+                        marks.push((format!("REPORTED {}", r.count), crate::suspects::colours("CHEATER").1));
+                    }
                     if !pl.me && guildmate {
                         marks.push(("GUILD".into(), tag_colour::GUILD));
                     }
-                    if !pl.me && who.1.is_friend(&pl.name) {
+                    if !pl.me && who.friends.is_friend(&pl.name) {
                         marks.push(("FRIEND".into(), tag_colour::FRIEND));
                     }
                     if pl.died {
@@ -797,7 +827,15 @@ fn table(
                         if mx + crate::widgets::tag_width(painter, &t) > end {
                             break;
                         }
-                        mx = crate::widgets::tag(painter, pos2(mx, cy), &t, c).right() + 6.0;
+                        let tr = crate::widgets::tag(painter, pos2(mx, cy), &t, c);
+                        // the only tag starting so (whole, or by its initials)
+                        if let Some(r) = reported.filter(|_| t.starts_with('R')) {
+                            crate::widgets::tip(ui, tr, ("reported", b.object_type, row), &report_tip(r, who.zone));
+                        }
+                        mx = tr.right() + 6.0;
+                    }
+                    if !pl.me {
+                        report_menu(ui, rr, (b.object_type, row), &pl.name, reported, who);
                     }
                 }
                 2 => {
@@ -820,6 +858,90 @@ fn table(
         y += ROW_H;
     }
     y - at.y
+}
+
+/// The REPORTED tag's tip: how many reported the player, and each report (who, for moderators).
+fn report_tip(r: &lg_app::reports::Reported, zone: &lg_app::localtime::Zone) -> String {
+    let mut t = format!(
+        "Reported as a cheater by {} Gobbler user{}{}",
+        r.count,
+        if r.count == 1 { "" } else { "s" },
+        if r.mine { ", you among them" } else { "" }
+    );
+    for n in r.notes.iter().take(8) {
+        let (y, m, d, ..) = zone.fields(n.at);
+        let date = format!("{y:04}-{m:02}-{d:02}");
+        let place = if n.dungeon.is_empty() { String::new() } else { format!(" in {}", n.dungeon) };
+        let by = if n.by.is_empty() { String::new() } else { format!(" by {}", n.by) };
+        let why = if n.reason.is_empty() { String::new() } else { format!(": {}", n.reason) };
+        t.push_str(&format!("\n{date}{place}{by}{why}"));
+    }
+    if r.notes.len() > 8 {
+        t.push_str(&format!("\nand {} more", r.notes.len() - 8));
+    }
+    t.push_str("\nRight-click the player to report or take back.");
+    t
+}
+
+/// A player's row, right-clicked: report them as a cheater (with why; the run's dungeon goes along), take your report
+/// back, or (moderators) clear every report of them.
+fn report_menu(ui: &Ui, row: Rect, key: (i32, usize), name: &str, reported: Option<&lg_app::reports::Reported>, who: Who) {
+    use crate::window::{Ask, ServerAsk};
+    let resp = ui.interact(row, ui.scope_id().with(("report-row", key)), Sense::click());
+    let reason_id = egui::Id::unique(("report-reason", name.to_lowercase()));
+    resp.context_menu(|ui| {
+        ui.set_min_width(300.0);
+        let online = who.server.user.is_some() && who.server.state == lg_app::server::State::Online;
+        ui.label(egui::RichText::new(name).strong());
+        if let Some(r) = reported {
+            ui.label(format!("Reported by {} Gobbler user{}", r.count, if r.count == 1 { "" } else { "s" }));
+        }
+        if !online {
+            ui.label("Log in on the Server tab to report cheaters.");
+            return;
+        }
+        if !lg_app::reports::reportable(name) {
+            ui.label("This name cannot be reported.");
+            return;
+        }
+        ui.separator();
+        let mine = reported.is_some_and(|r| r.mine);
+        let mut reason: String = ui.data(|d| d.get_temp(reason_id)).unwrap_or_default();
+        ui.label(if mine { "Report again (replaces your report):" } else { "Report as a cheater:" });
+        let edit = ui.add(
+            egui::TextEdit::singleline(&mut reason).hint_text("What did you see? (optional)").char_limit(300).desired_width(f32::INFINITY),
+        );
+        if edit.changed() {
+            ui.data_mut(|d| d.insert_temp(reason_id, reason.clone()));
+        }
+        if ui.button(if mine { "Update my report" } else { "Report cheater" }).clicked() {
+            who.pending.borrow_mut().push(Ask::Server(ServerAsk::ReportCheater {
+                ign: name.to_string(),
+                reason: reason.clone(),
+                dungeon: who.dungeon.to_string(),
+            }));
+            ui.data_mut(|d| d.remove::<String>(reason_id));
+            ui.close();
+        }
+        if mine && ui.button("Take back my report").clicked() {
+            who.pending.borrow_mut().push(Ask::Server(ServerAsk::WithdrawReport(name.to_string())));
+            ui.close();
+        }
+        if who.server.moderates() && reported.is_some() && ui.button("Clear all reports of this player").clicked() {
+            who.pending.borrow_mut().push(Ask::Confirm {
+                title: "Clear reports".into(),
+                text: format!("Remove every report of {name}?\nThis cannot be undone."),
+                yes: "Yes".into(),
+                no: "No".into(),
+                then: Box::new(Ask::Server(ServerAsk::ClearReports(name.to_string()))),
+            });
+            ui.close();
+        }
+        if !who.server.report_feedback.is_empty() {
+            ui.separator();
+            ui.label(egui::RichText::new(&who.server.report_feedback).small());
+        }
+    });
 }
 
 /// Java's line end in `String.format("%n")`.

@@ -540,6 +540,7 @@ impl Gui {
         }
         self.app.server.tick();
         self.app.server.drop_log_tick(now);
+        self.app.server.reports_tick(now);
         if let Some(defs) = &self.app.missions.defs {
             self.app.server.seasons_tick(defs, now);
         }
@@ -677,6 +678,9 @@ impl Gui {
             S::CaravanLoad => server.caravan_load(),
             S::AnimalLoad => server.animal_load(),
             S::AnimalVote(k) => server.animal_vote(k),
+            S::ReportCheater { ign, reason, dungeon } => server.report_cheater(&ign, &reason, &dungeon),
+            S::WithdrawReport(ign) => server.withdraw_report(&ign),
+            S::ClearReports(ign) => server.clear_reports(&ign),
             S::MapsLoad => server.maps_load(),
             S::ProfileGuildLoad => server.profile_guild_load(),
             S::OpenMember(id) => server.open_member(id),

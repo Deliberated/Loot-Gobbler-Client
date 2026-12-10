@@ -43,6 +43,7 @@ pub mod properties;
 pub mod quest_graph;
 pub mod quest_route;
 pub mod realm_character;
+pub mod reports;
 pub mod resources;
 pub mod saddlebag_log;
 pub mod same_run;
