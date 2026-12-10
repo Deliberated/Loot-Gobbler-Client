@@ -9,8 +9,8 @@
 //! Merging never loses a dungeon once completed; the latest runs follow the visits this app has (the server's or
 //! another PC's only fill in what it does not have).
 //!
-//! What depends on the account bar's scope and season (the most visited dungeon, the loot) is not kept: see
-//! [`most_visited`] and [`loot`].
+//! The most visited dungeon and the loot are not kept: see [`most_visited`] and [`loot`] (the page asks them over
+//! all the data, whatever the account bar's scope and season).
 
 use std::collections::{BTreeMap, HashMap};
 

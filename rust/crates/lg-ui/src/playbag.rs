@@ -1,5 +1,5 @@
 //! Profile > Playbag (beta): what the app understands of the player (see `lg_app::playbag`). Headline tiles (average
-//! difficulty, potential, where they die, their best dungeon), the account bar's scope (most visited dungeon, loot,
+//! difficulty, potential, where they die, their best dungeon), over all the data (most visited dungeon, loot,
 //! rarity), radar charts of the classes and dungeons played most, the hardest dungeons not completed yet, and each
 //! dungeon's last 50 runs, the hardest first and the least damage taken first.
 
@@ -234,8 +234,8 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
     headline_bar(ui, p, app, props, icons, row_top, row_w, HEAD_TILES);
     ui.add_space(20.0);
 
-    // --- the account bar's scope and season ---
-    let (filter, _) = crate::account::loot_filter(app, props);
+    // --- every dungeon and drop: the playbag is the whole player, never the account bar's scope or season ---
+    let filter = lg_app::collection::LootFilter { seasonal: None, from: 0, to: 0 };
     heading(ui, p, "Your player from the viewpoint of...");
     ui.add_space(8.0);
     viewpoints(ui, p, props);
