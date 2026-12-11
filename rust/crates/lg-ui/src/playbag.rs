@@ -1020,12 +1020,14 @@ fn best_so_far(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Ic
     }
     // the next one: an empty bar up to the best to beat
     let cx = plot.left() + (n as f32 - 0.5) * col;
-    let next = egui::Rect::from_min_max(pos2(cx - bar_w / 2.0, y(record as f64)), pos2(cx + bar_w / 2.0, plot.bottom()));
-    painter.rect_filled(next, 3.0, p.gold.gamma_multiply(0.08));
-    painter.rect_stroke(next, 3.0, egui::Stroke::new(1.0, p.gold), egui::StrokeKind::Inside);
-    // who is up next: your most played character lately (else the one played last), standing on the empty bar
+    // who is up next: your most played character lately (else the one played last), standing on an empty bar as high
+    // as its fame now (none known: one up to your best)
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
     let up = app.characters.most_played(now).or_else(|| app.characters.last_played_char());
+    let height = up.map_or(record, |c| c.fame.clamp(0, max as i64));
+    let next = egui::Rect::from_min_max(pos2(cx - bar_w / 2.0, y(height as f64).min(plot.bottom() - 2.0)), pos2(cx + bar_w / 2.0, plot.bottom()));
+    painter.rect_filled(next, 3.0, p.gold.gamma_multiply(0.08));
+    painter.rect_stroke(next, 3.0, egui::Stroke::new(1.0, p.gold), egui::StrokeKind::Inside);
     match up {
         Some(c) => {
             let size = (col * 0.8).clamp(16.0, 32.0);
@@ -1033,14 +1035,14 @@ fn best_so_far(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Ic
             if let Some(t) = icons.skin(ui.ctx(), data, skin, c.tex1, c.tex2, size as u32) {
                 painter.image(t.id(), egui::Rect::from_center_size(pos2(cx, next.top() - 4.0 - size / 2.0), vec2(size, size)), uv, egui::Color32::WHITE);
             }
-            slanted_label(&painter, pos2(cx + 4.0, plot.bottom() + 6.0), &format!("Next: {}", c.class_name), &small, p.ink_soft);
+            slanted_label(&painter, pos2(cx + 4.0, plot.bottom() + 6.0), &format!("Current: {}", c.class_name), &small, p.ink_soft);
             if ui.rect_contains_pointer(next) {
                 let said = if c.fame > record {
                     format!("{}: {} fame, already past your best of {}", c.class_name, num(c.fame), num(record))
                 } else {
                     format!("{}: {} fame, {} more to beat your best of {}", c.class_name, num(c.fame), num(record - c.fame + 1), num(record))
                 };
-                widgets::quick_tip(ui, next, "best-next", &format!("Your most played character lately. {said}"));
+                widgets::quick_tip(ui, next, "best-next", &format!("Your current character (the most played lately). {said}"));
             }
         }
         None => {
