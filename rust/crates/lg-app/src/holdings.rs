@@ -148,6 +148,10 @@ pub struct Holdings {
     /// The places gone in the order put (Java's `HashMap` order), and the journal lines already in the file.
     pub(crate) gone_keys: Vec<String>,
     pub(crate) journal_written: usize,
+    /// What the app does not follow yet (moves and uses with objects it does not know), to learn from: this app's
+    /// own file (`other-objects.txt`), so the journal stays as Java's; and the lines already in it.
+    pub notes: Vec<String>,
+    pub(crate) notes_written: usize,
     /// The file's text at the last save, until written.
     pub(crate) saved: Option<String>,
 }
@@ -183,9 +187,10 @@ impl Ctx<'_> {
 }
 
 impl Holdings {
-    /// A journal line of its own (place "other"): what the app does not follow yet, to learn from.
+    /// A line of its own (place "other"): what the app does not follow yet, to learn from. Kept apart from the
+    /// journal (see `notes`).
     pub fn note(&mut self, c: &Ctx, text: &str) {
-        self.line(c, "other", text);
+        self.notes.push(format!("{}  {:<15} {}", c.time, "other", text));
     }
 
     fn line(&mut self, c: &Ctx, place: &str, text: &str) {

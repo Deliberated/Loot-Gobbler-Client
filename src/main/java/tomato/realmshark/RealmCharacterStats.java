@@ -294,8 +294,9 @@ public class RealmCharacterStats {
                 santas_workshop,
                 secluded_thicket,
                 snake_pit,
-                spectral_penitentiary,
+                // in the order of CharacterStatistics.DUNGEON_NAMES (Spider Den first), not alphabetical
                 spider_den,
+                spectral_penitentiary,
                 sprite_world,
                 sulfurous_wetlands,
                 the_crawling_depths,

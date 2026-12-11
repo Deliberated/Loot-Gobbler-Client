@@ -146,6 +146,7 @@ impl App {
             write("holdings.json", text)?;
         }
         self.append_journal(dir)?;
+        self.append_notes(dir)?;
         if std::mem::take(&mut self.profile.dirty) {
             write("profile.json", profile(&self.profile))?;
         }
@@ -268,6 +269,27 @@ impl App {
             write!(f, "{line}{LINE_END}")?;
         }
         h.journal_written = h.journal.len();
+        Ok(())
+    }
+}
+
+impl App {
+    /// The new lines of what the app does not follow yet (this app's own file; Java has none), appended.
+    fn append_notes(&mut self, dir: &Path) -> std::io::Result<()> {
+        use std::io::Write as _;
+        let h = &mut self.holdings;
+        if h.notes_written >= h.notes.len() {
+            return Ok(());
+        }
+        let path = dir.join("other-objects.txt");
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() > 2_000_000) {
+            std::fs::rename(&path, dir.join("other-objects.old.txt"))?;
+        }
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
+        for line in &h.notes[h.notes_written..] {
+            write!(f, "{line}{LINE_END}")?;
+        }
+        h.notes_written = h.notes.len();
         Ok(())
     }
 }
