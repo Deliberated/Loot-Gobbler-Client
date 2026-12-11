@@ -22,7 +22,18 @@ pub fn colours(p: &Palette) -> [Color32; 10] {
 }
 
 /// A player's own colour, from their name: the same in every Gobbler, whoever's chart it is.
-pub fn colour_of(name: &str) -> Color32 {
+/// The colours to pick from: the balloons' (as in the caravan), inner and outer gores together (the nine pastels and
+/// the first balloon's sage sides), then deeper ones of the same for when more players are shown than that.
+const SET: [u32; 20] = [
+    0xC98A9A, 0xE9B48F, 0xE8D58A, 0xA3D3AE, 0x8FCFC6, 0x95BEDD, 0xB3A3D9, 0xD7A8CF, 0xE79F94, 0x9FB3AC, 0x90636E, 0xA78166, 0xA79963, 0x75977D, 0x66958E, 0x6B889F, 0x80759C, 0x9A7895, 0xA6726A, 0x72807B
+];
+
+fn hex(c: u32) -> Color32 {
+    Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
+}
+
+/// The place in [`SET`] a name likes best, the same for everyone.
+fn liked(name: &str) -> usize {
     let mut h = name.trim().to_lowercase().bytes().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
     // mixed well, so names alike still land far apart
     h ^= h >> 16;
@@ -30,11 +41,38 @@ pub fn colour_of(name: &str) -> Color32 {
     h ^= h >> 13;
     h = h.wrapping_mul(0xc2b2_ae35);
     h ^= h >> 16;
-    // the hue from the name; saturation and brightness a little apart too, so close hues still differ
-    let hue = (h % 360) as f32 / 360.0;
-    let sat = 0.62 + ((h >> 9) % 4) as f32 * 0.08;
-    let val = 0.72 + ((h >> 13) % 4) as f32 * 0.07;
-    egui::ecolor::HsvaGamma { h: hue, s: sat, v: val, a: 1.0 }.into()
+    (h % SET.len() as u32) as usize
+}
+
+/// How far apart two colours look (a weighted RGB distance).
+fn apart(a: u32, b: u32) -> f32 {
+    let (r1, g1, b1) = (((a >> 16) & 255) as f32, ((a >> 8) & 255) as f32, (a & 255) as f32);
+    let (r2, g2, b2) = (((b >> 16) & 255) as f32, ((b >> 8) & 255) as f32, (b & 255) as f32);
+    let rm = (r1 + r2) / 2.0;
+    ((2.0 + rm / 256.0) * (r1 - r2).powi(2) + 4.0 * (g1 - g2).powi(2) + (2.0 + (255.0 - rm) / 256.0) * (b1 - b2).powi(2)).sqrt()
+}
+
+/// A player's own colour, the same in every Gobbler.
+pub fn colour_of(name: &str) -> Color32 {
+    hex(SET[liked(name)])
+}
+
+/// Colours for players shown together, the first ones first: each keeps their own colour unless one already shown
+/// has it or one much alike; then the next free one far enough from all taken (or, when none is, the farthest).
+pub fn colours_of(names: &[&str]) -> Vec<Color32> {
+    const FAR: f32 = 60.0;
+    let mut taken: Vec<usize> = Vec::with_capacity(names.len());
+    for name in names {
+        let start = liked(name);
+        let free: Vec<usize> = (0..SET.len()).map(|k| (start + k) % SET.len()).filter(|k| !taken.contains(k)).collect();
+        let nearest = |k: usize| taken.iter().map(|t| apart(SET[k], SET[*t])).fold(f32::INFINITY, f32::min);
+        let pick = free.iter().copied().find(|k| nearest(*k) >= FAR).or_else(|| {
+            free.iter().copied().max_by(|a, b| nearest(*a).total_cmp(&nearest(*b)))
+        });
+        // more players than colours: theirs again
+        taken.push(pick.unwrap_or(start));
+    }
+    taken.into_iter().map(|k| hex(SET[k])).collect()
 }
 
 const ICON: f32 = 34.0;

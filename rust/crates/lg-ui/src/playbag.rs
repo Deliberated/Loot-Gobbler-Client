@@ -374,6 +374,19 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
     let mut flow_nodes = Vec::new();
     let mut flow_runs = Vec::new();
     let mut flow_names = Vec::new();
+    // no two alike: you first, then the most played with
+    let named: Vec<&str> = std::iter::once(me.map_or("You", |m| mine.mates[m].name.as_str()))
+        .chain(flows.iter().filter(|f| !f.2.is_empty()).map(|f| f.2.as_str()))
+        .collect();
+    let mut fresh = crate::chord::colours_of(&named).into_iter();
+    if let Some(c) = fresh.next() {
+        you.colour = c;
+    }
+    for f in flows.iter_mut().filter(|f| !f.2.is_empty()) {
+        if let Some(c) = fresh.next() {
+            f.0.colour = c;
+        }
+    }
     for (n, r, name) in flows {
         flow_nodes.push(n);
         flow_runs.push(r);
@@ -398,6 +411,10 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
         status = Some("Log in on the Server tab to see your whole guild.".into());
         Default::default()
     };
+    let stacked = |i: usize| guild.others > 0 && i + 1 == guild.mates.len();
+    let guild_colours = crate::chord::colours_of(
+        &guild.mates.iter().enumerate().filter(|(i, _)| !stacked(*i)).map(|(_, m)| m.name.as_str()).collect::<Vec<_>>(),
+    );
     let nodes: Vec<crate::chord::Node> = guild
         .mates
         .iter()
@@ -410,7 +427,7 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
             crate::chord::Node {
                 name: if m.me { format!("{} (you)", m.name) } else { m.name.clone() },
                 icon: look(icons, m),
-                colour: crate::chord::colour_of(&m.name),
+                colour: guild_colours.get(i).copied().unwrap_or_else(|| crate::chord::colour_of(&m.name)),
             }
         })
         .collect();
@@ -1006,9 +1023,32 @@ fn best_so_far(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Ic
     let next = egui::Rect::from_min_max(pos2(cx - bar_w / 2.0, y(record as f64)), pos2(cx + bar_w / 2.0, plot.bottom()));
     painter.rect_filled(next, 3.0, p.gold.gamma_multiply(0.08));
     painter.rect_stroke(next, 3.0, egui::Stroke::new(1.0, p.gold), egui::StrokeKind::Inside);
-    slanted_label(&painter, pos2(cx + 4.0, plot.bottom() + 6.0), "Next?", &small, p.ink_soft);
-    if ui.rect_contains_pointer(next) {
-        widgets::quick_tip(ui, next, "best-next", &format!("Your next character to beat {} fame", num(record)));
+    // who is up next: your most played character lately (else the one played last), standing on the empty bar
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+    let up = app.characters.most_played(now).or_else(|| app.characters.last_played_char());
+    match up {
+        Some(c) => {
+            let size = (col * 0.8).clamp(16.0, 32.0);
+            let skin = if c.skin > 0 { c.skin } else { c.class_type };
+            if let Some(t) = icons.skin(ui.ctx(), data, skin, c.tex1, c.tex2, size as u32) {
+                painter.image(t.id(), egui::Rect::from_center_size(pos2(cx, next.top() - 4.0 - size / 2.0), vec2(size, size)), uv, egui::Color32::WHITE);
+            }
+            slanted_label(&painter, pos2(cx + 4.0, plot.bottom() + 6.0), &format!("Next: {}", c.class_name), &small, p.ink_soft);
+            if ui.rect_contains_pointer(next) {
+                let said = if c.fame > record {
+                    format!("{}: {} fame, already past your best of {}", c.class_name, num(c.fame), num(record))
+                } else {
+                    format!("{}: {} fame, {} more to beat your best of {}", c.class_name, num(c.fame), num(record - c.fame + 1), num(record))
+                };
+                widgets::quick_tip(ui, next, "best-next", &format!("Your most played character lately. {said}"));
+            }
+        }
+        None => {
+            slanted_label(&painter, pos2(cx + 4.0, plot.bottom() + 6.0), "Next?", &small, p.ink_soft);
+            if ui.rect_contains_pointer(next) {
+                widgets::quick_tip(ui, next, "best-next", &format!("Your next character to beat {} fame", num(record)));
+            }
+        }
     }
     // the best so far, stepping up where it was beaten
     let stroke = egui::Stroke::new(2.0, line);
@@ -1614,21 +1654,49 @@ fn window_bar(ui: &mut Ui, p: &Palette, n: usize, at: usize) -> Option<usize> {
         let x = track.left() + k as f32 * step;
         painter.line_segment([pos2(x, track.top() + 6.0), pos2(x, track.bottom() - 6.0)], egui::Stroke::new(1.0, p.line));
     }
-    let goal = track.left() + at as f32 * step;
-    let x = ui.ctx().animate_value_with_time(egui::Id::unique("playbag-window-thumb"), goal - track.left(), 0.12) + track.left();
-    let thumb = egui::Rect::from_min_size(pos2(x, track.top()), vec2(step, H)).shrink(2.0);
-    painter.rect_filled(thumb, H / 2.0, if resp.hovered() || resp.dragged() { p.gold_hover } else { p.gold });
-    let label = if at + 1 == n { format!("{} (the latest)", window_name(at)) } else { window_name(at) };
-    let label = format!("{}{}", label[..1].to_uppercase(), &label[1..]);
-    crate::jtext::draw(painter, pos2(r.center().x, track.bottom() + 6.0), Align2::CENTER_TOP, &label, &small, p.ink_soft);
-    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    if (resp.clicked() || resp.dragged())
+    // the thumb slides with the pointer while dragged (the hundred under its middle picked as it goes) and glides to
+    // the hundred's place once let go or clicked
+    let anim = egui::Id::unique("playbag-window-thumb");
+    let grab_id = egui::Id::unique("playbag-window-grab");
+    let shown_x = ui.ctx().animate_value_with_time(anim, at as f32 * step, 0.28);
+    let mut picked = None;
+    let mut x = shown_x;
+    if resp.drag_started()
+        && let Some(q) = resp.interact_pointer_pos()
+    {
+        let rel = q.x - track.left();
+        // held where it was grabbed, or by its middle when grabbed off the thumb
+        let grab = if rel >= shown_x && rel <= shown_x + step { rel - shown_x } else { step / 2.0 };
+        ui.data_mut(|d| d.insert_temp(grab_id, grab));
+    }
+    if resp.dragged()
+        && let Some(q) = resp.interact_pointer_pos()
+    {
+        let grab: f32 = ui.data(|d| d.get_temp(grab_id)).unwrap_or(step / 2.0);
+        x = (q.x - track.left() - grab).clamp(0.0, w - step);
+        ui.ctx().animate_value_with_time(anim, x, 0.0);
+        let k = ((x / step).round() as usize).min(n - 1);
+        if k != at {
+            picked = Some(k);
+        }
+    } else if resp.clicked()
         && let Some(q) = resp.interact_pointer_pos()
     {
         let k = (((q.x - track.left()) / step).floor().max(0.0) as usize).min(n - 1);
         if k != at {
-            return Some(k);
+            picked = Some(k);
         }
+    }
+    let x = x + track.left();
+    let thumb = egui::Rect::from_min_size(pos2(x, track.top()), vec2(step, H)).shrink(2.0);
+    painter.rect_filled(thumb, H / 2.0, if resp.hovered() || resp.dragged() { p.gold_hover } else { p.gold });
+    let shown = picked.unwrap_or(at);
+    let label = if shown + 1 == n { format!("{} (the latest)", window_name(shown)) } else { window_name(shown) };
+    let label = format!("{}{}", label[..1].to_uppercase(), &label[1..]);
+    crate::jtext::draw(painter, pos2(r.center().x, track.bottom() + 6.0), Align2::CENTER_TOP, &label, &small, p.ink_soft);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if picked.is_some() {
+        return picked;
     }
     None
 }

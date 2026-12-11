@@ -122,11 +122,17 @@ fn merged(v: &Visit) -> Vec<Exalt> {
 
 /// The settings bar on top of a Battles page (for now one switch): whether it was flipped, and the room below it.
 pub(crate) fn toggle_strip(ui: &Ui, p: &Palette, body: Rect, label: &str, on: bool, id: &str, tip: &str) -> (bool, Rect) {
+    stops_strip(ui, p, body, label, 2, usize::from(on), id, tip)
+}
+
+/// [`toggle_strip`] with more stops than two (a click goes to the next).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn stops_strip(ui: &Ui, p: &Palette, body: Rect, label: &str, stops: usize, stop: usize, id: &str, tip: &str) -> (bool, Rect) {
     let strip = Rect::from_min_size(body.min, vec2(body.width(), 50.0));
     ui.painter().rect(strip, 0.0, p.paper, Stroke::new(1.0, p.line), StrokeKind::Inside);
     let tip: Vec<widgets::TipLine> = vec![vec![(tip.to_string(), None, false)]];
     let (_, flipped) =
-        crate::suggested::switch_row(ui, p, pos2(strip.left() + 14.0, strip.center().y - 15.0), 230.0, label, 2, usize::from(on), id, &tip);
+        crate::suggested::switch_row(ui, p, pos2(strip.left() + 14.0, strip.center().y - 15.0), if stops == 2 { 230.0 } else { 340.0 }, label, stops, stop, id, &tip);
     (flipped, Rect::from_min_max(pos2(body.left(), strip.bottom() + 8.0), body.max))
 }
 

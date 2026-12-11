@@ -293,14 +293,22 @@ fn tether_icon(p: &egui::Painter, r: Rect, style: usize) {
     }
 }
 
-/// A balloon's five gores (whose it is, the colour picked; None: the first, rose with sage sides): the colour
-/// picked in the middle, a second pastel on both sides, picked at random among the others but the same for that
-/// player and colour wherever it is drawn.
+/// The colours of a player who never picked any: a middle and sides drawn at random once by their member id, so
+/// they keep them (in every Gobbler alike) until they pick their own.
+fn unpicked_balloon(player: i64) -> i64 {
+    let n = BALLOON_COLOURS.len() as i64;
+    let mut rnd = lg_app::java::JavaRandom::new(player.wrapping_mul(0x9E37_79B9).wrapping_add(17));
+    let middle = i64::from(rnd.next_int(n as i32));
+    let side = (middle + 1 + i64::from(rnd.next_int(n as i32 - 1))) % n;
+    middle + n * (side + 1)
+}
+
+/// A balloon's five gores (whose it is, the colour picked; None: [`unpicked_balloon`]): the colour picked in the
+/// middle, a second pastel on both sides, picked at random among the others but the same for that player and colour
+/// wherever it is drawn.
 fn balloon_gores(player: i64, colour: Option<i32>) -> [Color32; 5] {
     let n = BALLOON_COLOURS.len() as i64;
-    let Some(v) = colour.map(i64::from).filter(|v| (0..n * (n + 1)).contains(v)) else {
-        return [rgb(0x9FB3AC), BALLOON_CREAM, BALLOON_COLOURS[0], BALLOON_CREAM, rgb(0x9FB3AC)];
-    };
+    let v = colour.map(i64::from).filter(|v| (0..n * (n + 1)).contains(v)).unwrap_or_else(|| unpicked_balloon(player));
     // from 9 up the sides' colour comes with it (middle + 9 * (side + 1)); below, one picked for the player
     let i = v % n;
     let other = if v >= n {

@@ -1143,7 +1143,7 @@ Click it to see who they are.",
             ),
             step(
                 "Your runs with them",
-                "With Show cheaters on, every run with one of them in its boss fights is tagged, the others greyed out.
+                "With Show cheaters on (potential cheaters or cheaters), every run with one of them in its boss fights is tagged, the others greyed out.
 
 How many more are above or below shows at the edges: click it to scroll there.",
                 Some("Battles:cheaters"),
@@ -1324,7 +1324,7 @@ The dungeon goes along with your report. You can update it or take it back the s
                 "Everyone sees it",
                 "Your report goes to your Gobbler server. Every Gobbler there then marks that player with a red REPORTED tag, wherever they show up in a damage table, with how many reported them. Hover the tag to read the reports.
 
-With Show cheaters on, runs with a reported player are tagged too.",
+With Show cheaters on cheaters, runs with a reported player are tagged too.",
                 None,
                 vec!["dps.damage"],
                 Vec::new(),

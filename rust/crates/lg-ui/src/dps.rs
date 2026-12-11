@@ -51,15 +51,16 @@ pub struct DpsView {
     /// Toggled boss blocks: logged runs' opened ones, the live run's collapsed ones.
     pub expanded: HashSet<String>,
     held_opened: i64,
-    /// "Show cheaters": the runs without a suspect greyed out, those with one tagged.
-    pub show_cheaters: bool,
+    /// "Show cheaters", three stops: off (0); the runs with a potential cheater tagged (1), or those with a cheater
+    /// (2: by the records or reported), the others greyed out.
+    pub show_cheaters: u8,
     /// Where the run history scrolls to next (from the "more above / below" marks).
     scroll_to: Option<f32>,
 }
 
 impl Default for DpsView {
     fn default() -> Self {
-        DpsView { selected: None, hold: true, expanded: HashSet::new(), held_opened: 0, show_cheaters: false, scroll_to: None }
+        DpsView { selected: None, hold: true, expanded: HashSet::new(), held_opened: 0, show_cheaters: 0, scroll_to: None }
     }
 }
 
@@ -149,17 +150,19 @@ Off: show only what you click.",
         let shown = picked.or(held).or(live);
         let shown_live = picked.is_none() && held.is_none();
         // the bar on top: the switches (for now: Show cheaters)
-        let (flipped, below) = crate::battles::toggle_strip(
+        const SHOWN: [&str; 3] = ["Show cheaters: off", "Show: potential cheaters", "Show: cheaters"];
+        let (flipped, below) = crate::battles::stops_strip(
             ui,
             &p,
             body,
-            "Show cheaters",
-            self.show_cheaters,
+            SHOWN[usize::from(self.show_cheaters.min(2))],
+            3,
+            usize::from(self.show_cheaters.min(2)),
             "dps-show-cheaters",
-            "On: the runs with a potential cheater or cheater in their boss fights tagged, the others greyed out",
+            "Potential cheaters: the runs with one in their boss fights tagged, the others greyed out. Cheaters: the same              for cheaters by their records or reported. Click for the next",
         );
         if flipped {
-            self.show_cheaters = !self.show_cheaters;
+            self.show_cheaters = (self.show_cheaters + 1) % 3;
         }
         // the boss damage and the run history beside it
         let (main, _) = widgets::side_split(ui, c.p, c.props, "dps", below, 400.0, 220.0, 200.0, None);
@@ -306,31 +309,23 @@ Off: show only what you click.",
             |ui, _| {
                 // with "Show cheaters" on: each run's worst suspect (the others' rows greyed out), and where they lie
                 let flag = |r: &Run| -> Option<(String, Color32)> {
-                    if !show_cheaters {
+                    if show_cheaters == 0 {
                         return None;
                     }
-                    // a cheater (by their record), or a potential one in one of this run's fights
-                    let level = r
-                        .bosses
-                        .iter()
-                        .flat_map(|b| b.players.iter().map(move |x| (b, x)))
-                        .filter(|(_, x)| !x.me)
-                        .filter_map(|(b, x)| {
-                            let sure = suspects.get(&x.name.to_lowercase()).is_some_and(|s| s.level == lg_app::suspects::Level::Sure);
-                            if sure {
-                                Some(lg_app::suspects::Level::Sure)
-                            } else {
-                                lg_app::suspects::god_mode(b, x).then_some(lg_app::suspects::Level::Potential)
-                            }
-                        })
-                        .max();
-                    // reported by the server's members: above a potential cheater, below a cheater by the records
-                    if level != Some(lg_app::suspects::Level::Sure)
-                        && r.bosses.iter().flat_map(|b| &b.players).any(|x| !x.me && app.server.reported(&x.name).is_some())
-                    {
-                        return Some(("REPORTED".into(), crate::suspects::colours("CHEATER").1));
+                    let others = || r.bosses.iter().flat_map(|b| b.players.iter().map(move |x| (b, x))).filter(|(_, x)| !x.me);
+                    let sure = |x: &PlayerRow| suspects.get(&x.name.to_lowercase()).is_some_and(|s| s.level == lg_app::suspects::Level::Sure);
+                    if show_cheaters == 1 {
+                        // a potential cheater in one of this run's fights (not one already a cheater)
+                        let potential = others().any(|(b, x)| !sure(x) && app.server.reported(&x.name).is_none() && lg_app::suspects::god_mode(b, x));
+                        return potential.then(|| crate::suspects::tag_of(lg_app::suspects::Level::Potential, "CHEATER"));
                     }
-                    Some(crate::suspects::tag_of(level?, "CHEATER"))
+                    // a cheater by their record, else one reported by the server's members
+                    if others().any(|(_, x)| sure(x)) {
+                        return Some(crate::suspects::tag_of(lg_app::suspects::Level::Sure, "CHEATER"));
+                    }
+                    others()
+                        .any(|(_, x)| app.server.reported(&x.name).is_some())
+                        .then(|| ("REPORTED".into(), crate::suspects::colours("CHEATER").1))
                 };
                 let mut marks: Vec<(f32, Color32)> = Vec::new();
                 let mut area = egui::ScrollArea::vertical().id_salt("run-history");
@@ -346,7 +341,7 @@ Off: show only what you click.",
                     if let Some(l) = live {
                         let sel = self.selected.is_none() && held.is_none();
                         let f = flag(l);
-                        let dim = show_cheaters && f.is_none();
+                        let dim = show_cheaters > 0 && f.is_none();
                         if let Some((_, c)) = &f {
                             marks.push((y - top.y, *c));
                         }
@@ -369,7 +364,7 @@ Off: show only what you click.",
                     for run in &runs {
                         let sel = self.selected == Some(run.start) || held.is_some_and(|h| std::ptr::eq(h, *run));
                         let f = flag(run);
-                        let dim = show_cheaters && f.is_none();
+                        let dim = show_cheaters > 0 && f.is_none();
                         if let Some((_, c)) = &f {
                             marks.push((y - top.y, *c));
                         }

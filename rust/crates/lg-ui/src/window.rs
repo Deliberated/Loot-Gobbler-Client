@@ -494,11 +494,12 @@ impl Window {
                 self.battles.page = 0;
                 self.battles.selected = p[6..].parse().unwrap_or(0);
             }
-            // from the Overview's Duped Dungeons: the dungeons, those that look duped framed in gold
-            ("Battles", "cheaters") => {
+            // from the Overview's cheaters: the runs with a cheater tagged, or with a potential one when none
+            ("Battles", p @ ("cheaters" | "potential")) => {
                 self.battles.page = 1;
-                self.battles.dps.show_cheaters = true;
+                self.battles.dps.show_cheaters = if p == "cheaters" { 2 } else { 1 };
             }
+            // from the Overview's Duped Dungeons: the dungeons, those that look duped framed in gold
             ("Battles", "dupes") => {
                 self.battles.page = 0;
                 self.battles.show_dupes = true;

@@ -1004,7 +1004,7 @@ fn nice_to_know(ui: &mut Ui, p: &Palette, app: &App, now: i64, w: f32, gap: f32)
     let h = 64.0;
     let top = ui.cursor().min;
     let boxes = [
-        ("Cheaters in the last week", pc, sc, "potential cheater", "cheater", Some("Battles:cheaters"), who, Some((pc_new, sc_new))),
+        ("Cheaters in the last week", pc, sc, "potential cheater", "cheater", Some(if sc > 0 { "Battles:cheaters" } else { "Battles:potential" }), who, Some((pc_new, sc_new))),
         ("Duped dungeons in the last week", pd, sd, "potential dupe", "dupe", Some("Battles:dupes"), where_, None),
     ];
     for (k, (title, potential, sure, one, other, open, names, fresh_n)) in boxes.into_iter().enumerate() {
