@@ -37,14 +37,13 @@ fn at(c: Pos2, r: f32, a: f32) -> Pos2 {
     c + vec2(a.cos(), a.sin()) * r
 }
 
-/// How far a band's bend sits from the centre toward the middle of its two ends (0: through the centre). Above 0 the
-/// bows stay shallower, and between neighbours the turn is wide and round instead of a sharp point.
-const PULL: f32 = 0.4;
-
-/// A band's side from `p0` to `p1`, bent toward the centre `c`.
-fn side(c: Pos2, p0: Pos2, p1: Pos2, t: f32) -> Pos2 {
+/// A band's side from `p0` to `p1` (on the circle `r` around `c`), bent toward the centre: as far as through it for
+/// ends across the circle (as the bands always were), less the closer the ends lie, so a short span (the inner edge
+/// between neighbours) dips about as deep as it is wide instead of a long spike.
+fn side(c: Pos2, r: f32, p0: Pos2, p1: Pos2, t: f32) -> Pos2 {
     let mid = pos2((p0.x + p1.x) / 2.0, (p0.y + p1.y) / 2.0);
-    bezier(p0, c + (mid - c) * PULL, p1, t)
+    let k = (p0.distance(p1) / (2.0 * r)).clamp(0.0, 1.0).powf(0.6);
+    bezier(p0, mid + (c - mid) * k, p1, t)
 }
 
 fn bezier(p0: Pos2, c: Pos2, p1: Pos2, t: f32) -> Pos2 {
@@ -57,8 +56,8 @@ fn bezier(p0: Pos2, c: Pos2, p1: Pos2, t: f32) -> Pos2 {
 fn band(mesh: &mut Mesh, c: Pos2, r: f32, (a0, a1): (f32, f32), (b0, b1): (f32, f32), (ca, cb): (Color32, Color32), alpha: f32) {
     let along = |t: f32| crate::radar::mix(ca, cb, t).gamma_multiply(alpha);
     let (pa0, pa1, pb0, pb1) = (at(c, r, a0), at(c, r, a1), at(c, r, b0), at(c, r, b1));
-    let side_l = |t: f32| side(c, pa0, pb1, t);
-    let side_r = |t: f32| side(c, pa1, pb0, t);
+    let side_l = |t: f32| side(c, r, pa0, pb1, t);
+    let side_r = |t: f32| side(c, r, pa1, pb0, t);
     let base = mesh.vertices.len() as u32;
     for k in 0..=STEPS {
         let t = k as f32 / STEPS as f32;
@@ -109,13 +108,13 @@ fn in_band(q: Pos2, c: Pos2, r: f32, (a0, a1): (f32, f32), (b0, b1): (f32, f32))
         poly.push(at(c, r, a0 + (a1 - a0) * k as f32 / 8.0));
     }
     for k in 0..=STEPS {
-        poly.push(side(c, pa1, pb0, k as f32 / STEPS as f32));
+        poly.push(side(c, r, pa1, pb0, k as f32 / STEPS as f32));
     }
     for k in 0..=8 {
         poly.push(at(c, r, b0 + (b1 - b0) * k as f32 / 8.0));
     }
     for k in 0..=STEPS {
-        poly.push(side(c, pb1, pa0, k as f32 / STEPS as f32));
+        poly.push(side(c, r, pb1, pa0, k as f32 / STEPS as f32));
     }
     let mut inside = false;
     let mut j = poly.len() - 1;
