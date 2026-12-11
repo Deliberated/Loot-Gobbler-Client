@@ -508,6 +508,46 @@ fn body(
                         _ => "",
                     };
                     let cr = combo(&painter, &p, bx, cy, cw, shown);
+                    // a click opens the list of the bundled sounds under it; one picked is kept (and heard), a click
+                    // anywhere else closes it
+                    let id = egui::Id::unique("sound-combo").with(s.key);
+                    let resp = ui.interact(cr, id, egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if resp.hovered() {
+                        painter.rect_stroke(cr, 0.0, Stroke::new(1.0, p.gold_hover), StrokeKind::Inside);
+                    }
+                    let open_id = id.with("open");
+                    let mut open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+                    if resp.clicked() {
+                        open = !open;
+                    }
+                    if open {
+                        let picked = s.builtin(props).filter(|_| s.setting(props) != "off");
+                        let list = egui::Area::new(id.with("list"))
+                            .order(egui::Order::Foreground)
+                            .fixed_pos(pos2(cr.left(), cr.bottom() + 2.0))
+                            .show(ui.ctx(), |ui| {
+                                egui::Frame::NONE.fill(p.paper).stroke(Stroke::new(1.0, p.gold)).show(ui, |ui| {
+                                    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                                    for (bi, b) in s.builtins.iter().enumerate() {
+                                        let (r, rr) = ui.allocate_exact_size(vec2(cw, 30.0), egui::Sense::click());
+                                        let rr = rr.on_hover_cursor(egui::CursorIcon::PointingHand);
+                                        if rr.hovered() {
+                                            ui.painter().rect_filled(r, 0.0, p.gold.gamma_multiply(0.18));
+                                        }
+                                        let ink = if picked == Some(bi) { p.gold } else { p.ink };
+                                        jtext::draw(ui.painter(), pos2(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, b, &f, ink);
+                                        if rr.clicked() {
+                                            zones.borrow_mut().push(Zone::Now(s.key.into(), format!("builtin:{b}")));
+                                            open = false;
+                                        }
+                                    }
+                                });
+                            });
+                        if open && !resp.clicked() && ui.input(|i| i.pointer.any_click()) && !list.response.contains_pointer() {
+                            open = false;
+                        }
+                    }
+                    ui.data_mut(|d| d.insert_temp(open_id, open));
                     bx = cr.right() + 6.0 + 8.0 + 6.0;
                 }
                 let cur = s.current(props);
