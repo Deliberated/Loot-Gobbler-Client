@@ -1,7 +1,7 @@
 //! Loot Gobbler's window (egui), as the Java app's: its theme, the frame around the views, the views.
 
 // painting takes a painter, the palette, a place, the content and its colours: more than seven arguments is normal here
-#![allow(clippy::too_many_arguments)]
+#![allow(clippy::too_many_arguments, clippy::type_complexity, clippy::needless_range_loop)]
 
 pub mod account;
 pub mod battles;

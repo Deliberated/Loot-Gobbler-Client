@@ -960,7 +960,7 @@ fn top_characters(app: &App) -> Best<'_> {
         })
         .filter(|r| r.1 > 0)
         .collect();
-    best.sort_by(|a, b| b.1.cmp(&a.1));
+    best.sort_by_key(|r| std::cmp::Reverse(r.1));
     best.truncate(10);
     best.sort_by_key(|r| r.2);
     best

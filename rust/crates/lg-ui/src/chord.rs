@@ -323,7 +323,7 @@ pub fn chord(ui: &mut Ui, p: &Palette, id: &str, nodes: &[Node], m: &[Vec<u32>],
     if let Some(i) = hovered {
         let mut with: Vec<(usize, u32)> = (0..n).filter(|j| m[i][*j] > 0).map(|j| (j, m[i][j])).collect();
         with.sort_by_key(|(_, k)| std::cmp::Reverse(*k));
-        let mut tip = format!("{}", nodes[i].name);
+        let mut tip = nodes[i].name.to_string();
         for (j, k) in with {
             tip.push_str(&format!("\nwith {}: {}", nodes[j].name, what(k)));
         }

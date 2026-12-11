@@ -293,7 +293,7 @@ mod tests {
         // Sus took hits (no rule holds); reported at 15 after runs at 10 and 20; Ghost reported but never met
         let runs = vec![run(10, 300), run(20, 300)];
         let mut all = cheaters(&runs);
-        assert!(all.get("sus").is_none());
+        assert!(!all.contains_key("sus"));
         let reported: HashMap<String, i64> = [("sus".to_string(), 15), ("ghost".to_string(), 1)].into();
         with_reported(&mut all, &runs, &reported);
         let s = &all["sus"];

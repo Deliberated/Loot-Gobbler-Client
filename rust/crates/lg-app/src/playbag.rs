@@ -429,7 +429,7 @@ impl Playbag {
         p.recent.truncate(RECENT);
         clears.sort_by_key(|c| c.0);
         let mut before: Option<f64> = None;
-        for c in clears.chunks_exact(RECENT) {
+        for c in clears.as_chunks::<RECENT>().0 {
             let average = c.iter().map(|x| x.1).sum::<f64>() / RECENT as f64;
             let (up, down) = movers(c.iter().map(|x| (x.2, x.1)), before.unwrap_or(average));
             p.blocks.push(Block { start: c[0].0, end: c[RECENT - 1].0, average, up, down });
