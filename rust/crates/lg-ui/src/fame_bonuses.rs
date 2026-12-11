@@ -475,15 +475,7 @@ enum CellClick {
 
 /// A set's cell: its name, what dungeons, the bonus; filled from the left as far as the character got, the count at
 /// the right; the route mark top right tracks it on the quest route.
-fn cell(
-    ui: &Ui,
-    p: &Palette,
-    r: Rect,
-    set: &Set,
-    progress: (usize, usize, usize),
-    tracked: bool,
-    open: bool,
-) -> CellClick {
+fn cell(ui: &Ui, p: &Palette, r: Rect, set: &Set, progress: (usize, usize, usize), tracked: bool, open: bool) -> CellClick {
     let painter = ui.painter();
     // of all its dungeons (one the game does not count is done once the app saw you clear it)
     let (done, counted, unknown) = progress;

@@ -131,8 +131,17 @@ pub(crate) fn stops_strip(ui: &Ui, p: &Palette, body: Rect, label: &str, stops: 
     let strip = Rect::from_min_size(body.min, vec2(body.width(), 50.0));
     ui.painter().rect(strip, 0.0, p.paper, Stroke::new(1.0, p.line), StrokeKind::Inside);
     let tip: Vec<widgets::TipLine> = vec![vec![(tip.to_string(), None, false)]];
-    let (_, flipped) =
-        crate::suggested::switch_row(ui, p, pos2(strip.left() + 14.0, strip.center().y - 15.0), if stops == 2 { 230.0 } else { 340.0 }, label, stops, stop, id, &tip);
+    let (_, flipped) = crate::suggested::switch_row(
+        ui,
+        p,
+        pos2(strip.left() + 14.0, strip.center().y - 15.0),
+        if stops == 2 { 230.0 } else { 340.0 },
+        label,
+        stops,
+        stop,
+        id,
+        &tip,
+    );
     (flipped, Rect::from_min_max(pos2(body.left(), strip.bottom() + 8.0), body.max))
 }
 

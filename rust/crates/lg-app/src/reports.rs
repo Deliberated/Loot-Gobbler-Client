@@ -1,8 +1,8 @@
 //! Cheater reports: players the members of your Gobbler server reported as cheaters. Shared through the server, so
 //! every member's Gobbler marks a reported player wherever they show up (the DPS tab's damage tables and run list).
 
-use lg_world::json::Json;
 use crate::server::{boolean, long, text};
+use lg_world::json::Json;
 use std::collections::HashMap;
 
 /// One member's report: why, where, when; who only for moderators (empty otherwise).
@@ -32,7 +32,12 @@ pub fn reports_of(j: &Json) -> HashMap<String, Reported> {
             let notes = match r.get("notes") {
                 Some(Json::Array(n)) => n
                     .iter()
-                    .map(|n| Note { reason: text(n.get("reason")), dungeon: text(n.get("dungeon")), at: long(n.get("at")), by: text(n.get("by")) })
+                    .map(|n| Note {
+                        reason: text(n.get("reason")),
+                        dungeon: text(n.get("dungeon")),
+                        at: long(n.get("at")),
+                        by: text(n.get("by")),
+                    })
                     .collect(),
                 _ => Vec::new(),
             };

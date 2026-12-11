@@ -971,7 +971,16 @@ fn nice_to_know(ui: &mut Ui, p: &Palette, app: &App, now: i64, w: f32, gap: f32)
         .iter()
         .map(|(l, n)| {
             let reported = cheaters.get(&n.to_lowercase()).is_some_and(|s| s.reported);
-            format!("{n}{}", if reported { "  (reported)" } else if **l == Level::Sure { "  (cheater)" } else { "" })
+            format!(
+                "{n}{}",
+                if reported {
+                    "  (reported)"
+                } else if **l == Level::Sure {
+                    "  (cheater)"
+                } else {
+                    ""
+                }
+            )
         })
         .collect();
     let mut where_: Vec<(String, usize, usize)> = Vec::new();
@@ -1004,7 +1013,16 @@ fn nice_to_know(ui: &mut Ui, p: &Palette, app: &App, now: i64, w: f32, gap: f32)
     let h = 64.0;
     let top = ui.cursor().min;
     let boxes = [
-        ("Cheaters in the last week", pc, sc, "potential cheater", "cheater", Some(if sc > 0 { "Battles:cheaters" } else { "Battles:potential" }), who, Some((pc_new, sc_new))),
+        (
+            "Cheaters in the last week",
+            pc,
+            sc,
+            "potential cheater",
+            "cheater",
+            Some(if sc > 0 { "Battles:cheaters" } else { "Battles:potential" }),
+            who,
+            Some((pc_new, sc_new)),
+        ),
         ("Duped dungeons in the last week", pd, sd, "potential dupe", "dupe", Some("Battles:dupes"), where_, None),
     ];
     for (k, (title, potential, sure, one, other, open, names, fresh_n)) in boxes.into_iter().enumerate() {
@@ -1043,7 +1061,14 @@ fn nice_to_know(ui: &mut Ui, p: &Palette, app: &App, now: i64, w: f32, gap: f32)
         for (n, new, c) in [(sure, sn, pur), (potential, pn, lav)] {
             // the new ones of the last 3 days after the count, softer
             if new > 0 {
-                let t = crate::jtext::draw(painter, pos2(x, r.top() + 12.0), egui::Align2::RIGHT_TOP, &format!("(+{new})"), &f, c.gamma_multiply(0.75));
+                let t = crate::jtext::draw(
+                    painter,
+                    pos2(x, r.top() + 12.0),
+                    egui::Align2::RIGHT_TOP,
+                    &format!("(+{new})"),
+                    &f,
+                    c.gamma_multiply(0.75),
+                );
                 x = t.left() - 4.0;
             }
             let t = crate::jtext::draw_bold(painter, pos2(x, r.top() + 12.0), egui::Align2::RIGHT_TOP, &n.to_string(), &f, c);
@@ -1172,7 +1197,12 @@ fn fame_box(ui: &Ui, p: &Palette, app: &App, props: &lg_app::properties::Propert
     // the game's fame icon
     if let Some(t) = icons.sprite(ui.ctx(), "lofiObj3", crate::playbag::FAME_SPRITE, 32) {
         let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-        painter.image(t.id(), egui::Rect::from_center_size(egui::pos2(r.left() + 30.0, r.center().y), egui::vec2(32.0, 32.0)), uv, Color32::WHITE);
+        painter.image(
+            t.id(),
+            egui::Rect::from_center_size(egui::pos2(r.left() + 30.0, r.center().y), egui::vec2(32.0, 32.0)),
+            uv,
+            Color32::WHITE,
+        );
     }
     crate::jtext::draw(
         painter,

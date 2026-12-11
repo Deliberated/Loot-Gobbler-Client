@@ -57,10 +57,8 @@ pub fn line_chart(
     let painter = ui.painter_at(rect.expand(6.0));
     let font = widgets::small();
     // the range from every point, so it holds still while scrolling
-    let (lo, hi, step) = nice(
-        points.iter().map(|x| x.value).fold(f64::MAX, f64::min),
-        points.iter().map(|x| x.value).fold(f64::MIN, f64::max),
-    );
+    let (lo, hi, step) =
+        nice(points.iter().map(|x| x.value).fold(f64::MAX, f64::min), points.iter().map(|x| x.value).fold(f64::MIN, f64::max));
     let label_w = [lo, hi].iter().map(|v| crate::jtext::width(&painter, &fmt(*v), &font)).fold(0.0f32, f32::max);
     let label_h = crate::jtext::height(&painter, &font);
     let (x0, x1) = (rect.left() + label_w + 12.0, rect.right() - 16.0);
@@ -210,7 +208,8 @@ pub fn line_chart(
             }
             let q = pos2(x_of(i), y_of(points[i].value));
             let above = q.y > plot.top() + plot.height() * 0.4;
-            let (anchor, pivot) = if above { (q - vec2(0.0, 20.0), Align2::CENTER_BOTTOM) } else { (q + vec2(0.0, 20.0), Align2::CENTER_TOP) };
+            let (anchor, pivot) =
+                if above { (q - vec2(0.0, 20.0), Align2::CENTER_BOTTOM) } else { (q + vec2(0.0, 20.0), Align2::CENTER_TOP) };
             let ground = egui::Color32::from_rgb(p.header.r(), p.header.g(), p.header.b());
             // it opens out of the point and closes back into it: growing from under half its size as it fades in, eased
             let e = 1.0 - (1.0 - t) * (1.0 - t);
@@ -223,23 +222,18 @@ pub fn line_chart(
             if t < 1.0 {
                 ui.ctx().request_repaint();
             }
-            egui::Area::new(area)
-                .order(egui::Order::Tooltip)
-                .fixed_pos(anchor)
-                .pivot(pivot)
-                .interactable(false)
-                .show(ui.ctx(), |ui| {
-                    ui.set_opacity(e);
-                    egui::Frame::new()
-                        .fill(ground)
-                        .stroke(egui::Stroke::new(1.0, p.gold.gamma_multiply(0.6)))
-                        .corner_radius(6.0)
-                        .inner_margin(egui::Margin::symmetric(8, 5))
-                        .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
-                            draw(ui, i);
-                        });
-                });
+            egui::Area::new(area).order(egui::Order::Tooltip).fixed_pos(anchor).pivot(pivot).interactable(false).show(ui.ctx(), |ui| {
+                ui.set_opacity(e);
+                egui::Frame::new()
+                    .fill(ground)
+                    .stroke(egui::Stroke::new(1.0, p.gold.gamma_multiply(0.6)))
+                    .corner_radius(6.0)
+                    .inner_margin(egui::Margin::symmetric(8, 5))
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
+                        draw(ui, i);
+                    });
+            });
         }
     }
     if let Some((q, which)) = lit {

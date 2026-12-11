@@ -458,7 +458,14 @@ fn detail(ui: &mut Ui, c: &mut Ctx, pet: &Pet, side: Rect) {
                     let t = app.zone.local_date_time(e.at);
                     let when = format!("{} {}", t.get(5..10).unwrap_or(""), t.get(11..16).unwrap_or(""));
                     let block = jtext::height(&painter, &f) + 2.0 + lhs;
-                    let nt = jtext::draw(&painter, pos2(x, cy - block / 2.0), Align2::LEFT_TOP, &widgets::fit(&painter, &name, &f, room), &f, p.ink);
+                    let nt = jtext::draw(
+                        &painter,
+                        pos2(x, cy - block / 2.0),
+                        Align2::LEFT_TOP,
+                        &widgets::fit(&painter, &name, &f, room),
+                        &f,
+                        p.ink,
+                    );
                     jtext::draw(&painter, pos2(x, nt.bottom() + 2.0), Align2::LEFT_TOP, &when, &fs, fixed::MUTED);
                     ty += row_h;
                 }

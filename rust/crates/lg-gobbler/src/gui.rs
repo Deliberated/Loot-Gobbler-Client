@@ -483,7 +483,8 @@ impl Gui {
         if entered != self.seen_visit {
             self.seen_visit = entered;
             if let Some(v) = &self.app.dungeon_visits.current
-                && let Some(d) = lg_app::suspects::dupe_on_entry(&self.app.dungeon_visits.visits, v, &self.app.world.data().dungeons.event_modifiers)
+                && let Some(d) =
+                    lg_app::suspects::dupe_on_entry(&self.app.dungeon_visits.visits, v, &self.app.world.data().dungeons.event_modifiers)
                 && d.in_a_row >= lg_app::suspects::ALERT_ROW
             {
                 lg_app::applog::line("dupes", &format!("{} entered with the modifiers of the {} before", v.dungeon, d.in_a_row - 1));

@@ -272,7 +272,10 @@ mod tests {
             visit("Pirate Cave", 3, &["X", "Y"]),
             visit("Ice Citadel", 4, &["Y", "X"]),
         ];
-        assert_eq!(dupe_on_entry(&v, &visit("Ice Citadel", 5, &["X", "Y", "|S"]), &HashSet::new()), Some(DupeOnEntry { in_a_row: 3, done: 3 }));
+        assert_eq!(
+            dupe_on_entry(&v, &visit("Ice Citadel", 5, &["X", "Y", "|S"]), &HashSet::new()),
+            Some(DupeOnEntry { in_a_row: 3, done: 3 })
+        );
         assert_eq!(dupe_on_entry(&v, &visit("Pirate Cave", 5, &["X", "Y"]), &HashSet::new()), Some(DupeOnEntry { in_a_row: 2, done: 1 }));
         assert_eq!(dupe_on_entry(&v, &visit("Ice Citadel", 5, &["Z"]), &HashSet::new()), None);
         assert_eq!(dupe_on_entry(&v, &visit("Ice Citadel", 5, &[]), &HashSet::new()), None);

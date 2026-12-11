@@ -111,9 +111,17 @@ pub fn treemap(ui: &mut Ui, p: &Palette, id: &str, groups: &[Group], h: f32, tel
         if has_head {
             let total = g.total();
             crate::jtext::draw(&painter, pos2(b.left() + 8.0, b.top() + HEAD / 2.0 + 1.0), Align2::LEFT_CENTER, &g.name, &head, p.ink);
-            crate::jtext::draw(&painter, pos2(b.right() - 8.0, b.top() + HEAD / 2.0 + 1.0), Align2::RIGHT_CENTER, &tell(total), &head, p.ink_muted);
+            crate::jtext::draw(
+                &painter,
+                pos2(b.right() - 8.0, b.top() + HEAD / 2.0 + 1.0),
+                Align2::RIGHT_CENTER,
+                &tell(total),
+                &head,
+                p.ink_muted,
+            );
         }
-        let inner = Rect::from_min_max(pos2(b.left() + GAP, b.top() + if has_head { HEAD } else { GAP }), pos2(b.right() - GAP, b.bottom() - GAP));
+        let inner =
+            Rect::from_min_max(pos2(b.left() + GAP, b.top() + if has_head { HEAD } else { GAP }), pos2(b.right() - GAP, b.bottom() - GAP));
         let mut parts: Vec<&Part> = g.parts.iter().filter(|x| x.value > 0.0).collect();
         parts.sort_by(|a, b| b.value.total_cmp(&a.value).then(a.name.cmp(&b.name)));
         let cells = squarify(&parts.iter().map(|x| x.value).collect::<Vec<_>>(), inner);

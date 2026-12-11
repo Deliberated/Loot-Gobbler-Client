@@ -81,7 +81,8 @@ impl DifficultyFilter {
         for (c, side, id, arrow) in [(lc, Side::UpTo, "difficulty-up-to", -1.0f32), (rc, Side::From, "difficulty-from", 1.0)] {
             let on = self.value.is_some() && self.side == side;
             let room = Rect::from_center_size(c, vec2(2.0 * CIRCLE_R, 2.0 * CIRCLE_R));
-            let resp = ui.interact(room.expand(3.0), ui.scope_id().with(id), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let resp =
+                ui.interact(room.expand(3.0), ui.scope_id().with(id), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
             let dist = ui.ctx().pointer_hover_pos().map(|h| h.distance(c));
             let (glow, size) = crate::radar::proximity_glow(ui, ui.scope_id().with((id, "glow")), dist, CIRCLE_R + 3.0, NEAR);
             if glow > 0.01 {
@@ -113,7 +114,9 @@ impl DifficultyFilter {
         }
 
         // the slider
-        let resp = ui.interact(track, ui.scope_id().with("difficulty-track"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let resp = ui
+            .interact(track, ui.scope_id().with("difficulty-track"), Sense::click_and_drag())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
         if let Some(h) = resp.interact_pointer_pos()
             && (resp.clicked() || resp.dragged() || resp.drag_started())
         {

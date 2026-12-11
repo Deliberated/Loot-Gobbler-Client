@@ -156,7 +156,8 @@ pub fn radar(ui: &mut Ui, p: &Palette, id: &str, axes: &[Axis], size: f32, tell:
             let o = at(i, 1.0);
             let mid = o + (o - c).normalized() * (ICON / 2.0 + 6.0);
             let d = hover.map(|h| h.distance(mid));
-            let close = d.map_or(0.0, |d| if d <= on_icon { 1.0 } else { (1.0 - (d - on_icon) / (near - on_icon).max(1.0)).clamp(0.0, 1.0) });
+            let close =
+                d.map_or(0.0, |d| if d <= on_icon { 1.0 } else { (1.0 - (d - on_icon) / (near - on_icon).max(1.0)).clamp(0.0, 1.0) });
             let key = ui.scope_id().with(("radar-icon", id, i));
             let grow = ui.ctx().animate_value_with_time(key.with("grow"), close, 0.15);
             let glow = ui.ctx().animate_bool_with_time(key.with("glow"), d.is_some_and(|d| d <= on_icon), GLOW_S);

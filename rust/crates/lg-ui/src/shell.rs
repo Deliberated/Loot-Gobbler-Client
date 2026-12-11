@@ -1052,7 +1052,13 @@ impl Shell {
                 "Take boxes out of the row: drop one here, or click for a cross on each"
             });
         let red = self.focus_deleting || over_cross;
-        let cross_ink = if red { fixed::RED } else if cross_resp.hovered() { p.gold_hover } else { fixed::MUTED };
+        let cross_ink = if red {
+            fixed::RED
+        } else if cross_resp.hovered() {
+            p.gold_hover
+        } else {
+            fixed::MUTED
+        };
         let cross_edge = p.gold.gamma_multiply(0.45);
         standing(&painter, cross_r, base, mix(p.sand, p.header, 0.35), Stroke::new(1.5, cross_edge), 0.0);
         let cc = pos2(cross_x + CROSS_VIS / 2.0, base - BOX_H / 2.0);
@@ -1113,7 +1119,14 @@ impl Shell {
             // over the cross: red all round, to go when let go
             let doomed = over_cross && drag_i == Some(i);
             let edge = if doomed { fixed::RED } else { edge };
-            standing(&painter, r, base, mix(mix(p.sand, p.header, 0.5), p.header, l.t), Stroke::new(if doomed { 2.5 } else { 1.5 + 1.0 * l.t }, edge), l.t);
+            standing(
+                &painter,
+                r,
+                base,
+                mix(mix(p.sand, p.header, 0.5), p.header, l.t),
+                Stroke::new(if doomed { 2.5 } else { 1.5 + 1.0 * l.t }, edge),
+                l.t,
+            );
             let ir = Rect::from_min_size(pos2(r.left() + 6.0, r.center().y - l.icon / 2.0), vec2(l.icon, l.icon));
             if let Some(t) = b.icon {
                 painter.image(

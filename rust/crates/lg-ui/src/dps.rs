@@ -221,21 +221,23 @@ Off: show only what you click.",
                             let visit = if run.guild_hall { None } else { visit_of(app, run, is_live) };
                             // the guildmates' own numbers in place of what was observed of them, once the visit is
                             // over (asked from the server like the dungeon views do)
-                            let shared = visit.filter(|_| !is_live && app.server.user.is_some() && app.server.state == lg_app::server::State::Online).and_then(|v| {
-                                let key = format!("{}/{}", v.dungeon, v.start);
-                                match app.server.mates.looks.get(&key) {
-                                    None => {
-                                        pending.borrow_mut().push(crate::window::Ask::Server(crate::window::ServerAsk::RunLooks(
-                                            v.dungeon.clone(),
-                                            v.start,
-                                            v.duration_ms,
-                                        )));
-                                        None
+                            let shared = visit
+                                .filter(|_| !is_live && app.server.user.is_some() && app.server.state == lg_app::server::State::Online)
+                                .and_then(|v| {
+                                    let key = format!("{}/{}", v.dungeon, v.start);
+                                    match app.server.mates.looks.get(&key) {
+                                        None => {
+                                            pending.borrow_mut().push(crate::window::Ask::Server(crate::window::ServerAsk::RunLooks(
+                                                v.dungeon.clone(),
+                                                v.start,
+                                                v.duration_ms,
+                                            )));
+                                            None
+                                        }
+                                        Some(lg_app::guild::Looks::Got(l)) => Some(lg_app::guild::with_shared(run, l, v.start)),
+                                        Some(_) => None,
                                     }
-                                    Some(lg_app::guild::Looks::Got(l)) => Some(lg_app::guild::with_shared(run, l, v.start)),
-                                    Some(_) => None,
-                                }
-                            });
+                                });
                             // bosses of the same name as one (The Third Dimension's cube blocks)
                             let run = &shared.as_ref().unwrap_or(run).merged();
                             // Moonlight Village: the three dancers' subtotal above them (under Umi)
@@ -313,10 +315,12 @@ Off: show only what you click.",
                         return None;
                     }
                     let others = || r.bosses.iter().flat_map(|b| b.players.iter().map(move |x| (b, x))).filter(|(_, x)| !x.me);
-                    let sure = |x: &PlayerRow| suspects.get(&x.name.to_lowercase()).is_some_and(|s| s.level == lg_app::suspects::Level::Sure);
+                    let sure =
+                        |x: &PlayerRow| suspects.get(&x.name.to_lowercase()).is_some_and(|s| s.level == lg_app::suspects::Level::Sure);
                     if show_cheaters == 1 {
                         // a potential cheater in one of this run's fights (not one already a cheater)
-                        let potential = others().any(|(b, x)| !sure(x) && app.server.reported(&x.name).is_none() && lg_app::suspects::god_mode(b, x));
+                        let potential =
+                            others().any(|(b, x)| !sure(x) && app.server.reported(&x.name).is_none() && lg_app::suspects::god_mode(b, x));
                         return potential.then(|| crate::suspects::tag_of(lg_app::suspects::Level::Potential, "CHEATER"));
                     }
                     // a cheater by their record, else one reported by the server's members
@@ -733,16 +737,7 @@ struct Who<'a> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn table(
-    ui: &Ui,
-    p: &Palette,
-    data: &lg_gamedata::GameData,
-    b: &Boss,
-    range: bool,
-    at: egui::Pos2,
-    w: f32,
-    who: Who,
-) -> f32 {
+fn table(ui: &Ui, p: &Palette, data: &lg_gamedata::GameData, b: &Boss, range: bool, at: egui::Pos2, w: f32, who: Who) -> f32 {
     let painter = &ui.painter().clone();
     let cols: &[&str] =
         if range { &["#", "Name", "Class", "DPS", "DMG", "%"] } else { &["#", "Player", "Class", "DPS", "DMG", "DMG Taken", "%"] };
@@ -862,11 +857,8 @@ fn table(
                     // the damage: how it was come by, yours sniffed (your own packets), the others' observed
                     if i == 4 {
                         // a guildmate's own sniffed numbers, through the server
-                        let (label, c) = if pl.me || pl.shared {
-                            ("SNIFFED", tag_colour::SNIFFED)
-                        } else {
-                            ("OBSERVED", tag_colour::OBSERVED)
-                        };
+                        let (label, c) =
+                            if pl.me || pl.shared { ("SNIFFED", tag_colour::SNIFFED) } else { ("OBSERVED", tag_colour::OBSERVED) };
                         let r = crate::widgets::tag(painter, pos2(tr.right() + 8.0, cy), label, c);
                         if pl.shared {
                             crate::widgets::tip(

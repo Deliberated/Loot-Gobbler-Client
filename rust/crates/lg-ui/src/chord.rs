@@ -18,14 +18,26 @@ pub struct Node {
 /// The colours the players take, in order (the app's colours first).
 pub fn colours(p: &Palette) -> [Color32; 10] {
     let hex = |c: u32| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
-    [p.gold, fixed::BLUE, fixed::RED, fixed::GREEN, fixed::PURPLE, hex(0x2A9D8F), hex(0xD9822B), hex(0xC2577F), hex(0x5C7AA6), hex(0x8A8F3C)]
+    [
+        p.gold,
+        fixed::BLUE,
+        fixed::RED,
+        fixed::GREEN,
+        fixed::PURPLE,
+        hex(0x2A9D8F),
+        hex(0xD9822B),
+        hex(0xC2577F),
+        hex(0x5C7AA6),
+        hex(0x8A8F3C),
+    ]
 }
 
 /// A player's own colour, from their name: the same in every Gobbler, whoever's chart it is.
 /// The colours to pick from: the balloons' (as in the caravan), inner and outer gores together (the nine pastels and
 /// the first balloon's sage sides), then deeper ones of the same for when more players are shown than that.
 const SET: [u32; 20] = [
-    0xC98A9A, 0xE9B48F, 0xE8D58A, 0xA3D3AE, 0x8FCFC6, 0x95BEDD, 0xB3A3D9, 0xD7A8CF, 0xE79F94, 0x9FB3AC, 0x90636E, 0xA78166, 0xA79963, 0x75977D, 0x66958E, 0x6B889F, 0x80759C, 0x9A7895, 0xA6726A, 0x72807B
+    0xC98A9A, 0xE9B48F, 0xE8D58A, 0xA3D3AE, 0x8FCFC6, 0x95BEDD, 0xB3A3D9, 0xD7A8CF, 0xE79F94, 0x9FB3AC, 0x90636E, 0xA78166, 0xA79963,
+    0x75977D, 0x66958E, 0x6B889F, 0x80759C, 0x9A7895, 0xA6726A, 0x72807B,
 ];
 
 fn hex(c: u32) -> Color32 {
@@ -66,9 +78,11 @@ pub fn colours_of(names: &[&str]) -> Vec<Color32> {
         let start = liked(name);
         let free: Vec<usize> = (0..SET.len()).map(|k| (start + k) % SET.len()).filter(|k| !taken.contains(k)).collect();
         let nearest = |k: usize| taken.iter().map(|t| apart(SET[k], SET[*t])).fold(f32::INFINITY, f32::min);
-        let pick = free.iter().copied().find(|k| nearest(*k) >= FAR).or_else(|| {
-            free.iter().copied().max_by(|a, b| nearest(*a).total_cmp(&nearest(*b)))
-        });
+        let pick = free
+            .iter()
+            .copied()
+            .find(|k| nearest(*k) >= FAR)
+            .or_else(|| free.iter().copied().max_by(|a, b| nearest(*a).total_cmp(&nearest(*b))));
         // more players than colours: theirs again
         taken.push(pick.unwrap_or(start));
     }

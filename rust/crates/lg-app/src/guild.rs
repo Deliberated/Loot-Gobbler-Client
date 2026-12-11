@@ -637,7 +637,11 @@ fn run_look_of(j: &Json) -> RunLook {
 /// A run with its guildmates' own sniffed rows in place of what this client only observed of them: per boss fight
 /// and guildmate, their fight of the same boss that began nearest (`from`: the start the looks were asked with; by
 /// order where the times are not known). Those rows are marked `shared`; each fight's rows sorted by damage again.
-pub fn with_shared(run: &crate::dps_history::Run, looks: &std::collections::HashMap<String, Vec<RunLook>>, from: i64) -> crate::dps_history::Run {
+pub fn with_shared(
+    run: &crate::dps_history::Run,
+    looks: &std::collections::HashMap<String, Vec<RunLook>>,
+    from: i64,
+) -> crate::dps_history::Run {
     const SANE: i64 = 1_000_000_000_000; // epoch ms around 2001: a time that was recorded
     let mut out = run.clone();
     let mut used: std::collections::HashMap<String, Vec<bool>> = std::collections::HashMap::new();
@@ -1153,7 +1157,8 @@ mod tests {
         };
         // the same boss twice; Bob's record has both, the later first
         let run = Run { dungeon: "Nest".into(), start: t0, bosses: vec![boss(t0 + 100_000), boss(t0 + 400_000)], ..Default::default() };
-        let fight = |at: i64, damage: i32| RunFight { object_type: 9, fight_start: at, damage, taken: 55, hits: Some(3), ..Default::default() };
+        let fight =
+            |at: i64, damage: i32| RunFight { object_type: 9, fight_start: at, damage, taken: 55, hits: Some(3), ..Default::default() };
         let j = lg_world::json::parse(
             r#"{"looks":[{"player":"Bob","source":"visit","fights":[{"objectType":9,"fightStart":401000,"damage":900,"taken":55,"hits":3},{"objectType":9,"fightStart":99000,"damage":800,"taken":44}]}]}"#,
         )

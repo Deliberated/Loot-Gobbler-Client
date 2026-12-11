@@ -147,7 +147,11 @@ pub enum ServerAsk {
     AnimalVote(i32),
     /// Cheater reports: a player reported (why, the dungeon), your report taken back, a player's reports cleared
     /// (moderators).
-    ReportCheater { ign: String, reason: String, dungeon: String },
+    ReportCheater {
+        ign: String,
+        reason: String,
+        dungeon: String,
+    },
     WithdrawReport(String),
     /// The Playbag's who plays with whom over the whole guild (at most this many named).
     TogetherLoad(usize),
@@ -1041,7 +1045,8 @@ impl Window {
                 self.asks.push(Ask::Set(crate::focus::KEY.into(), String::new()));
             }
             // it gives up its place too: back in the row, it joins at the right end
-            let order: Vec<i32> = self.props.get("focusOrder").unwrap_or("").split(',').filter_map(|s| s.trim().parse().ok()).filter(|o| *o != id).collect();
+            let order: Vec<i32> =
+                self.props.get("focusOrder").unwrap_or("").split(',').filter_map(|s| s.trim().parse().ok()).filter(|o| *o != id).collect();
             self.asks.push(Ask::Set("focusOrder".into(), crate::focus::chars_value(&order)));
             let periods = crate::focus::periods(&self.props);
             let chars = crate::focus::chars(&self.props);
@@ -1246,11 +1251,8 @@ impl Window {
 /// under it "03.11. - 21.11." ("since 03.11." for one still running; a day's year, short, only when it is not this
 /// year's).
 fn period_words(app: &lg_app::App, period: crate::focus::Period, now: i64) -> (String, String) {
-    let title = if period.to == 0 {
-        "Dungeons (current)".to_string()
-    } else {
-        format!("Dungeons ({} ago)", crate::playbag::ago(period.to, now))
-    };
+    let title =
+        if period.to == 0 { "Dungeons (current)".to_string() } else { format!("Dungeons ({} ago)", crate::playbag::ago(period.to, now)) };
     let this_year = app.zone.local_date_time(now).chars().take(4).collect::<String>();
     let day = |ms: i64| {
         let d = app.zone.local_date_time(ms);

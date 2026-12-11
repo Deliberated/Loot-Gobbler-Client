@@ -138,7 +138,11 @@ fn wrapped_soft(ui: &mut Ui, p: &Palette, t: &str) {
 /// it, and when the hundred before rounds to the same number, another one than that one's, so the hundreds' icons
 /// change with them. Settled by the averages alone, so a hundred keeps its dungeon. `shown`: whether a dungeon can
 /// be drawn (has a portal).
-fn average_portals(bag: &lg_app::playbag::Playbag, diff: &std::collections::HashMap<String, f64>, shown: impl Fn(&str) -> bool) -> Vec<String> {
+fn average_portals(
+    bag: &lg_app::playbag::Playbag,
+    diff: &std::collections::HashMap<String, f64>,
+    shown: impl Fn(&str) -> bool,
+) -> Vec<String> {
     let mut known: Vec<(&String, f64)> = diff.iter().filter(|(d, x)| **x > 0.0 && shown(d)).map(|(d, x)| (d, *x)).collect();
     known.sort_by(|a, b| a.0.cmp(b.0));
     let averages: Vec<f64> = bag.blocks.iter().map(|b| b.average).chain(bag.average()).collect();
@@ -148,11 +152,7 @@ fn average_portals(bag: &lg_app::playbag::Playbag, diff: &std::collections::Hash
         let mut near: Vec<&(&String, f64)> = known.iter().collect();
         near.sort_by(|x, y| (x.1 - a).abs().total_cmp(&(y.1 - a).abs()).then(x.0.cmp(y.0)));
         let same = before.is_some_and(|b| b.round() == a.round());
-        let pick = near
-            .iter()
-            .find(|x| !(same && out.last() == Some(x.0)))
-            .or(near.first())
-            .map(|x| x.0.clone());
+        let pick = near.iter().find(|x| !(same && out.last() == Some(x.0))).or(near.first()).map(|x| x.0.clone());
         if let Some(d) = pick {
             out.push(d);
         }
@@ -168,12 +168,18 @@ const SANKEY_MOST: usize = 10;
 
 /// Who plays with whom in your runs (see `lg_app::playbag::together`; you and the SANKEY_MOST in the most runs, the
 /// rest stacked), worked out again only when the runs or the guild change.
-fn together(ui: &Ui, app: &App) -> std::sync::Arc<lg_app::playbag::Together> {
+/// The setting keeping how "Who you play with" counts: every run once (0), or each by its dungeon's difficulty (1).
+const WITH_KEY: &str = "playbagWithMode";
+const WITH_MODES: [&str; 2] = ["Overall", "Hardest dungeons"];
+
+/// Who you play with as counted in that mode (`hardest`: each run weighted by its dungeon's difficulty).
+fn together(ui: &Ui, app: &App, hardest: bool) -> std::sync::Arc<lg_app::playbag::Together> {
     use std::hash::{Hash, Hasher};
     let dps = &app.dps_history;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (dps.runs.len(), dps.runs.last().map(|r| (r.start, r.hidden)), dps.runs.iter().filter(|r| r.hidden).count()).hash(&mut h);
     app.profile.guild.hash(&mut h);
+    hardest.hash(&mut h);
     let mut names: Vec<&String> = app.server.mates.names.iter().collect();
     names.sort();
     names.hash(&mut h);
@@ -181,7 +187,11 @@ fn together(ui: &Ui, app: &App) -> std::sync::Arc<lg_app::playbag::Together> {
     if let Some(t) = ui.ctx().data(|d| d.get_temp::<std::sync::Arc<lg_app::playbag::Together>>(key)) {
         return t;
     }
-    let t = std::sync::Arc::new(lg_app::playbag::together(dps, &app.profile.guild, &app.server.mates.names, SANKEY_MOST + 1));
+    let data = app.world.data();
+    // a tenth of a difficulty point a unit, so halves count
+    let weight = |d: &str| if hardest { data.difficulty.get(d).map_or(0, |x| (x.max(0.0) * 10.0).round() as u32) } else { 1 };
+    let t =
+        std::sync::Arc::new(lg_app::playbag::together_weighted(dps, &app.profile.guild, &app.server.mates.names, SANKEY_MOST + 1, &weight));
     ui.ctx().data_mut(|d| d.insert_temp(key, t.clone()));
     t
 }
@@ -277,7 +287,9 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
     };
     let known: usize = rarity.iter().sum();
     let (rare, rare_sub) = match rarity.iter().enumerate().filter(|(_, n)| **n > 0).max_by_key(|(i, n)| (**n, std::cmp::Reverse(*i))) {
-        Some((i, n)) => (RARITY[i].to_string(), format!("{} of {} drops ({:.0}%)", num(*n as i64), num(known as i64), 100.0 * *n as f64 / known as f64)),
+        Some((i, n)) => {
+            (RARITY[i].to_string(), format!("{} of {} drops ({:.0}%)", num(*n as i64), num(known as i64), 100.0 * *n as f64 / known as f64))
+        }
         None => ("-".to_string(), "no drops with a known rarity".to_string()),
     };
     let tiles: Vec<widgets::Card<'_, ()>> = vec![
@@ -345,7 +357,8 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
         icons.skin(ui.ctx(), data, if m.skin > 0 { m.skin } else { m.class_type }, m.tex1, m.tex2, 40)
     };
     // yours: the guildmates in the most runs with you, the rest stacked; the colours after yours
-    let mine = together(ui, app);
+    let hardest = props.get(WITH_KEY).is_some_and(|v| v.trim() == "1");
+    let mine = together(ui, app, hardest);
     let me = mine.mates.iter().position(|m| m.me);
     let mut flows: Vec<(crate::chord::Node, u32, String)> = Vec::new();
     let mut you = crate::chord::Node { name: "You".into(), icon: None, colour: palette[0] };
@@ -362,7 +375,10 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
             let (node, name) = if stacked {
                 (crate::chord::Node { name: format!("{} others", mine.others), icon: None, colour: p.ink_muted }, String::new())
             } else {
-                (crate::chord::Node { name: m.name.clone(), icon: look(icons, m), colour: crate::chord::colour_of(&m.name) }, m.name.clone())
+                (
+                    crate::chord::Node { name: m.name.clone(), icon: look(icons, m), colour: crate::chord::colour_of(&m.name) },
+                    m.name.clone(),
+                )
             };
             flows.push((node, runs, name));
         }
@@ -374,17 +390,19 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
     let mut flow_nodes = Vec::new();
     let mut flow_runs = Vec::new();
     let mut flow_names = Vec::new();
-    // no two alike: you first, then the most played with
-    let named: Vec<&str> = std::iter::once(me.map_or("You", |m| mine.mates[m].name.as_str()))
-        .chain(flows.iter().filter(|f| !f.2.is_empty()).map(|f| f.2.as_str()))
-        .collect();
-    let mut fresh = crate::chord::colours_of(&named).into_iter();
-    if let Some(c) = fresh.next() {
-        you.colour = c;
+    // no two alike: you first, then the others by name (so switching how they are counted keeps their colours)
+    let mut others: Vec<&str> = flows.iter().filter(|f| !f.2.is_empty()).map(|f| f.2.as_str()).collect();
+    others.sort_by_key(|n| n.to_lowercase());
+    let named: Vec<&str> = std::iter::once(me.map_or("You", |m| mine.mates[m].name.as_str())).chain(others.iter().copied()).collect();
+    let fresh = crate::chord::colours_of(&named);
+    if let Some(c) = fresh.first() {
+        you.colour = *c;
     }
-    for f in flows.iter_mut().filter(|f| !f.2.is_empty()) {
-        if let Some(c) = fresh.next() {
-            f.0.colour = c;
+    let colour_by: std::collections::HashMap<String, egui::Color32> =
+        named.iter().zip(&fresh).skip(1).map(|(n, c)| (n.to_string(), *c)).collect();
+    for f in flows.iter_mut() {
+        if let Some(c) = colour_by.get(&f.2) {
+            f.0.colour = *c;
         }
     }
     for (n, r, name) in flows {
@@ -433,15 +451,38 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
         .collect();
     let cards: Vec<widgets::Card<'_, ()>> = vec![
         Box::new(|ui: &mut Ui, _: &mut ()| {
+            let head = ui.cursor().min;
             heading(ui, p, "Who you play with");
+            // counted overall, or by the hardest dungeons (each run weighted by its dungeon's difficulty)
+            let sw = widgets::segmented_width(ui.painter(), &WITH_MODES, true);
+            if let Some(k) =
+                widgets::segmented(ui, p, pos2(ui.max_rect().right() - sw, head.y), 30.0, &WITH_MODES, usize::from(hardest), true, &[])
+            {
+                crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(WITH_KEY.into(), k.to_string()));
+            }
             ui.add_space(4.0);
-            soft(ui, p, "Your guildmates in your runs, Gobbler or not.");
+            soft(
+                ui,
+                p,
+                if hardest {
+                    "Your guildmates in your runs, each run counting as its dungeon's difficulty."
+                } else {
+                    "Your guildmates in your runs, Gobbler or not."
+                },
+            );
             ui.add_space(10.0);
             if flow_nodes.is_empty() {
                 muted(ui, "Run dungeons with your guildmates to see them here.");
                 return;
             }
-            let clicked = crate::sankey::sankey(ui, p, "with-you", &you, &flow_nodes, &flow_runs, CHORD_H, &|n| plural(n as i64, "run", "runs"));
+            let said = |n: u32| {
+                if hardest {
+                    format!("{} weighted runs", num((f64::from(n) / 10.0).round() as i64))
+                } else {
+                    plural(n as i64, "run", "runs")
+                }
+            };
+            let clicked = crate::sankey::sankey(ui, p, "with-you", &you, &flow_nodes, &flow_runs, CHORD_H, &said);
             crate::guide::mark(ui, "playbag.with_you", ui.min_rect());
             // a player clicked (not the stacked rest): a focus on them, and Battles shows your dungeons with them
             if let Some(name) = clicked.map(|i| &flow_names[i]).filter(|n| !n.is_empty()) {
@@ -528,11 +569,7 @@ const VIEWPOINTS_KEY: &str = "playbagViews";
 
 /// Which viewpoint is on.
 fn viewpoint(props: &lg_app::properties::Properties) -> usize {
-    props
-        .get(VIEWPOINTS_KEY)
-        .and_then(|v| v.split(',').next()?.trim().parse::<usize>().ok())
-        .filter(|i| *i < VIEWPOINTS.len())
-        .unwrap_or(0)
+    props.get(VIEWPOINTS_KEY).and_then(|v| v.split(',').next()?.trim().parse::<usize>().ok()).filter(|i| *i < VIEWPOINTS.len()).unwrap_or(0)
 }
 
 /// The viewpoints as one wide pill, a selector: one section on at a time, its gold gliding over to the one clicked
@@ -557,9 +594,7 @@ fn viewpoints(ui: &mut Ui, p: &Palette, props: &lg_app::properties::Properties) 
     let mut chosen = None;
     for i in 0..n {
         let c = cell(i);
-        let resp = ui
-            .interact(c, ui.scope_id().with(("viewpoint", i)), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let resp = ui.interact(c, ui.scope_id().with(("viewpoint", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         if resp.clicked() && i != on {
             chosen = Some(i);
         }
@@ -607,11 +642,21 @@ const TILE_KEY: &str = "playbagTile";
 /// design: gold around both, the joint running down into the bar), opening and closing smoothly; another tile of the
 /// row clicked keeps the bar open, its joint sliding over and its height easing to the new content; the same tile
 /// again closes it. `row_top`, `w`: the row's top left and width; `n` tiles.
-fn headline_bar(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Properties, icons: &mut crate::icons::Icons, row_top: egui::Pos2, w: f32, n: usize) {
+fn headline_bar(
+    ui: &mut Ui,
+    p: &Palette,
+    app: &App,
+    props: &lg_app::properties::Properties,
+    icons: &mut crate::icons::Icons,
+    row_top: egui::Pos2,
+    w: f32,
+    n: usize,
+) {
     const TILE_GAP: f32 = 12.0;
     let row_bottom = ui.cursor().min.y;
     let cw = ((w - (n as f32 - 1.0) * TILE_GAP) / n as f32).floor();
-    let card = |k: usize| egui::Rect::from_min_size(pos2(row_top.x + k as f32 * (cw + TILE_GAP), row_top.y), vec2(cw, row_bottom - row_top.y));
+    let card =
+        |k: usize| egui::Rect::from_min_size(pos2(row_top.x + k as f32 * (cw + TILE_GAP), row_top.y), vec2(cw, row_bottom - row_top.y));
     let rid = egui::Id::unique(BAR_ID);
     // always one open: the one opened last (kept in the settings), at first the average's
     let saved = props.get(TILE_KEY).and_then(|v| v.trim().parse::<usize>().ok()).filter(|k| *k < n).unwrap_or(0);
@@ -739,7 +784,8 @@ fn average_history(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properti
         let icon = crate::fame_bonuses::portal_id(data, &m.dungeon).and_then(|id| icons.portal(ui.ctx(), data, id, MOVER_ICON));
         Some((m.dungeon.clone(), m.runs, icon))
     };
-    let movers: Vec<(Shown, Shown)> = bag.blocks.iter().chain(forecast.iter().map(|(_, f)| f)).map(|b| (portal(&b.up), portal(&b.down))).collect();
+    let movers: Vec<(Shown, Shown)> =
+        bag.blocks.iter().chain(forecast.iter().map(|(_, f)| f)).map(|b| (portal(&b.up), portal(&b.down))).collect();
     let detail = |ui: &mut Ui, i: usize| {
         let Some((up, down)) = movers.get(i) else { return };
         // both rows as wide, so the portals line up at the right
@@ -754,9 +800,11 @@ fn average_history(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properti
     let clicked = crate::line_chart::line_chart(ui, p, "playbag-history", &points, 220.0, &|v| format!("{v:.1}"), Some(&detail));
     // the tours point at the chart
     crate::guide::mark(ui, "playbag.history", egui::Rect::from_min_max(chart_top, pos2(ui.max_rect().right(), ui.cursor().min.y)));
-    let block = clicked.and_then(|i| bag.blocks.get(i).map(|b| (b.start, b.end)).or(forecast.as_ref().filter(|_| i == bag.blocks.len()).map(|(_, f)| (f.start, 0))));
+    let block = clicked.and_then(|i| {
+        bag.blocks.get(i).map(|b| (b.start, b.end)).or(forecast.as_ref().filter(|_| i == bag.blocks.len()).map(|(_, f)| (f.start, 0)))
+    });
     if let Some((from, to)) = block {
-        use crate::focus::{PERIODS_KEY, Period, periods, periods_value, period_value};
+        use crate::focus::{PERIODS_KEY, Period, period_value, periods, periods_value};
         use crate::window::{Ask, Step, after, ask_later};
         // as a person would, 0.45 s between the steps: (1) the new focus pops up in the row, not on yet; (2) Battles >
         // Dungeons opens; (3) the focus goes on. A focus already in the row skips (1), one already on also (3).
@@ -893,10 +941,8 @@ fn potential_bars(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::propertie
     best_so_far(&mut right, p, app, icons, &best);
     let h = left.min_rect().height().max(right.min_rect().height());
     // a quiet line between the two
-    ui.painter().line_segment(
-        [pos2(top.x + col + GAP / 2.0, top.y), pos2(top.x + col + GAP / 2.0, top.y + h)],
-        egui::Stroke::new(1.0, p.line),
-    );
+    ui.painter()
+        .line_segment([pos2(top.x + col + GAP / 2.0, top.y), pos2(top.x + col + GAP / 2.0, top.y + h)], egui::Stroke::new(1.0, p.line));
     ui.allocate_exact_size(vec2(w, h), Sense::hover());
 }
 
@@ -955,14 +1001,23 @@ fn best_so_far(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Ic
     let w = ui.max_rect().width();
     let (lr, _) = ui.allocate_exact_size(vec2(w, 22.0), Sense::hover());
     let mut x = lr.left();
-    for (colour, name, kind) in [(new_best, "New personal best", 0), (below, "Below your best then", 0), (line, "Best so far", 1), (p.gold, "Next to beat", 2)] {
+    for (colour, name, kind) in
+        [(new_best, "New personal best", 0), (below, "Below your best then", 0), (line, "Best so far", 1), (p.gold, "Next to beat", 2)]
+    {
         let c = pos2(x + 7.0, lr.center().y);
         match kind {
             0 => painter.rect_filled(egui::Rect::from_center_size(c, vec2(12.0, 12.0)), 2.0, colour),
             1 => painter.line_segment([c - vec2(7.0, 0.0), c + vec2(7.0, 0.0)], egui::Stroke::new(2.0, colour)),
-            _ => painter.rect_stroke(egui::Rect::from_center_size(c, vec2(12.0, 12.0)), 2.0, egui::Stroke::new(1.0, colour), egui::StrokeKind::Inside),
+            _ => painter.rect_stroke(
+                egui::Rect::from_center_size(c, vec2(12.0, 12.0)),
+                2.0,
+                egui::Stroke::new(1.0, colour),
+                egui::StrokeKind::Inside,
+            ),
         };
-        x += 20.0 + crate::jtext::draw(&painter, pos2(x + 18.0, lr.center().y), Align2::LEFT_CENTER, name, &small, p.ink_soft).width() + 16.0;
+        x += 20.0
+            + crate::jtext::draw(&painter, pos2(x + 18.0, lr.center().y), Align2::LEFT_CENTER, name, &small, p.ink_soft).width()
+            + 16.0;
     }
     ui.add_space(8.0);
     let (r, _) = ui.allocate_exact_size(vec2(w, H), Sense::hover());
@@ -983,7 +1038,10 @@ fn best_so_far(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Ic
     let mut g = 0.0;
     while g <= max + 1e-9 {
         let gy = y(g);
-        painter.line_segment([pos2(plot.left(), gy), pos2(plot.right(), gy)], egui::Stroke::new(1.0, p.line.gamma_multiply(if g == 0.0 { 1.0 } else { 0.5 })));
+        painter.line_segment(
+            [pos2(plot.left(), gy), pos2(plot.right(), gy)],
+            egui::Stroke::new(1.0, p.line.gamma_multiply(if g == 0.0 { 1.0 } else { 0.5 })),
+        );
         crate::jtext::draw(&painter, pos2(plot.left() - 8.0, gy), Align2::RIGHT_CENTER, &num(g as i64), &small, p.ink_soft);
         g += step;
     }
@@ -998,16 +1056,26 @@ fn best_so_far(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Ic
         let beat = *fame > record;
         record = record.max(*fame);
         let bar = egui::Rect::from_min_max(pos2(cx - bar_w / 2.0, y(*fame as f64)), pos2(cx + bar_w / 2.0, plot.bottom()));
-        let hover = ui.rect_contains_pointer(egui::Rect::from_min_max(pos2(cx - col / 2.0, plot.top()), pos2(cx + col / 2.0, plot.bottom())));
+        let hover =
+            ui.rect_contains_pointer(egui::Rect::from_min_max(pos2(cx - col / 2.0, plot.top()), pos2(cx + col / 2.0, plot.bottom())));
         let colour = if beat { new_best } else { below };
-        painter.rect_filled(bar, egui::CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 }, if hover { crate::radar::mix(colour, egui::Color32::WHITE, 0.2) } else { colour });
+        painter.rect_filled(
+            bar,
+            egui::CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 },
+            if hover { crate::radar::mix(colour, egui::Color32::WHITE, 0.2) } else { colour },
+        );
         steps.push((cx - col / 2.0 + col * 0.15, cx + col / 2.0, y(record as f64)));
         // those who raised your best stand on their bars
         if beat {
             let size = (col * 0.8).clamp(16.0, 32.0);
             let skin = if c.skin > 0 { c.skin } else { c.class_type };
             if let Some(t) = icons.skin(ui.ctx(), data, skin, c.tex1, c.tex2, size as u32) {
-                painter.image(t.id(), egui::Rect::from_center_size(pos2(cx, bar.top() - 4.0 - size / 2.0), vec2(size, size)), uv, egui::Color32::WHITE);
+                painter.image(
+                    t.id(),
+                    egui::Rect::from_center_size(pos2(cx, bar.top() - 4.0 - size / 2.0), vec2(size, size)),
+                    uv,
+                    egui::Color32::WHITE,
+                );
             }
         }
         // its name, slanted under it
@@ -1025,7 +1093,8 @@ fn best_so_far(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Ic
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
     let up = app.characters.most_played(now).or_else(|| app.characters.last_played_char());
     let height = up.map_or(record, |c| c.fame.clamp(0, max as i64));
-    let next = egui::Rect::from_min_max(pos2(cx - bar_w / 2.0, y(height as f64).min(plot.bottom() - 2.0)), pos2(cx + bar_w / 2.0, plot.bottom()));
+    let next =
+        egui::Rect::from_min_max(pos2(cx - bar_w / 2.0, y(height as f64).min(plot.bottom() - 2.0)), pos2(cx + bar_w / 2.0, plot.bottom()));
     painter.rect_filled(next, 3.0, p.gold.gamma_multiply(0.08));
     painter.rect_stroke(next, 3.0, egui::Stroke::new(1.0, p.gold), egui::StrokeKind::Inside);
     match up {
@@ -1033,14 +1102,25 @@ fn best_so_far(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Ic
             let size = (col * 0.8).clamp(16.0, 32.0);
             let skin = if c.skin > 0 { c.skin } else { c.class_type };
             if let Some(t) = icons.skin(ui.ctx(), data, skin, c.tex1, c.tex2, size as u32) {
-                painter.image(t.id(), egui::Rect::from_center_size(pos2(cx, next.top() - 4.0 - size / 2.0), vec2(size, size)), uv, egui::Color32::WHITE);
+                painter.image(
+                    t.id(),
+                    egui::Rect::from_center_size(pos2(cx, next.top() - 4.0 - size / 2.0), vec2(size, size)),
+                    uv,
+                    egui::Color32::WHITE,
+                );
             }
             slanted_label(&painter, pos2(cx + 4.0, plot.bottom() + 6.0), &format!("Current: {}", c.class_name), &small, p.ink_soft);
             if ui.rect_contains_pointer(next) {
                 let said = if c.fame > record {
                     format!("{}: {} fame, already past your best of {}", c.class_name, num(c.fame), num(record))
                 } else {
-                    format!("{}: {} fame, {} more to beat your best of {}", c.class_name, num(c.fame), num(record - c.fame + 1), num(record))
+                    format!(
+                        "{}: {} fame, {} more to beat your best of {}",
+                        c.class_name,
+                        num(c.fame),
+                        num(record - c.fame + 1),
+                        num(record)
+                    )
                 };
                 widgets::quick_tip(ui, next, "best-next", &format!("Your current character (the most played lately). {said}"));
             }
@@ -1133,7 +1213,10 @@ fn fame_waterfall(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons:
     let mut g = min;
     while g <= max + 1e-9 {
         let gy = y(g);
-        painter.line_segment([pos2(plot.left(), gy), pos2(plot.right(), gy)], egui::Stroke::new(1.0, p.line.gamma_multiply(if g == 0.0 { 1.0 } else { 0.5 })));
+        painter.line_segment(
+            [pos2(plot.left(), gy), pos2(plot.right(), gy)],
+            egui::Stroke::new(1.0, p.line.gamma_multiply(if g == 0.0 { 1.0 } else { 0.5 })),
+        );
         crate::jtext::draw(&painter, pos2(plot.left() - 8.0, gy), Align2::RIGHT_CENTER, &num(g as i64), &small, p.ink_soft);
         g += step;
     }
@@ -1155,8 +1238,13 @@ fn fame_waterfall(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons:
         if let Some((_, right)) = before {
             painter.line_segment([pos2(right, a), pos2(bar.left(), a)], egui::Stroke::new(1.0, p.ink_soft.gamma_multiply(0.6)));
         }
-        let hover = ui.rect_contains_pointer(egui::Rect::from_min_max(pos2(cx - col / 2.0, plot.top()), pos2(cx + col / 2.0, plot.bottom())));
-        painter.rect_filled(bar, egui::CornerRadius::same(3), if hover { crate::radar::mix(colour, egui::Color32::WHITE, 0.2) } else { colour });
+        let hover =
+            ui.rect_contains_pointer(egui::Rect::from_min_max(pos2(cx - col / 2.0, plot.top()), pos2(cx + col / 2.0, plot.bottom())));
+        painter.rect_filled(
+            bar,
+            egui::CornerRadius::same(3),
+            if hover { crate::radar::mix(colour, egui::Color32::WHITE, 0.2) } else { colour },
+        );
         // the character in its bar (above it when the bar is too low for it)
         let skin = if c.skin > 0 { c.skin } else { c.class_type };
         if let Some(t) = icons.skin(ui.ctx(), data, skin, c.tex1, c.tex2, icon as u32) {
@@ -1169,7 +1257,8 @@ fn fame_waterfall(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons:
                 let halo = egui::Color32::from_rgb(0xFF, 0xF1, 0x9C);
                 // its glow all round the ring, inside as well as out
                 painter.add(egui::Shape::ellipse_filled(at, radius, halo.gamma_multiply(0.12)));
-                for (grow, width, alpha) in [(0.0, 11.0, 0.06), (0.0, 7.0, 0.12), (0.0, 4.5, 0.22), (-0.25, 3.0, 0.14), (-0.45, 2.5, 0.08)] {
+                for (grow, width, alpha) in [(0.0, 11.0, 0.06), (0.0, 7.0, 0.12), (0.0, 4.5, 0.22), (-0.25, 3.0, 0.14), (-0.45, 2.5, 0.08)]
+                {
                     let rr = vec2(radius.x * (1.0 + grow), radius.y * (1.0 + grow));
                     painter.add(egui::Shape::ellipse_stroke(at, rr, egui::Stroke::new(width, halo.gamma_multiply(alpha))));
                 }
@@ -1179,8 +1268,22 @@ fn fame_waterfall(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons:
         }
         // its fame under it
         let said = format!("{}{}", if c.alive { "-" } else { "+" }, num(*fame));
-        crate::jtext::draw(&painter, pos2(cx, bar.bottom() + 3.0), Align2::CENTER_TOP, &widgets::fit(&painter, &said, &small, col - 2.0), &small, p.ink);
-        crate::jtext::draw(&painter, pos2(cx, plot.bottom() + 26.0), Align2::CENTER_TOP, &widgets::fit(&painter, &ago(*at, now), &small, col - 2.0), &small, p.ink_soft);
+        crate::jtext::draw(
+            &painter,
+            pos2(cx, bar.bottom() + 3.0),
+            Align2::CENTER_TOP,
+            &widgets::fit(&painter, &said, &small, col - 2.0),
+            &small,
+            p.ink,
+        );
+        crate::jtext::draw(
+            &painter,
+            pos2(cx, plot.bottom() + 26.0),
+            Align2::CENTER_TOP,
+            &widgets::fit(&painter, &ago(*at, now), &small, col - 2.0),
+            &small,
+            p.ink_soft,
+        );
         if hover {
             let state = if c.alive { "alive" } else { "dead" };
             widgets::quick_tip(
@@ -1384,11 +1487,19 @@ fn famous(app: &App, ch: &lg_app::characters::Char, data: &lg_gamedata::GameData
 
 /// A fame bonus in a list: its name, the portals given (the dungeons that make it new), and `right` at the right; a
 /// click opens it on the Fame Bonuses page.
-fn bonus_row(ui: &mut Ui, p: &Palette, set: &lg_app::fame_bonus::Set, right: &str, portals: &[(String, Option<(egui::TextureHandle, f32)>)]) {
+fn bonus_row(
+    ui: &mut Ui,
+    p: &Palette,
+    set: &lg_app::fame_bonus::Set,
+    right: &str,
+    portals: &[(String, Option<(egui::TextureHandle, f32)>)],
+) {
     let f = text(18.0);
     let w = ui.max_rect().width();
     let (r, resp) = ui.allocate_exact_size(vec2(w, 30.0), Sense::click());
-    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("{}: {}. Click to see its dungeons.", set.name, set.bonus));
+    let resp = resp
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(format!("{}: {}. Click to see its dungeons.", set.name, set.bonus));
     let painter = ui.painter();
     if resp.hovered() {
         painter.rect_filled(r, 3.0, p.gold.gamma_multiply(0.08));
@@ -1398,7 +1509,15 @@ fn bonus_row(ui: &mut Ui, p: &Palette, set: &lg_app::fame_bonus::Set, right: &st
     let icons_w = portals.len() as f32 * 26.0;
     let name_room = (w - right_w - icons_w - 20.0).max(20.0);
     let name = widgets::fit(painter, set.name, &f, name_room);
-    let nw = crate::jtext::draw(painter, pos2(r.left() + 4.0, r.center().y), Align2::LEFT_CENTER, &name, &f, if resp.hovered() { p.gold_hover } else { p.ink }).width();
+    let nw = crate::jtext::draw(
+        painter,
+        pos2(r.left() + 4.0, r.center().y),
+        Align2::LEFT_CENTER,
+        &name,
+        &f,
+        if resp.hovered() { p.gold_hover } else { p.ink },
+    )
+    .width();
     let uv = egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     for (k, (_, icon)) in portals.iter().enumerate() {
         if let Some((t, boost)) = icon {
@@ -1434,10 +1553,8 @@ fn death_cell(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Ico
     let mut right = column(ui, top.x + col + GAP);
     death_bars(&mut right, p, app, icons);
     let h = left.min_rect().height().max(right.min_rect().height());
-    ui.painter().line_segment(
-        [pos2(top.x + col + GAP / 2.0, top.y), pos2(top.x + col + GAP / 2.0, top.y + h)],
-        egui::Stroke::new(1.0, p.line),
-    );
+    ui.painter()
+        .line_segment([pos2(top.x + col + GAP / 2.0, top.y), pos2(top.x + col + GAP / 2.0, top.y + h)], egui::Stroke::new(1.0, p.line));
     ui.allocate_exact_size(vec2(w, h), Sense::hover());
 }
 
@@ -1475,7 +1592,8 @@ fn death_bubbles(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::
     let small = text(16.0);
     let w = ui.max_rect().width();
     let (r, _) = ui.allocate_exact_size(vec2(w, H), Sense::hover());
-    let plot = egui::Rect::from_min_max(pos2(r.left() + AXIS_W + R_MAX, r.top() + R_MAX), pos2(r.right() - R_MAX, r.bottom() - LABEL_H - R_MAX));
+    let plot =
+        egui::Rect::from_min_max(pos2(r.left() + AXIS_W + R_MAX, r.top() + R_MAX), pos2(r.right() - R_MAX, r.bottom() - LABEL_H - R_MAX));
     // the scales: whole difficulties across, a round share up
     // across: every difficulty there is, the easiest dungeon's to the hardest's
     let (lo, hi) = difficulty_span(data);
@@ -1487,7 +1605,10 @@ fn death_bubbles(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::
     let mut g = 0.0;
     while g <= rate_max + 1e-9 {
         let gy = y(g);
-        painter.line_segment([pos2(r.left() + AXIS_W, gy), pos2(r.right(), gy)], egui::Stroke::new(1.0, p.line.gamma_multiply(if g == 0.0 { 1.0 } else { 0.5 })));
+        painter.line_segment(
+            [pos2(r.left() + AXIS_W, gy), pos2(r.right(), gy)],
+            egui::Stroke::new(1.0, p.line.gamma_multiply(if g == 0.0 { 1.0 } else { 0.5 })),
+        );
         crate::jtext::draw(&painter, pos2(r.left() + AXIS_W - 8.0, gy), Align2::RIGHT_CENTER, &format!("{g:.0}%"), &small, p.ink_soft);
         g += rate_step;
     }
@@ -1761,14 +1882,23 @@ fn damage_chart(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::I
     const LABEL_H: f32 = 50.0;
     let (r, _) = ui.allocate_exact_size(vec2(w, H), Sense::hover());
     let plot = egui::Rect::from_min_max(pos2(r.left() + AXIS_W, r.top() + 8.0), pos2(r.right(), r.bottom() - LABEL_H));
-    let top = clusters.iter().map(|c| { let (a, b) = avg(c); a.max(b) }).fold(1.0f64, f64::max);
+    let top = clusters
+        .iter()
+        .map(|c| {
+            let (a, b) = avg(c);
+            a.max(b)
+        })
+        .fold(1.0f64, f64::max);
     let step = nice_step(top, 5.0);
     let max = (top / step).ceil() * step;
     let y = |v: f64| plot.bottom() - (v / max) as f32 * plot.height();
     let mut g = 0.0;
     while g <= max + 1e-9 {
         let gy = y(g);
-        painter.line_segment([pos2(plot.left(), gy), pos2(plot.right(), gy)], egui::Stroke::new(1.0, p.line.gamma_multiply(if g == 0.0 { 1.0 } else { 0.5 })));
+        painter.line_segment(
+            [pos2(plot.left(), gy), pos2(plot.right(), gy)],
+            egui::Stroke::new(1.0, p.line.gamma_multiply(if g == 0.0 { 1.0 } else { 0.5 })),
+        );
         crate::jtext::draw(&painter, pos2(plot.left() - 8.0, gy), Align2::RIGHT_CENTER, &format!("{g:.0}%"), &small, p.ink_soft);
         g += step;
     }
@@ -1785,7 +1915,8 @@ fn damage_chart(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::I
         let (dealt, taken) = avg(c);
         let d_r = egui::Rect::from_min_max(pos2(cx - 1.5 - bar_w, y(dealt).min(plot.bottom() - 2.0)), pos2(cx - 1.5, plot.bottom()));
         let t_r = egui::Rect::from_min_max(pos2(cx + 1.5, y(taken).min(plot.bottom() - 2.0)), pos2(cx + 1.5 + bar_w, plot.bottom()));
-        let hover = ui.rect_contains_pointer(egui::Rect::from_min_max(pos2(cx - col / 2.0, plot.top()), pos2(cx + col / 2.0, plot.bottom())));
+        let hover =
+            ui.rect_contains_pointer(egui::Rect::from_min_max(pos2(cx - col / 2.0, plot.top()), pos2(cx + col / 2.0, plot.bottom())));
         let lift = |c: egui::Color32| if hover { crate::radar::mix(c, egui::Color32::WHITE, 0.2) } else { c };
         let round = egui::CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 };
         painter.rect_filled(d_r, round, lift(dealt_c));
@@ -1825,32 +1956,39 @@ fn cluster_tip(
     list.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     let tips: Vec<(Option<(egui::TextureHandle, f32)>, String)> = list
         .iter()
-        .map(|(d, runs)| (crate::fame_bonuses::portal_id(data, d).and_then(|id| icons.portal(ui.ctx(), data, id, 22.0)), format!("{d}: {}", plural(i64::from(*runs), "run", "runs"))))
+        .map(|(d, runs)| {
+            (
+                crate::fame_bonuses::portal_id(data, d).and_then(|id| icons.portal(ui.ctx(), data, id, 22.0)),
+                format!("{d}: {}", plural(i64::from(*runs), "run", "runs")),
+            )
+        })
         .collect();
     let head = format!("Difficulty {}: {dealt:.0}% of the boss's life dealt, {taken:.0}% of the shots dodged", cluster_name(k));
-    egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), egui::Id::unique("damage-cluster").with(k), egui::PopupAnchor::Pointer).show(|ui| {
-        ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
-        widgets::label(ui, &head, &text(16.0), p.gold);
-        for (icon, t) in &tips {
-            ui.horizontal(|ui| {
-                match icon {
-                    Some((tex, b)) => {
-                        ui.add(egui::Image::new((tex.id(), vec2(22.0, 22.0) * *b)));
+    egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), egui::Id::unique("damage-cluster").with(k), egui::PopupAnchor::Pointer)
+        .show(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+            widgets::label(ui, &head, &text(16.0), p.gold);
+            for (icon, t) in &tips {
+                ui.horizontal(|ui| {
+                    match icon {
+                        Some((tex, b)) => {
+                            ui.add(egui::Image::new((tex.id(), vec2(22.0, 22.0) * *b)));
+                        }
+                        None => {
+                            ui.add_space(22.0);
+                        }
                     }
-                    None => {
-                        ui.add_space(22.0);
-                    }
-                }
-                widgets::label(ui, t, &text(16.0), p.ink);
-            });
-        }
-    });
+                    widgets::label(ui, t, &text(16.0), p.ink);
+                });
+            }
+        });
     let _ = bar;
 }
 
 /// A hundred's damage dealt (% of the boss's life, a fight's average) and shots dodged (%), each when known.
 fn window_skills(baseline: f64, w: &lg_app::playbag::Window) -> (Option<f64>, Option<f64>) {
-    let (dealt, fights, hits, ms) = w.rows.iter().fold((0.0, 0u32, 0u32, 0i64), |a, r| (a.0 + r.dealt, a.1 + r.fights, a.2 + r.hits, a.3 + r.hit_ms));
+    let (dealt, fights, hits, ms) =
+        w.rows.iter().fold((0.0, 0u32, 0u32, 0i64), |a, r| (a.0 + r.dealt, a.1 + r.fights, a.2 + r.hits, a.3 + r.hit_ms));
     ((fights > 0).then(|| dealt / f64::from(fights)), (ms > 0).then(|| dodged_of(baseline, hits, ms)))
 }
 
@@ -1864,7 +2002,13 @@ fn skill_verdict(app: &App, all: &[lg_app::playbag::Window]) -> Option<(String, 
     let dealt = d0.zip(d1).map(|(a, b)| b - a);
     let dodged = s0.zip(s1).map(|(a, b)| b - a);
     let (change, damage) = match (dealt, dodged) {
-        (Some(a), Some(b)) => if a.abs() >= b.abs() { (a, true) } else { (b, false) },
+        (Some(a), Some(b)) => {
+            if a.abs() >= b.abs() {
+                (a, true)
+            } else {
+                (b, false)
+            }
+        }
         (Some(a), None) => (a, true),
         (None, Some(b)) => (b, false),
         (None, None) => return None,
@@ -1875,11 +2019,8 @@ fn skill_verdict(app: &App, all: &[lg_app::playbag::Window]) -> Option<(String, 
     const DODGE: [&str; 4] = ["Dodging Skills", "Evasion", "Footwork", "Dodging"];
     let k = now.index;
     let up = change >= 0.0;
-    let head = format!(
-        "{} {}",
-        if up { STRONG[k % 4] } else { WEAK[k % 4] },
-        if damage { DAMAGE[(k / 4) % 4] } else { DODGE[(k / 4) % 4] }
-    );
+    let head =
+        format!("{} {}", if up { STRONG[k % 4] } else { WEAK[k % 4] }, if damage { DAMAGE[(k / 4) % 4] } else { DODGE[(k / 4) % 4] });
     let signed = |x: Option<f64>| x.map_or("-".to_string(), |v| format!("{}{:.1}%", if v >= 0.0 { "+" } else { "-" }, v.abs()));
     let sub = format!("damage dealt {}, shots dodged {} against the 100 dungeons before", signed(dealt), signed(dodged));
     Some((head, sub, up))
@@ -1974,7 +2115,12 @@ fn attention_bars(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons:
                 ui,
                 r,
                 ("playbag-attention", i),
-                &format!("{name} (difficulty {}): {} of the boss's life dealt, {} of the shots dodged", difficulty(d), pc(*dealt), pc(*dodged)),
+                &format!(
+                    "{name} (difficulty {}): {} of the boss's life dealt, {} of the shots dodged",
+                    difficulty(d),
+                    pc(*dealt),
+                    pc(*dodged)
+                ),
             );
         }
     }
@@ -2049,7 +2195,10 @@ fn hits_waterfall(ui: &mut Ui, p: &Palette, app: &App, all: &[lg_app::playbag::W
     let mut g = 0.0;
     while g <= max + 1e-9 {
         let gy = y(g);
-        painter.line_segment([pos2(plot.left(), gy), pos2(plot.right(), gy)], egui::Stroke::new(1.0, p.line.gamma_multiply(if g == 0.0 { 1.0 } else { 0.5 })));
+        painter.line_segment(
+            [pos2(plot.left(), gy), pos2(plot.right(), gy)],
+            egui::Stroke::new(1.0, p.line.gamma_multiply(if g == 0.0 { 1.0 } else { 0.5 })),
+        );
         crate::jtext::draw(&painter, pos2(plot.left() - 8.0, gy), Align2::RIGHT_CENTER, &format!("{g:.0}"), &small, p.ink_soft);
         g += step;
     }
@@ -2062,7 +2211,13 @@ fn hits_waterfall(ui: &mut Ui, p: &Palette, app: &App, all: &[lg_app::playbag::W
         let from = before.map_or(0.0, |b| b.0);
         let (a, b) = (y(from), y(*hits));
         let bar = egui::Rect::from_min_max(pos2(cx - bar_w / 2.0, a.min(b)), pos2(cx + bar_w / 2.0, a.max(b).max(a.min(b) + 2.0)));
-        let colour = if before.is_none() { p.ink_muted } else if *hits >= from { better } else { worse };
+        let colour = if before.is_none() {
+            p.ink_muted
+        } else if *hits >= from {
+            better
+        } else {
+            worse
+        };
         if let Some((_, right)) = before {
             painter.line_segment([pos2(right, a), pos2(bar.left(), a)], egui::Stroke::new(1.0, p.ink_soft.gamma_multiply(0.6)));
         }
@@ -2079,12 +2234,23 @@ fn hits_waterfall(ui: &mut Ui, p: &Palette, app: &App, all: &[lg_app::playbag::W
             painter.rect_stroke(bar.expand(3.0), 4.0, egui::Stroke::new(2.0, p.gold_hover), egui::StrokeKind::Outside);
         }
         let column = egui::Rect::from_min_max(pos2(cx - col / 2.0, plot.top()), pos2(cx + col / 2.0, plot.bottom()));
-        if ui.interact(column, egui::Id::unique("hits-step-click").with(k), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        if ui
+            .interact(column, egui::Id::unique("hits-step-click").with(k), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
             picked = Some(*index);
         }
         // when, as the average's chart says it: weeks, months or years ago
         let label = if *full && *end < i64::MAX { ago(*end, now) } else { "now".to_string() };
-        crate::jtext::draw(&painter, pos2(cx, plot.bottom() + 6.0), Align2::CENTER_TOP, &widgets::fit(&painter, &label, &small, col), &small, p.ink_soft);
+        crate::jtext::draw(
+            &painter,
+            pos2(cx, plot.bottom() + 6.0),
+            Align2::CENTER_TOP,
+            &widgets::fit(&painter, &label, &small, col),
+            &small,
+            p.ink_soft,
+        );
         before = Some((*hits, bar.right()));
     }
     crate::jtext::draw(&painter, pos2(plot.center().x, r.bottom()), Align2::CENTER_BOTTOM, "time", &small, p.ink_muted);
@@ -2119,11 +2285,15 @@ fn death_bars(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Ico
     ui.painter().rect_stroke(b, 2.0, egui::Stroke::new(2.0, edge), egui::StrokeKind::Inside);
     crate::jtext::draw(ui.painter(), b.center(), Align2::CENTER_CENTER, "%", &widgets::head_px(22.0), ink);
     ui.add_space(4.0);
-    soft(ui, p, if share {
-        "How often you died in each dungeon, of the times you went in."
-    } else {
-        "How many times you died in each dungeon, as the Gobbler saw it."
-    });
+    soft(
+        ui,
+        p,
+        if share {
+            "How often you died in each dungeon, of the times you went in."
+        } else {
+            "How many times you died in each dungeon, as the Gobbler saw it."
+        },
+    );
     ui.add_space(10.0);
     // every dungeon with a death, in both ways: (name, value, words) shown and the other way's words; all of them
     // glide (not just the ten shown), so one coming into the ten comes from where it was, not out of nowhere
@@ -2149,7 +2319,8 @@ fn death_bars(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Ico
     const ICON: f32 = 30.0;
     let painter = ui.painter().clone();
     // room for the widest words of both ways, so the bars' room stays the same when the % is toggled
-    let value_w = rows.iter().take(SHOWN).flat_map(|r| [&r.2, &r.3]).map(|s| crate::jtext::width(&painter, s, &f)).fold(0.0f32, f32::max) + 12.0;
+    let value_w =
+        rows.iter().take(SHOWN).flat_map(|r| [&r.2, &r.3]).map(|s| crate::jtext::width(&painter, s, &f)).fold(0.0f32, f32::max) + 12.0;
     // the shares against all the times (100%), the counts against the most
     let max = if share { 100.0 } else { rows.iter().map(|r| r.1).fold(0.0f64, f64::max).max(1e-9) };
     let w = ui.available_width();
@@ -2176,7 +2347,9 @@ fn death_bars(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Ico
                 let uv = egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
                 painter.image(t.id(), egui::Rect::from_center_size(slot.center(), slot.size() * k), uv, egui::Color32::WHITE);
             }
-            None => { crate::jtext::draw(&painter, slot.left_center(), Align2::LEFT_CENTER, &name.chars().take(3).collect::<String>(), &f, p.ink); }
+            None => {
+                crate::jtext::draw(&painter, slot.left_center(), Align2::LEFT_CENTER, &name.chars().take(3).collect::<String>(), &f, p.ink);
+            }
         }
         if resp.hovered() && i < SHOWN {
             widgets::quick_tip(ui, r, ("playbag-death", i), &format!("{name}: {said}"));

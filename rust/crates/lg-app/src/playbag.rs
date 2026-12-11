@@ -173,7 +173,10 @@ fn hits_known(v: &Visit) -> bool {
 impl Playbag {
     /// The kept one (`playbag.json`), if any.
     pub fn load(dir: &std::path::Path) -> Playbag {
-        std::fs::read_to_string(dir.join(FILE)).ok().and_then(|t| json::parse(&t).ok()).map_or_else(Playbag::default, |j| Playbag::from_json(&j))
+        std::fs::read_to_string(dir.join(FILE))
+            .ok()
+            .and_then(|t| json::parse(&t).ok())
+            .map_or_else(Playbag::default, |j| Playbag::from_json(&j))
     }
 
     fn from_json(root: &Json) -> Playbag {
@@ -248,7 +251,13 @@ impl Playbag {
             };
             p.blocks = bs
                 .iter()
-                .map(|b| Block { start: num(b.get("start")) as i64, end: num(b.get("end")) as i64, average: num(b.get("average")), up: mover(b.get("up")), down: mover(b.get("down")) })
+                .map(|b| Block {
+                    start: num(b.get("start")) as i64,
+                    end: num(b.get("end")) as i64,
+                    average: num(b.get("average")),
+                    up: mover(b.get("up")),
+                    down: mover(b.get("down")),
+                })
                 .collect();
         }
         p
@@ -804,11 +813,23 @@ pub fn together_of(j: &lg_world::json::Json, me: &str) -> Together {
 }
 
 pub fn together(dps: &DpsHistory, guild: &str, members: &std::collections::HashSet<String>, most: usize) -> Together {
+    together_weighted(dps, guild, members, most, &|_| 1)
+}
+
+/// [`together`] with each run counting as much as `weight` gives its dungeon (instead of once): the players ranked,
+/// and `runs` and `pairs` summed, by it.
+pub fn together_weighted(
+    dps: &DpsHistory,
+    guild: &str,
+    members: &std::collections::HashSet<String>,
+    most: usize,
+    weight: &dyn Fn(&str) -> u32,
+) -> Together {
     let guild = guild.trim().to_lowercase();
     let mut index: HashMap<String, usize> = HashMap::new();
     let mut mates: Vec<Mate> = Vec::new();
     let mut seen: Vec<i64> = Vec::new();
-    let mut groups: Vec<Vec<usize>> = Vec::new();
+    let mut groups: Vec<(Vec<usize>, u32)> = Vec::new();
     let mut runs: Vec<&crate::dps_history::Run> = dps.runs.iter().filter(|r| !r.hidden && !r.guild_hall).collect();
     runs.sort_by_key(|r| r.start);
     for r in runs {
@@ -839,17 +860,20 @@ pub fn together(dps: &DpsHistory, guild: &str, members: &std::collections::HashS
                 }
             }
         }
-        if here.len() < 2 {
+        let w = weight(&r.dungeon);
+        if here.len() < 2 || w == 0 {
             continue;
         }
         for &i in &here {
-            mates[i].runs += 1;
+            mates[i].runs += w;
         }
-        groups.push(here);
+        groups.push((here, w));
     }
     // the players in the most runs together, you always among them when you were with anyone
     let mut order: Vec<usize> = (0..mates.len()).filter(|i| mates[*i].runs > 0).collect();
-    order.sort_by(|a, b| mates[*b].me.cmp(&mates[*a].me).then(mates[*b].runs.cmp(&mates[*a].runs)).then(mates[*a].name.cmp(&mates[*b].name)));
+    order.sort_by(|a, b| {
+        mates[*b].me.cmp(&mates[*a].me).then(mates[*b].runs.cmp(&mates[*a].runs)).then(mates[*a].name.cmp(&mates[*b].name))
+    });
     let others = order.len().saturating_sub(most);
     order.truncate(most);
     // shown by runs, the most first (you where your runs put you); the rest last
@@ -862,18 +886,18 @@ pub fn together(dps: &DpsHistory, guild: &str, members: &std::collections::HashS
         shown.push(Mate { name: String::new(), me: false, class_type: 0, skin: 0, tex1: 0, tex2: 0, runs: 0 });
     }
     let mut pairs = vec![vec![0u32; n]; n];
-    for here in &groups {
+    for (here, w) in &groups {
         // each run once per pair: the rest's entry counts a run with any of them
         let mut at_run: Vec<usize> = here.iter().map(|i| at.get(i).copied().unwrap_or(rest)).collect();
         at_run.sort_unstable();
         at_run.dedup();
         if others > 0 && at_run.contains(&rest) {
-            shown[rest].runs += 1;
+            shown[rest].runs += w;
         }
         for (k, &a) in at_run.iter().enumerate() {
             for &b in &at_run[k + 1..] {
-                pairs[a][b] += 1;
-                pairs[b][a] += 1;
+                pairs[a][b] += w;
+                pairs[b][a] += w;
             }
         }
     }
@@ -941,7 +965,8 @@ mod tests {
 
     #[test]
     fn averages_the_latest_completed_dungeons() {
-        let p = bag(&[("Pirate Cave", 1, true, 1.0), ("The Shatters", 2, false, 10.0), ("Lost Halls", 3, true, 8.0), ("Vault", 4, true, 0.0)]);
+        let p =
+            bag(&[("Pirate Cave", 1, true, 1.0), ("The Shatters", 2, false, 10.0), ("Lost Halls", 3, true, 8.0), ("Vault", 4, true, 0.0)]);
         // a run not completed and a place without a difficulty do not count
         assert_eq!(p.average(), Some(4.5));
         assert_eq!(p.peak(), Some(8.0));
@@ -1017,7 +1042,8 @@ mod tests {
         p.classes.insert("Wizard".into(), 5000);
         p.potential = 12_345;
         p.potential_class = "Wizard".into();
-        p.blocks = vec![Block { start: 1, end: 9, average: 6.25, up: Some(Mover { dungeon: "Lost Halls".to_string(), runs: 4 }), down: None }];
+        p.blocks =
+            vec![Block { start: 1, end: 9, average: 6.25, up: Some(Mover { dungeon: "Lost Halls".to_string(), runs: 4 }), down: None }];
         let back = Playbag::from_json(&json::parse(&p.json()).unwrap());
         assert_eq!((back.dungeons, back.recent, back.classes, back.blocks), (p.dungeons, p.recent, p.classes, p.blocks));
         assert_eq!((back.potential, back.potential_class.as_str()), (12_345, "Wizard"));
@@ -1026,8 +1052,9 @@ mod tests {
     #[test]
     fn each_dungeon_keeps_its_last_50_runs() {
         // 60 runs, newest first: the 10 oldest died
-        let runs: Vec<Run> =
-            (0..60).map(|i| Run { died: i >= 50, hits: (i % 2 == 0).then_some((4, 400)), ..run("Lost Halls", 100 - i, i < 50, 8.0) }).collect();
+        let runs: Vec<Run> = (0..60)
+            .map(|i| Run { died: i >= 50, hits: (i % 2 == 0).then_some((4, 400)), ..run("Lost Halls", 100 - i, i < 50, 8.0) })
+            .collect();
         let p = Playbag::of(runs.into_iter());
         let d = &p.dungeons["Lost Halls"];
         assert_eq!((d.runs, d.clears, d.deaths), (60, 50, 10));
@@ -1062,7 +1089,9 @@ mod tests {
         assert_eq!(p.recent.len(), 3);
         assert!(p.completed("Oryx's Chamber") && p.completed("Wine Cellar"));
         // a Castle gone on from, with no Castle run alone: completed, yet no run
-        let p = Playbag::of(refs[2..].iter().zip(led_on(&refs[2..])).map(|(v, chained)| Run { chained, ..run(&v.dungeon, v.start, true, 4.5) }));
+        let p = Playbag::of(
+            refs[2..].iter().zip(led_on(&refs[2..])).map(|(v, chained)| Run { chained, ..run(&v.dungeon, v.start, true, 4.5) }),
+        );
         assert_eq!((p.dungeons["Oryx's Castle"].runs, p.completed("Oryx's Castle")), (0, true));
         assert_eq!(p.top_dungeons(10), vec![("Wine Cellar", 1)]);
     }

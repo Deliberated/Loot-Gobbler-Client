@@ -579,7 +579,19 @@ impl Guide {
             let u = spots.iter().skip(1).fold(spots[0], |u, r| u.union(*r));
             spots = vec![u];
         }
-        View { head, title, body, waiting: waiting.map(String::from), spots, clicks, on_click, open, next, choose: s == Step::Choose, show: false }
+        View {
+            head,
+            title,
+            body,
+            waiting: waiting.map(String::from),
+            spots,
+            clicks,
+            on_click,
+            open,
+            next,
+            choose: s == Step::Choose,
+            show: false,
+        }
     }
 
     /// Over the window, after the views drew (and marked their parts): the greyed window, the frames, the glows and
@@ -965,7 +977,16 @@ pub struct Tour {
 }
 
 fn step(title: &str, body: &str, open: Option<&str>, spots: Vec<&'static str>, clicks: Vec<&'static str>) -> TourStep {
-    TourStep { title: title.into(), body: body.into(), open: open.map(str::to_string), spots, clicks, merged: false, show: false, wait: None }
+    TourStep {
+        title: title.into(),
+        body: body.into(),
+        open: open.map(str::to_string),
+        spots,
+        clicks,
+        merged: false,
+        show: false,
+        wait: None,
+    }
 }
 
 const KEY_TOURS_SEEN: &str = "featureToursSeen";
@@ -1505,7 +1526,8 @@ impl FeatureTour {
         // a waiting step: once what it waits for happened (changed since it began), the next one after the
         // animations; until then, after a click on its glowing part, the card stands aside
         let now = ctx.input(|i| i.time);
-        let wait = self.tour.as_ref().and_then(|t| (self.index >= 0).then(|| t.steps.get(self.index as usize)).flatten()).and_then(|s| s.wait);
+        let wait =
+            self.tour.as_ref().and_then(|t| (self.index >= 0).then(|| t.steps.get(self.index as usize)).flatten()).and_then(|s| s.wait);
         if let Some(w) = wait {
             let state = w.state(props);
             let start = self.wait_start.get_or_insert_with(|| state.clone()).clone();

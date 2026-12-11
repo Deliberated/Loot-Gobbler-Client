@@ -32,7 +32,16 @@ fn edge(x0: f32, y0: f32, x1: f32, y1: f32, t: f32) -> Pos2 {
 
 #[allow(clippy::too_many_arguments)]
 /// Draws the chart; a player (band, bar or label) clicked: their number.
-pub fn sankey(ui: &mut Ui, p: &Palette, _id: &str, you: &Node, nodes: &[Node], values: &[u32], h: f32, what: &dyn Fn(u32) -> String) -> Option<usize> {
+pub fn sankey(
+    ui: &mut Ui,
+    p: &Palette,
+    _id: &str,
+    you: &Node,
+    nodes: &[Node],
+    values: &[u32],
+    h: f32,
+    what: &dyn Fn(u32) -> String,
+) -> Option<usize> {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
     let painter = ui.painter_at(rect.expand(4.0));
     let n = nodes.len().min(values.len());
@@ -103,7 +112,8 @@ pub fn sankey(ui: &mut Ui, p: &Palette, _id: &str, you: &Node, nodes: &[Node], v
         left.push((ly, ly + hh));
         ly += hh;
     }
-    let label_rect = |i: usize| Rect::from_min_size(pos2(ends[i] + BAR + 4.0, label_y[i] - LABEL_H / 2.0), vec2(SHIFT - BAR - 8.0, LABEL_H));
+    let label_rect =
+        |i: usize| Rect::from_min_size(pos2(ends[i] + BAR + 4.0, label_y[i] - LABEL_H / 2.0), vec2(SHIFT - BAR - 8.0, LABEL_H));
     // what the pointer is on: a player (bar or label), else a band
     let mut hovered: Option<usize> = None;
     if let Some(q) = resp.hover_pos() {
