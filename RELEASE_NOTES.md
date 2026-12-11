@@ -1,30 +1,46 @@
-v0.2.0: Playbag
+v0.2.1: Cheater reports
 
-**Playbag (beta):** 
-- New Profile page: the Gobbler's understanding about you, in four tiles
-- Average dungeon difficulty: over your last 100 completed dungeons, with its course over time; click a point to focus Battles on those dungeons
-- Dungeon Performance: says whether your damaging or dodging skills got stronger or weaker against the 100 dungeons before
-- Damage dealt and shots dodged per difficulty, your performance over time, hits taken per run and the dungeons that need your attention
-- A bar to slide through your dungeons, 100 at a time
-- Fame historian: your hall of fame and beating your best
-- Most common death dungeon: where you died, counted or as a % of the times you went in
+**Cheater reports:** 
+- Report a cheater right from a damage table: click the three dots at the end of their row, or right-click the row
+- Say what you saw if you like; the dungeon goes along with the report
+- Every Gobbler on your server marks a reported player with a red REPORTED tag, with how many reported them; hover it to read the reports
+- Reported players you were in a run with count as cheaters: in Nice to know, Battles > Cheaters and Show cheaters
+- Show cheaters has three stops now: off, potential cheaters, cheaters
+- Update or take back your report the same way; moderators can clear a player's reports
+- Needs server v0.9.8
 
-**Focus:** 
-- Periods picked on the Playbag join the focus row; click one to switch it off and on, drag it onto the cross to delete it
-- Battles has a difficulty slider to narrow the dungeons down, for example to difficulty 1 to 6
+**Guildmates' real numbers:** 
+- Once a run is over, guildmates with a Gobbler send their own damage, damage taken and hits; they replace what your Gobbler only observed of them
+- DPS and % follow, the rows are sorted again, and those numbers are marked SNIFFED like yours
 
-**Fame Bonuses:** 
-- The character bar is on top, with Get famous at the left and the bonuses at the right
-- Get famous shows what the suggested bonuses give your character, every one of them, and an Activate Suggested button for the quest route
-- The bonuses are sorted by your progress; the harder ones, with a dungeon you never completed, come below a line
-- The page opens smoothly
+**Who you play with:** 
+- New on the Playbag: the guildmates you play with the most, Gobbler or not, each wearing their character
+- Click one: they join your focus row and Battles shows only your dungeons with them
 
-**The Shatters:** 
-- Count as completed only when the Forgotten King was killed; older clears without him are dropped
-- A run left after the Bridge Sentinel or the Twilight Archmage is tagged PARTIAL in Battles
+**Who plays with whom:** 
+- Beside it, your whole guild: every member's runs put together, with or without you
+- Every player has their own colour from the balloon colours, the same in every Gobbler; no two players in a chart share one; each band fades between the two players' colours
 
-**Cheaters:** 
-- A potential cheater is judged per boss fight and shown on that fight's row: hit 3 times or fewer, or under 100 damage taken, while dealing at least 2% of the damage
+**Playbag:** 
+- Beating your best: the last bar is your current character (the most played lately), as high as its fame now, wearing its picture
+- The bar under Dungeon Performance slides with the mouse and settles on the nearest hundred dungeons
+
+**Caravan:** 
+- A guildmate who never coloured their balloon gets random colours, the same everywhere, until they pick their own
+
+**Nice to know:** 
+- The cheaters box shows how many are new in the last 3 days, as (+x)
+
+**Dupes:** 
+- Event modifiers (those a key can't roll) are left out when keys are compared
+- A key needs at least two modifiers to count as a dupe; one alone (like an event's Found Treasure!) never does
+- The dupe alert only sounds on the third visit in a row with the same modifiers
+
+**Fixes:** 
+- Your balloon, tether, paint and wheels no longer change back when another PC updates your profile
+- The page scrolls again while the mouse is over an open set column or the item showcase
+- Saddlebag History: seasonal on the left, regular on the right, each item's time below its name
+- The Playbag's most visited dungeon, loot and rarity count all your data, whatever the account bar's scope and season
 
 **What's New tour:** 
-- A tour through the Playbag, the new focus and the difficulty slider
+- A tour through cheater reports, your guildmates' real numbers, who you play with and who plays with whom
