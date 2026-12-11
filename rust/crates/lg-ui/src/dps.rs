@@ -866,10 +866,8 @@ fn table(
                     // the damage: how it was come by, yours sniffed (your own packets), the others' observed
                     if i == 4 {
                         // a guildmate's own sniffed numbers, through the server
-                        let (label, c) = if pl.me {
+                        let (label, c) = if pl.me || pl.shared {
                             ("SNIFFED", tag_colour::SNIFFED)
-                        } else if pl.shared {
-                            ("SNIFFED", tag_colour::GUILD)
                         } else {
                             ("OBSERVED", tag_colour::OBSERVED)
                         };
