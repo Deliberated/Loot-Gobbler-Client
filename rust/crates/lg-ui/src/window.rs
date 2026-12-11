@@ -149,6 +149,8 @@ pub enum ServerAsk {
     /// (moderators).
     ReportCheater { ign: String, reason: String, dungeon: String },
     WithdrawReport(String),
+    /// The Playbag's who plays with whom over the whole guild (at most this many named).
+    TogetherLoad(usize),
     ClearReports(String),
     /// The quest maps again.
     MapsLoad,

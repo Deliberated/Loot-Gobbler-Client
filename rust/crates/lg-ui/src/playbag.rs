@@ -164,6 +164,8 @@ fn average_portals(bag: &lg_app::playbag::Playbag, diff: &std::collections::Hash
 /// The chord chart's height, and how many players it shows at most.
 const CHORD_H: f32 = 600.0;
 const CHORD_MOST: usize = 6;
+/// The setting keeping whether the chart shows your runs ("mine") or the whole guild's (unset: the guild's).
+const TOGETHER_KEY: &str = "playbagTogether";
 
 /// Who plays with whom (see `lg_app::playbag::together`), worked out again only when the runs or the guild change.
 fn together(ui: &Ui, app: &App) -> std::sync::Arc<lg_app::playbag::Together> {
@@ -336,8 +338,26 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
             icon: crate::fame_bonuses::portal_id(data, d).and_then(|id| icons.portal(ui.ctx(), data, id, 36.0)),
         })
         .collect();
-    // --- who plays with whom in your guild ---
-    let together = together(ui, app);
+    // --- who plays with whom in your guild: over your runs, or the whole guild's (from the server) ---
+    let online = app.server.user.is_some() && app.server.state == lg_app::server::State::Online;
+    let whole = online && props.get(TOGETHER_KEY).is_none_or(|v| v != "mine");
+    let mut status: Option<String> = None;
+    let together: std::sync::Arc<lg_app::playbag::Together> = if whole {
+        crate::window::ask_later(ui.ctx(), crate::window::Ask::Server(crate::window::ServerAsk::TogetherLoad(CHORD_MOST)));
+        match &app.server.guild_together {
+            Some(Ok(t)) => std::sync::Arc::new(t.clone()),
+            Some(Err(e)) => {
+                status = Some(e.clone());
+                Default::default()
+            }
+            None => {
+                status = Some("Asking the server for your guild's runs...".into());
+                Default::default()
+            }
+        }
+    } else {
+        together(ui, app)
+    };
     let palette = crate::chord::colours(p);
     let nodes: Vec<crate::chord::Node> = together
         .mates
@@ -358,10 +378,37 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
     let cards: Vec<widgets::Card<'_, ()>> = vec![Box::new(|ui: &mut Ui, _: &mut ()| {
         heading(ui, p, "Who plays with whom");
         ui.add_space(4.0);
-        soft(ui, p, "Your guildmates in the dungeons the Gobbler saw you run: the wider a band, the more runs together.");
+        // my runs or the whole guild's
+        const H: f32 = 30.0;
+        let names = ["My runs", "Whole guild"];
+        let at = ui.cursor().min;
+        let disabled: &[usize] = if online { &[] } else { &[1] };
+        if let Some(i) = widgets::segmented(ui, p, at, H, &names, usize::from(whole), true, disabled)
+            && i != usize::from(whole)
+        {
+            crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(TOGETHER_KEY.into(), if i == 1 { "guild" } else { "mine" }.into()));
+        }
+        ui.allocate_exact_size(vec2(widgets::segmented_width(ui.painter(), &names, true), H), Sense::hover());
+        ui.add_space(8.0);
+        soft(
+            ui,
+            p,
+            if whole {
+                "Every member's runs the Gobbler saw, put together: the wider a band, the more runs together, with or without you."
+            } else {
+                "Your guildmates in the dungeons the Gobbler saw you run: the wider a band, the more runs together."
+            },
+        );
         ui.add_space(10.0);
+        if let Some(s) = &status {
+            muted(ui, s);
+            return;
+        }
         if nodes.len() < 2 {
-            muted(ui, "Run dungeons with your guildmates to see them here.");
+            muted(
+                ui,
+                if whole { "No runs of guildmates together yet." } else { "Run dungeons with your guildmates to see them here." },
+            );
             return;
         }
         crate::chord::chord(ui, p, "together", &nodes, &together.pairs, CHORD_H, &|n| plural(n as i64, "run", "runs"));

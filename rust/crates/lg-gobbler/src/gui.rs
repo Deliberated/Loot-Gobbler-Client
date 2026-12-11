@@ -680,6 +680,7 @@ impl Gui {
             S::AnimalVote(k) => server.animal_vote(k),
             S::ReportCheater { ign, reason, dungeon } => server.report_cheater(&ign, &reason, &dungeon),
             S::WithdrawReport(ign) => server.withdraw_report(&ign),
+            S::TogetherLoad(most) => server.together_load(most),
             S::ClearReports(ign) => server.clear_reports(&ign),
             S::MapsLoad => server.maps_load(),
             S::ProfileGuildLoad => server.profile_guild_load(),

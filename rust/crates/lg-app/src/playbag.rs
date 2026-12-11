@@ -766,6 +766,43 @@ pub struct Together {
     pub others: usize,
 }
 
+/// The server's who plays with whom over the whole guild (`me`: your name, lower case).
+pub fn together_of(j: &lg_world::json::Json, me: &str) -> Together {
+    use crate::server::{long, text};
+    use lg_world::json::Json;
+    let mates: Vec<Mate> = match j.get("mates") {
+        Some(Json::Array(a)) => a
+            .iter()
+            .map(|m| {
+                let name = text(m.get("ign"));
+                Mate {
+                    me: !name.is_empty() && name.to_lowercase() == me,
+                    name,
+                    class_type: long(m.get("classType")) as i32,
+                    skin: long(m.get("skin")) as i32,
+                    tex1: long(m.get("tex1")) as i32,
+                    tex2: long(m.get("tex2")) as i32,
+                    runs: long(m.get("runs")).max(0) as u32,
+                }
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let n = mates.len();
+    let mut pairs = vec![vec![0u32; n]; n];
+    if let Some(Json::Array(rows)) = j.get("pairs") {
+        for (i, r) in rows.iter().enumerate().take(n) {
+            if let Json::Array(cells) = r {
+                for (k, c) in cells.iter().enumerate().take(n) {
+                    pairs[i][k] = long(Some(c)).max(0) as u32;
+                }
+            }
+        }
+    }
+    let others = (long(j.get("others")).max(0) as usize).min(n);
+    Together { mates, pairs, others }
+}
+
 pub fn together(dps: &DpsHistory, guild: &str, members: &std::collections::HashSet<String>, most: usize) -> Together {
     let guild = guild.trim().to_lowercase();
     let mut index: HashMap<String, usize> = HashMap::new();
@@ -854,6 +891,16 @@ mod tests {
     /// Runs given oldest first, taken newest first as the visits are kept.
     fn bag(visits: &[(&str, i64, bool, f64)]) -> Playbag {
         Playbag::of(visits.iter().rev().map(|(d, s, done, x)| run(d, *s, *done, *x)))
+    }
+
+    #[test]
+    fn the_whole_guild_from_the_server() {
+        let j = lg_world::json::parse(
+            r#"{"runs":3,"mates":[{"ign":"Bob","classType":782,"runs":3},{"ign":"Me","runs":2},{"ign":"","runs":1}],"others":2,"pairs":[[0,2,1],[2,0,0],[1,0,0]]}"#,
+        )
+        .expect("json");
+        let t = together_of(&j, "me");
+        assert_eq!((t.mates.len(), t.others, t.mates[1].me, t.mates[0].class_type, t.pairs[0][1], t.pairs[2][0]), (3, 2, true, 782, 2, 1));
     }
 
     #[test]

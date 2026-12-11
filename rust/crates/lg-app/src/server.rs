@@ -393,6 +393,12 @@ pub struct Connection {
     /// they came from, so another's are never shown.
     pub reports: std::collections::HashMap<String, crate::reports::Reported>,
     pub reports_version: u64,
+    /// The Playbag's who plays with whom over the whole guild (every member's runs, put together by the server); when
+    /// it was last asked, for which server and account.
+    pub guild_together: Option<Result<crate::playbag::Together, String>>,
+    pub together_version: u64,
+    together_at: i64,
+    together_from: String,
     pub report_feedback: String,
     reports_from: String,
     reports_at: i64,
@@ -993,6 +999,14 @@ impl Connection {
                         self.seasons_next_at = now_ms() + SEASONS_RETRY_MS;
                     }
                     "reports" => self.reports_at = now_ms() + REPORTS_EVERY_MS,
+                    "together" => {
+                        self.guild_together = Some(Err(if e.status() == 404 {
+                            "The server is too old for this; it needs an update.".into()
+                        } else {
+                            e.message()
+                        }));
+                        self.together_version += 1;
+                    }
                     t if t.starts_with("report:") => {
                         self.report_feedback = e.message();
                         self.reports_version += 1;
@@ -1123,6 +1137,11 @@ impl Connection {
                 if matches!(&self.guild.caravan_raw, Some(c) if c.season.start != start) {
                     self.caravan_load();
                 }
+            }
+            "together" => {
+                let me = self.user.as_ref().map(|u| u.ign.to_lowercase()).unwrap_or_default();
+                self.guild_together = Some(Ok(crate::playbag::together_of(&j, &me)));
+                self.together_version += 1;
             }
             t if t == "reports" || t.starts_with("report:") => {
                 self.reports = crate::reports::reports_of(&j);
@@ -1257,6 +1276,25 @@ impl Connection {
             self.reports_at = now + REPORTS_EVERY_MS;
             self.call("GET", "/reports", None, "reports");
         }
+    }
+
+    /// The whole guild's who plays with whom, asked when shown: at once for another server or account, else every few
+    /// minutes (the server keeps it until a member's runs change).
+    pub fn together_load(&mut self, most: usize) {
+        if self.user.is_none() || self.state != State::Online {
+            return;
+        }
+        let key = self.account_key();
+        let now = now_ms();
+        if key == self.together_from && now < self.together_at {
+            return;
+        }
+        if key != self.together_from {
+            self.guild_together = None;
+        }
+        self.together_from = key;
+        self.together_at = now + REPORTS_EVERY_MS;
+        self.call("GET", &format!("/guild/together?range=all&most={most}"), None, "together");
     }
 
     /// Whether a player was reported, by any member.
