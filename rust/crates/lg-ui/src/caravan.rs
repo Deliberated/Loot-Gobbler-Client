@@ -321,6 +321,12 @@ fn balloon_gores(player: i64, colour: Option<i32>) -> [Color32; 5] {
     [side, BALLOON_CREAM, middle, BALLOON_CREAM, side]
 }
 
+/// A player's colour in the charts: their balloon's, the middle gore's with a share of the sides' blended in.
+pub fn balloon_colour(player: i64, colour: Option<i32>) -> Color32 {
+    let g = balloon_gores(player, colour);
+    crate::radar::mix(g[2], g[0], 0.35)
+}
+
 /// Bag colours, rarest first: the order of the bag counts, and the pile order from the top down.
 const BAG_ORDER: [&str; 11] = ["White", "Orange", "Red", "Gold", "Teal", "Blue", "Purple", "Egg Basket", "Pink", "Brown", "Other"];
 

@@ -196,6 +196,28 @@ fn together(ui: &Ui, app: &App, hardest: bool) -> std::sync::Arc<lg_app::playbag
     t
 }
 
+/// Each caravan member's balloon colour for the charts (by name, lower case); yours as you picked it last.
+fn balloon_colours(app: &App) -> std::collections::HashMap<String, egui::Color32> {
+    let me = app.profile.ign.trim().to_lowercase();
+    let mut out: std::collections::HashMap<String, egui::Color32> = std::collections::HashMap::new();
+    let mut my_id = 0;
+    if let Some(Ok(caravan)) = &app.server.guild.caravan {
+        for m in &caravan.members {
+            let ign = m.ign.trim().to_lowercase();
+            if ign == me {
+                my_id = m.id;
+            }
+            let colour = if ign == me { app.profile.balloon.or(m.balloon) } else { m.balloon };
+            out.insert(ign, crate::caravan::balloon_colour(m.id, colour));
+        }
+    }
+    // yours from your profile even before the caravan is loaded
+    if !me.is_empty() && app.profile.balloon.is_some() {
+        out.insert(me, crate::caravan::balloon_colour(my_id, app.profile.balloon));
+    }
+    out
+}
+
 fn plural(n: impl Into<i64>, one: &str, many: &str) -> String {
     let n = n.into();
     format!("{} {}", num(n), if n == 1 { one } else { many })
@@ -394,7 +416,14 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
     let mut others: Vec<&str> = flows.iter().filter(|f| !f.2.is_empty()).map(|f| f.2.as_str()).collect();
     others.sort_by_key(|n| n.to_lowercase());
     let named: Vec<&str> = std::iter::once(me.map_or("You", |m| mine.mates[m].name.as_str())).chain(others.iter().copied()).collect();
-    let fresh = crate::chord::colours_of(&named);
+    // their own balloon's colour where known, else one of the balloon colours, no two alike
+    let balloons = balloon_colours(app);
+    let mut fresh = crate::chord::colours_of(&named);
+    for (n, c) in named.iter().zip(fresh.iter_mut()) {
+        if let Some(b) = balloons.get(&n.trim().to_lowercase()) {
+            *c = *b;
+        }
+    }
     if let Some(c) = fresh.first() {
         you.colour = *c;
     }
@@ -430,9 +459,14 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
         Default::default()
     };
     let stacked = |i: usize| guild.others > 0 && i + 1 == guild.mates.len();
-    let guild_colours = crate::chord::colours_of(
+    let mut guild_colours = crate::chord::colours_of(
         &guild.mates.iter().enumerate().filter(|(i, _)| !stacked(*i)).map(|(_, m)| m.name.as_str()).collect::<Vec<_>>(),
     );
+    for (m, c) in guild.mates.iter().zip(guild_colours.iter_mut()) {
+        if let Some(b) = balloons.get(&m.name.trim().to_lowercase()) {
+            *c = *b;
+        }
+    }
     let nodes: Vec<crate::chord::Node> = guild
         .mates
         .iter()
