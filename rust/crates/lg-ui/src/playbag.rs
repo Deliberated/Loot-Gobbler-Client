@@ -388,7 +388,8 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
         {
             crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(TOGETHER_KEY.into(), if i == 1 { "guild" } else { "mine" }.into()));
         }
-        ui.allocate_exact_size(vec2(widgets::segmented_width(ui.painter(), &names, true), H), Sense::hover());
+        let (sr, _) = ui.allocate_exact_size(vec2(widgets::segmented_width(ui.painter(), &names, true), H), Sense::hover());
+        crate::guide::mark(ui, "playbag.together.switch", sr.expand(3.0));
         ui.add_space(8.0);
         soft(
             ui,
@@ -412,6 +413,7 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
             return;
         }
         crate::chord::chord(ui, p, "together", &nodes, &together.pairs, CHORD_H, &|n| plural(n as i64, "run", "runs"));
+        crate::guide::mark(ui, "playbag.together", ui.min_rect());
     })];
     row(ui, p, GAP, &mut (), cards);
     ui.add_space(20.0);

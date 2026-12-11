@@ -1308,6 +1308,45 @@ Click %.",
             .shown(),
             step("That's it for now", "Have fun finding out what the Gobbler understands about you!", None, Vec::new(), Vec::new()),
         ],
+    }, Tour {
+        id: "v0.2.1",
+        steps: vec![
+            step(
+                "Report cheaters",
+                "Saw someone cheat in a dungeon? Report them right here: click the three dots at the end of their row (or right-click the row), say what you saw if you like, and click Report cheater.
+
+The dungeon goes along with your report. You can update it or take it back the same way.",
+                Some("Battles:dps"),
+                vec!["dps.report"],
+                Vec::new(),
+            ),
+            step(
+                "Everyone sees it",
+                "Your report goes to your Gobbler server. Every Gobbler there then marks that player with a red REPORTED tag, wherever they show up in a damage table, with how many reported them. Hover the tag to read the reports.
+
+With Show cheaters on, runs with a reported player are tagged too.",
+                None,
+                vec!["dps.damage"],
+                Vec::new(),
+            ),
+            step(
+                "Your guildmates' real numbers",
+                "Guildmates with a Gobbler now send their own numbers: once a run is over, their damage, damage taken and DPS replace what your Gobbler only observed of them, marked SNIFFED like yours.",
+                None,
+                vec!["dps.damage"],
+                Vec::new(),
+            ),
+            step(
+                "Who plays with whom",
+                "New on the Playbag: who plays with whom in your guild. Every player wears their character, and the wider a band, the more runs together.
+
+Switch between your own runs and the whole guild's, with or without you.",
+                Some("Profile:playbag"),
+                vec!["playbag.together.switch", "playbag.together"],
+                Vec::new(),
+            ),
+            step("That's it for now", "Happy hunting, and keep the realm clean!", None, Vec::new(), Vec::new()),
+        ],
     }]
 }
 

@@ -165,6 +165,7 @@ Off: show only what you click.",
         let (main, _) = widgets::side_split(ui, c.p, c.props, "dps", below, 400.0, 220.0, 200.0, None);
         let side = Rect::from_min_max(pos2(main.right() + 10.0, below.top()), pos2(below.right() - 8.0, below.bottom()));
         crate::guide::mark(ui, "dps.history", side);
+        crate::guide::mark(ui, "dps.damage", main);
         let icons = &mut *c.icons;
         let data = app.world.data();
         let mut toggle: Option<String> = None;
@@ -926,6 +927,7 @@ fn report_menu(ui: &Ui, row: Rect, key: (i32, usize), name: &str, reported: Opti
     // the three dots: over the row, so their click is theirs
     let dr = Rect::from_center_size(pos2(row.right() - 18.0, row.center().y), vec2(26.0, row.height() - 8.0));
     let dots = ui.interact(dr, ui.scope_id().with(("report-dots", key)), Sense::click()).on_hover_text("Report as a cheater");
+    crate::guide::mark_first(ui, "dps.report", dr.expand(2.0));
     let open = egui::Popup::menu(&dots).is_open();
     let painter = ui.painter();
     if dots.hovered() || open {
