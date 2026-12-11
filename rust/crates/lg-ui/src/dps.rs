@@ -919,7 +919,12 @@ fn report_tip(r: &lg_app::reports::Reported, zone: &lg_app::localtime::Zone) -> 
 /// dungeon goes along), take your report back, or (moderators) clear every report of them.
 fn report_menu(ui: &Ui, row: Rect, key: (i32, usize), name: &str, reported: Option<&lg_app::reports::Reported>, who: Who) {
     let resp = ui.interact(row, ui.scope_id().with(("report-row", key)), Sense::click());
-    resp.context_menu(|ui| report_menu_body(ui, name, reported, who));
+    let unfold_row = ui.scope_id().with(("report-unfold-row", key));
+    let menu = egui::Popup::context_menu(&resp).frame(egui::Frame::NONE).width(MENU_W);
+    if !menu.is_open() {
+        unfold_reset(ui, unfold_row);
+    }
+    menu.show(|ui| unfold(ui, unfold_row, |ui| report_menu_body(ui, name, reported, who)));
     // the three dots: over the row, so their click is theirs
     let dr = Rect::from_center_size(pos2(row.right() - 18.0, row.center().y), vec2(26.0, row.height() - 8.0));
     let dots = ui.interact(dr, ui.scope_id().with(("report-dots", key)), Sense::click()).on_hover_text("Report as a cheater");
@@ -935,7 +940,50 @@ fn report_menu(ui: &Ui, row: Rect, key: (i32, usize), name: &str, reported: Opti
     if dots.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    egui::Popup::menu(&dots).show(|ui| report_menu_body(ui, name, reported, who));
+    let unfold_dots = ui.scope_id().with(("report-unfold-dots", key));
+    if !open {
+        unfold_reset(ui, unfold_dots);
+    }
+    egui::Popup::menu(&dots)
+        .frame(egui::Frame::NONE)
+        .width(MENU_W)
+        .show(|ui| unfold(ui, unfold_dots, |ui| report_menu_body(ui, name, reported, who)));
+}
+
+/// The report menu's width.
+const MENU_W: f32 = 240.0;
+/// How long the menu takes to unfold.
+const UNFOLD_S: f64 = 0.16;
+
+/// A menu unfolding downward when it opens: its box grows to the contents' height (as measured last frame), the
+/// contents clipped to it and fading in.
+fn unfold(ui: &mut Ui, id: egui::Id, add: impl FnOnce(&mut Ui)) {
+    let now = ui.input(|i| i.time);
+    let opened = ui.data_mut(|d| *d.get_temp_mut_or_insert_with(id.with("at"), || now));
+    let t = (((now - opened) / UNFOLD_S) as f32).clamp(0.0, 1.0);
+    let ease = 1.0 - (1.0 - t).powi(3);
+    let full: f32 = ui.data(|d| d.get_temp(id.with("h"))).unwrap_or(0.0);
+    let v = ui.visuals().clone();
+    let top = ui.cursor().min;
+    let w = ui.available_width();
+    let shown = Rect::from_min_size(top, vec2(w, (full * ease).max(1.0)));
+    ui.painter().rect(shown, 6.0, v.window_fill, v.window_stroke, egui::StrokeKind::Inside);
+    let inner = ui
+        .scope(|ui| {
+            ui.set_clip_rect(ui.clip_rect().intersect(shown));
+            ui.multiply_opacity(ease);
+            egui::Frame::NONE.inner_margin(8.0).show(ui, add).response.rect
+        })
+        .inner;
+    ui.data_mut(|d| d.insert_temp(id.with("h"), inner.height()));
+    if t < 1.0 {
+        ui.ctx().request_repaint();
+    }
+}
+
+/// The menu closed: it unfolds again next time.
+fn unfold_reset(ui: &Ui, id: egui::Id) {
+    ui.data_mut(|d| d.remove::<f64>(id.with("at")));
 }
 
 /// The report menu's contents.
@@ -943,7 +991,6 @@ fn report_menu_body(ui: &mut Ui, name: &str, reported: Option<&lg_app::reports::
     use crate::window::{Ask, ServerAsk};
     let reason_id = egui::Id::unique(("report-reason", name.to_lowercase()));
     {
-        ui.set_min_width(300.0);
         let online = who.server.user.is_some() && who.server.state == lg_app::server::State::Online;
         ui.label(egui::RichText::new(name).strong());
         if let Some(r) = reported {
@@ -962,7 +1009,7 @@ fn report_menu_body(ui: &mut Ui, name: &str, reported: Option<&lg_app::reports::
         let mut reason: String = ui.data(|d| d.get_temp(reason_id)).unwrap_or_default();
         ui.label(if mine { "Report again (replaces your report):" } else { "Report as a cheater:" });
         let edit = ui.add(
-            egui::TextEdit::singleline(&mut reason).hint_text("What did you see? (optional)").char_limit(300).desired_width(f32::INFINITY),
+            egui::TextEdit::singleline(&mut reason).hint_text("What did you see? (optional)").char_limit(300).desired_width(MENU_W - 16.0),
         );
         if edit.changed() {
             ui.data_mut(|d| d.insert_temp(reason_id, reason.clone()));

@@ -43,14 +43,17 @@ fn bezier(p0: Pos2, c: Pos2, p1: Pos2, t: f32) -> Pos2 {
 }
 
 /// A filled band between the arcs [a0, a1] and [b0, b1] of the circle `r` around `c`, its sides bent through the
-/// middle.
-fn band(mesh: &mut Mesh, c: Pos2, r: f32, (a0, a1): (f32, f32), (b0, b1): (f32, f32), colour: Color32) {
+/// middle; its colour fading from `ca` at the first end to `cb` at the other (each at `alpha`).
+fn band(mesh: &mut Mesh, c: Pos2, r: f32, (a0, a1): (f32, f32), (b0, b1): (f32, f32), (ca, cb): (Color32, Color32), alpha: f32) {
+    let along = |t: f32| crate::radar::mix(ca, cb, t).gamma_multiply(alpha);
     let (pa0, pa1, pb0, pb1) = (at(c, r, a0), at(c, r, a1), at(c, r, b0), at(c, r, b1));
     let side_l = |t: f32| bezier(pa0, c, pb1, t);
     let side_r = |t: f32| bezier(pa1, c, pb0, t);
     let base = mesh.vertices.len() as u32;
     for k in 0..=STEPS {
         let t = k as f32 / STEPS as f32;
+        // eased, so each end keeps its player's colour a while before the blend
+        let colour = along(t * t * (3.0 - 2.0 * t));
         mesh.colored_vertex(side_l(t), colour);
         mesh.colored_vertex(side_r(t), colour);
     }
@@ -60,7 +63,7 @@ fn band(mesh: &mut Mesh, c: Pos2, r: f32, (a0, a1): (f32, f32), (b0, b1): (f32, 
         mesh.add_triangle(l0, r1, l1);
     }
     // the slivers between each end's chord and its arc
-    for (s, e) in [(a0, a1), (b0, b1)] {
+    for (s, e, colour) in [(a0, a1, along(0.0)), (b0, b1, along(1.0))] {
         let mid = mesh.vertices.len() as u32;
         mesh.colored_vertex(pos2((at(c, r, s).x + at(c, r, e).x) / 2.0, (at(c, r, s).y + at(c, r, e).y) / 2.0), colour);
         let n = 8;
@@ -199,8 +202,7 @@ pub fn chord(ui: &mut Ui, p: &Palette, id: &str, nodes: &[Node], m: &[Vec<u32>],
     for (i, j) in &bands {
         let lit = hovered.is_some_and(|h| h == *i || h == *j) || hovered_band == Some((*i, *j));
         let alpha = if lit { 0.82 } else { 0.55 - 0.45 * t };
-        let colour = nodes[if totals[*i] >= totals[*j] { *i } else { *j }].colour.gamma_multiply(alpha);
-        band(&mut mesh, c, r, piece[*i][*j], piece[*j][*i], colour);
+        band(&mut mesh, c, r, piece[*i][*j], piece[*j][*i], (nodes[*i].colour, nodes[*j].colour), alpha);
     }
     for i in 0..n {
         let lit = hovered.is_none_or(|h| h == i) && hovered_band.is_none_or(|(a, b)| a == i || b == i);
