@@ -300,6 +300,18 @@ Pick several to see the dungeons with any of them"
         if let Some(p) = period {
             visits.retain(|v| p.holds(v.start));
         }
+        // a player in focus (picked on the Playbag's sankey): only the dungeons whose damage tables have them
+        if let Some(m) = crate::focus::focused_mate(c.props) {
+            let key = m.to_lowercase();
+            let with: std::collections::HashSet<i64> = app
+                .dps_history
+                .runs
+                .iter()
+                .filter(|r| r.bosses.iter().flat_map(|b| &b.players).any(|pl| !pl.me && pl.name.to_lowercase() == key))
+                .map(|r| r.start)
+                .collect();
+            visits.retain(|v| with.contains(&v.run_start));
+        }
         let limit = FIRST_SHOWN + self.more_shown;
         let more_left = visits.len() > limit;
         visits.truncate(limit);

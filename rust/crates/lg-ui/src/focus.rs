@@ -1,14 +1,16 @@
 //! The focus: one game mode run, or one character you added with its eye under Characters, the whole app is about
 //! while it is on. The other tabs then show what is relative to its character: its side of the forge resources, its
 //! own finds, and for a run the missions it can still do. A focus can also be a period (picked on the Playbag's
-//! difficulty chart): Battles > Dungeons then shows only the dungeons of that time.
+//! difficulty chart): Battles > Dungeons then shows only the dungeons of that time; or a player (picked on the
+//! Playbag's sankey): only the dungeons you ran with them.
 
 use lg_app::App;
 use lg_app::characters::Char;
 use lg_app::properties::Properties;
 use lg_app::upe::Run;
 
-/// The setting holding the focus: "run:<char id>", "char:<char id>" or "period:<from>-<to>", empty for none.
+/// The setting holding the focus: "run:<char id>", "char:<char id>", "period:<from>-<to>" or "mate:<name>", empty
+/// for none.
 pub const KEY: &str = "focus";
 /// The characters added to the focus row with their eye (Characters tab): char ids, comma-separated.
 pub const CHARS_KEY: &str = "focusChars";
@@ -133,6 +135,36 @@ pub fn period_value(p: Period) -> String {
     format!("period:{}", p.text())
 }
 
+/// The players added to the focus row from the Playbag's sankey: names, comma-separated (game names have no commas).
+pub const MATES_KEY: &str = "focusMates";
+
+/// The players added to the row, in the order added.
+pub fn mates(props: &Properties) -> Vec<String> {
+    props.get(MATES_KEY).unwrap_or("").split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect()
+}
+
+/// The setting for that list.
+pub fn mates_value(list: &[String]) -> String {
+    list.join(",")
+}
+
+/// A player's box id in the focus row: below every period's, so never a character's or a period's.
+pub fn mate_id(name: &str) -> i32 {
+    let h = name.to_lowercase().bytes().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+    -1_000_000_001 - (h % 1_000_000_000) as i32
+}
+
+/// The player the focus is on, while they are in the row.
+pub fn focused_mate(props: &Properties) -> Option<String> {
+    let name = props.get(KEY)?.strip_prefix("mate:")?;
+    mates(props).into_iter().find(|m| m.eq_ignore_ascii_case(name))
+}
+
+/// The value saved for a player as the focus.
+pub fn mate_value(name: &str) -> String {
+    format!("mate:{name}")
+}
+
 /// The runs taken out of the row.
 pub fn hidden(props: &Properties) -> Vec<i32> {
     props.get(HIDDEN_KEY).unwrap_or("").split(',').filter_map(|s| s.trim().parse().ok()).collect()
@@ -149,5 +181,7 @@ mod tests {
         assert!(p.id() < 0);
         assert!(p.holds(p.from) && p.holds(p.to) && !p.holds(p.to + 1));
         assert!(Period { from: 5, to: 0 }.holds(i64::MAX));
+        // a player's box never takes a period's id
+        assert!(mate_id("Bob") < -1_000_000_000 && mate_id("bob") == mate_id("Bob"));
     }
 }

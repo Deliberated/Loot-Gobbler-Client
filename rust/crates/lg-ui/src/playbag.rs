@@ -161,13 +161,13 @@ fn average_portals(bag: &lg_app::playbag::Playbag, diff: &std::collections::Hash
     out
 }
 
-/// The chord chart's height, and how many players it shows at most.
+/// The two charts' height; how many players the guild's chord chart names, and the sankey of yours.
 const CHORD_H: f32 = 600.0;
 const CHORD_MOST: usize = 6;
-/// The setting keeping whether the chart shows your runs ("mine") or the whole guild's (unset: the guild's).
-const TOGETHER_KEY: &str = "playbagTogether";
+const SANKEY_MOST: usize = 10;
 
-/// Who plays with whom (see `lg_app::playbag::together`), worked out again only when the runs or the guild change.
+/// Who plays with whom in your runs (see `lg_app::playbag::together`; you and the SANKEY_MOST in the most runs, the
+/// rest stacked), worked out again only when the runs or the guild change.
 fn together(ui: &Ui, app: &App) -> std::sync::Arc<lg_app::playbag::Together> {
     use std::hash::{Hash, Hasher};
     let dps = &app.dps_history;
@@ -181,7 +181,7 @@ fn together(ui: &Ui, app: &App) -> std::sync::Arc<lg_app::playbag::Together> {
     if let Some(t) = ui.ctx().data(|d| d.get_temp::<std::sync::Arc<lg_app::playbag::Together>>(key)) {
         return t;
     }
-    let t = std::sync::Arc::new(lg_app::playbag::together(dps, &app.profile.guild, &app.server.mates.names, CHORD_MOST));
+    let t = std::sync::Arc::new(lg_app::playbag::together(dps, &app.profile.guild, &app.server.mates.names, SANKEY_MOST + 1));
     ui.ctx().data_mut(|d| d.insert_temp(key, t.clone()));
     t
 }
@@ -338,14 +338,53 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
             icon: crate::fame_bonuses::portal_id(data, d).and_then(|id| icons.portal(ui.ctx(), data, id, 36.0)),
         })
         .collect();
-    // --- who plays with whom in your guild: over your runs, or the whole guild's (from the server) ---
+    // --- with whom you play (your runs, every guildmate seen) beside who plays with whom in the whole guild ---
     let online = app.server.user.is_some() && app.server.state == lg_app::server::State::Online;
-    let whole = online && props.get(TOGETHER_KEY).is_none_or(|v| v != "mine");
+    let palette = crate::chord::colours(p);
+    let look = |icons: &mut crate::icons::Icons, m: &lg_app::playbag::Mate| {
+        icons.skin(ui.ctx(), data, if m.skin > 0 { m.skin } else { m.class_type }, m.tex1, m.tex2, 40)
+    };
+    // yours: the guildmates in the most runs with you, the rest stacked; the colours after yours
+    let mine = together(ui, app);
+    let me = mine.mates.iter().position(|m| m.me);
+    let mut flows: Vec<(crate::chord::Node, u32, String)> = Vec::new();
+    let mut you = crate::chord::Node { name: "You".into(), icon: None, colour: palette[0] };
+    if let Some(me) = me {
+        you.icon = look(icons, &mine.mates[me]);
+        you.colour = crate::chord::colour_of(&mine.mates[me].name);
+        for (j, m) in mine.mates.iter().enumerate() {
+            let runs = mine.pairs[me][j];
+            if j == me || runs == 0 {
+                continue;
+            }
+            let stacked = mine.others > 0 && j + 1 == mine.mates.len();
+            // the stacked rest without a name: it is no one to focus on
+            let (node, name) = if stacked {
+                (crate::chord::Node { name: format!("{} others", mine.others), icon: None, colour: p.ink_muted }, String::new())
+            } else {
+                (crate::chord::Node { name: m.name.clone(), icon: look(icons, m), colour: crate::chord::colour_of(&m.name) }, m.name.clone())
+            };
+            flows.push((node, runs, name));
+        }
+        // the most runs first, the stacked rest last
+        let rest = flows.iter().position(|f| f.2.is_empty()).map(|i| flows.remove(i));
+        flows.sort_by_key(|f| std::cmp::Reverse(f.1));
+        flows.extend(rest);
+    }
+    let mut flow_nodes = Vec::new();
+    let mut flow_runs = Vec::new();
+    let mut flow_names = Vec::new();
+    for (n, r, name) in flows {
+        flow_nodes.push(n);
+        flow_runs.push(r);
+        flow_names.push(name);
+    }
+    // the whole guild's, from the server
     let mut status: Option<String> = None;
-    let together: std::sync::Arc<lg_app::playbag::Together> = if whole {
+    let guild: lg_app::playbag::Together = if online {
         crate::window::ask_later(ui.ctx(), crate::window::Ask::Server(crate::window::ServerAsk::TogetherLoad(CHORD_MOST)));
         match &app.server.guild_together {
-            Some(Ok(t)) => std::sync::Arc::new(t.clone()),
+            Some(Ok(t)) => t.clone(),
             Some(Err(e)) => {
                 status = Some(e.clone());
                 Default::default()
@@ -356,65 +395,61 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
             }
         }
     } else {
-        together(ui, app)
+        status = Some("Log in on the Server tab to see your whole guild.".into());
+        Default::default()
     };
-    let palette = crate::chord::colours(p);
-    let nodes: Vec<crate::chord::Node> = together
+    let nodes: Vec<crate::chord::Node> = guild
         .mates
         .iter()
         .enumerate()
         .map(|(i, m)| {
             // the last: everyone past the most played with, stacked
-            if together.others > 0 && i + 1 == together.mates.len() {
-                return crate::chord::Node { name: format!("{} others", together.others), icon: None, colour: p.ink_muted };
+            if guild.others > 0 && i + 1 == guild.mates.len() {
+                return crate::chord::Node { name: format!("{} others", guild.others), icon: None, colour: p.ink_muted };
             }
             crate::chord::Node {
                 name: if m.me { format!("{} (you)", m.name) } else { m.name.clone() },
-                icon: icons.skin(ui.ctx(), data, if m.skin > 0 { m.skin } else { m.class_type }, m.tex1, m.tex2, 40),
-                colour: palette[i % palette.len()],
+                icon: look(icons, m),
+                colour: crate::chord::colour_of(&m.name),
             }
         })
         .collect();
-    let cards: Vec<widgets::Card<'_, ()>> = vec![Box::new(|ui: &mut Ui, _: &mut ()| {
-        heading(ui, p, "Who plays with whom");
-        ui.add_space(4.0);
-        // my runs or the whole guild's
-        const H: f32 = 30.0;
-        let names = ["My runs", "Whole guild"];
-        let at = ui.cursor().min;
-        let disabled: &[usize] = if online { &[] } else { &[1] };
-        if let Some(i) = widgets::segmented(ui, p, at, H, &names, usize::from(whole), true, disabled)
-            && i != usize::from(whole)
-        {
-            crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(TOGETHER_KEY.into(), if i == 1 { "guild" } else { "mine" }.into()));
-        }
-        let (sr, _) = ui.allocate_exact_size(vec2(widgets::segmented_width(ui.painter(), &names, true), H), Sense::hover());
-        crate::guide::mark(ui, "playbag.together.switch", sr.expand(3.0));
-        ui.add_space(8.0);
-        soft(
-            ui,
-            p,
-            if whole {
-                "Every member's runs the Gobbler saw, put together: the wider a band, the more runs together, with or without you."
-            } else {
-                "Your guildmates in the dungeons the Gobbler saw you run: the wider a band, the more runs together."
-            },
-        );
-        ui.add_space(10.0);
-        if let Some(s) = &status {
-            muted(ui, s);
-            return;
-        }
-        if nodes.len() < 2 {
-            muted(
-                ui,
-                if whole { "No runs of guildmates together yet." } else { "Run dungeons with your guildmates to see them here." },
-            );
-            return;
-        }
-        crate::chord::chord(ui, p, "together", &nodes, &together.pairs, CHORD_H, &|n| plural(n as i64, "run", "runs"));
-        crate::guide::mark(ui, "playbag.together", ui.min_rect());
-    })];
+    let cards: Vec<widgets::Card<'_, ()>> = vec![
+        Box::new(|ui: &mut Ui, _: &mut ()| {
+            heading(ui, p, "Who you play with");
+            ui.add_space(4.0);
+            soft(ui, p, "Your guildmates in your runs, Gobbler or not.");
+            ui.add_space(10.0);
+            if flow_nodes.is_empty() {
+                muted(ui, "Run dungeons with your guildmates to see them here.");
+                return;
+            }
+            let clicked = crate::sankey::sankey(ui, p, "with-you", &you, &flow_nodes, &flow_runs, CHORD_H, &|n| plural(n as i64, "run", "runs"));
+            crate::guide::mark(ui, "playbag.with_you", ui.min_rect());
+            // a player clicked (not the stacked rest): a focus on them, and Battles shows your dungeons with them
+            if let Some(name) = clicked.map(|i| &flow_names[i]).filter(|n| !n.is_empty()) {
+                focus_on_mate(ui, props, name);
+            }
+        }),
+        Box::new(|ui: &mut Ui, _: &mut ()| {
+            heading(ui, p, "Who plays with whom in your guild");
+            ui.add_space(4.0);
+            soft(ui, p, "Every member's runs put together, with or without you.");
+            ui.add_space(10.0);
+            if let Some(s) = &status {
+                muted(ui, s);
+                crate::guide::mark(ui, "playbag.together", ui.min_rect());
+                return;
+            }
+            if nodes.len() < 2 {
+                muted(ui, "No runs of guildmates together yet.");
+                crate::guide::mark(ui, "playbag.together", ui.min_rect());
+                return;
+            }
+            crate::chord::chord(ui, p, "together", &nodes, &guild.pairs, CHORD_H, &|n| plural(n as i64, "run", "runs"));
+            crate::guide::mark(ui, "playbag.together", ui.min_rect());
+        }),
+    ];
     row(ui, p, GAP, &mut (), cards);
     ui.add_space(20.0);
 
@@ -730,6 +765,35 @@ fn average_history(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properti
             after(ui.ctx(), 0.0, Step::Open("Battles".into()));
             after(ui.ctx(), 0.45, focus_on);
         }
+    }
+}
+
+/// A player picked on the sankey becomes a focus, as a period does: as a person would, 0.45 s between the steps:
+/// (1) their box pops up in the focus row, not on yet; (2) Battles opens; (3) the focus goes on, Battles showing only
+/// your dungeons with them. A player already in the row skips (1), one already on also (3).
+fn focus_on_mate(ui: &Ui, props: &lg_app::properties::Properties, name: &str) {
+    use crate::focus::{MATES_KEY, mate_id, mate_value, mates, mates_value};
+    use crate::window::{Ask, Step, after, ask_later};
+    let mut list = mates(props);
+    let active = props.get(crate::focus::KEY).is_some_and(|v| v.eq_ignore_ascii_case(&mate_value(name)));
+    let new = !list.iter().any(|m| m.eq_ignore_ascii_case(name));
+    let focus_on = Step::Ask(Ask::Set(crate::focus::KEY.into(), mate_value(name)));
+    if new {
+        list.push(name.to_string());
+        ask_later(ui.ctx(), Ask::Set(MATES_KEY.into(), mates_value(&list)));
+        // a place it held before is given up: it joins the row at the right end
+        let order: Vec<i32> = props.get("focusOrder").unwrap_or("").split(',').filter_map(|s| s.trim().parse().ok()).collect();
+        if order.contains(&mate_id(name)) {
+            let left: Vec<i32> = order.into_iter().filter(|o| *o != mate_id(name)).collect();
+            ask_later(ui.ctx(), Ask::Set("focusOrder".into(), crate::focus::chars_value(&left)));
+        }
+        after(ui.ctx(), 0.9, Step::Open("Battles".into()));
+        after(ui.ctx(), 1.35, focus_on);
+    } else if active {
+        after(ui.ctx(), 0.0, Step::Open("Battles".into()));
+    } else {
+        after(ui.ctx(), 0.0, Step::Open("Battles".into()));
+        after(ui.ctx(), 0.45, focus_on);
     }
 }
 

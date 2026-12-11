@@ -21,6 +21,22 @@ pub fn colours(p: &Palette) -> [Color32; 10] {
     [p.gold, fixed::BLUE, fixed::RED, fixed::GREEN, fixed::PURPLE, hex(0x2A9D8F), hex(0xD9822B), hex(0xC2577F), hex(0x5C7AA6), hex(0x8A8F3C)]
 }
 
+/// A player's own colour, from their name: the same in every Gobbler, whoever's chart it is.
+pub fn colour_of(name: &str) -> Color32 {
+    let mut h = name.trim().to_lowercase().bytes().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+    // mixed well, so names alike still land far apart
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x85eb_ca6b);
+    h ^= h >> 13;
+    h = h.wrapping_mul(0xc2b2_ae35);
+    h ^= h >> 16;
+    // the hue from the name; saturation and brightness a little apart too, so close hues still differ
+    let hue = (h % 360) as f32 / 360.0;
+    let sat = 0.62 + ((h >> 9) % 4) as f32 * 0.08;
+    let val = 0.72 + ((h >> 13) % 4) as f32 * 0.07;
+    egui::ecolor::HsvaGamma { h: hue, s: sat, v: val, a: 1.0 }.into()
+}
+
 const ICON: f32 = 34.0;
 /// The room kept outside the pictures for the names: above and below the ring, and to its sides; and how far apart
 /// two pictures stand at least, so their names (beside or over them) do not run into each other.

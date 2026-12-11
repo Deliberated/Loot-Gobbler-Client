@@ -877,6 +877,25 @@ impl Window {
                 icon: self.icons.object(ui.ctx(), data, 2827, 72).map(|t| t.id()),
             });
         }
+        // then the players picked on the Playbag's sankey, each in the look of your latest run with them
+        for name in crate::focus::mates(&self.props) {
+            let key = name.to_lowercase();
+            let mut look = (0, 0, 0, 0);
+            let mut runs = 0;
+            for r in app.dps_history.runs.iter().filter(|r| !r.hidden && !r.guild_hall) {
+                if let Some(pl) = r.bosses.iter().flat_map(|b| &b.players).find(|pl| pl.name.to_lowercase() == key) {
+                    runs += 1;
+                    look = (pl.class_type, pl.skin, pl.tex1, pl.tex2);
+                }
+            }
+            let skin = if look.1 > 0 { look.1 } else { look.0 };
+            self.shell.focus_boxes.push(shell::FocusBox {
+                id: crate::focus::mate_id(&name),
+                title: format!("With {name}"),
+                sub: format!("{runs} run{}", if runs == 1 { "" } else { "s" }),
+                icon: (skin > 0).then(|| self.icons.skin(ui.ctx(), data, skin, look.2, look.3, 72).map(|t| t.id())).flatten(),
+            });
+        }
         // in the order they were dragged into (the ones not placed yet after them, as they come)
         let placed: Vec<i32> = self.props.get("focusOrder").unwrap_or("").split(',').filter_map(|s| s.trim().parse().ok()).collect();
         self.shell.focus_boxes.sort_by_key(|b| placed.iter().position(|id| *id == b.id).unwrap_or(usize::MAX));
@@ -888,7 +907,8 @@ impl Window {
         }
         self.shell.focus_on = crate::focus::focused_char(app, &self.props)
             .map(|c| c.char_id)
-            .or_else(|| crate::focus::focused_period(&self.props).map(|p| p.id()));
+            .or_else(|| crate::focus::focused_period(&self.props).map(|p| p.id()))
+            .or_else(|| crate::focus::focused_mate(&self.props).map(|m| crate::focus::mate_id(&m)));
         // the account icon: the character the account bar shows
         self.shell.account_icon = crate::account::shown_char(app, &self.props, now).and_then(|ch| {
             let skin = if ch.skin > 0 { ch.skin } else { ch.class_type };
@@ -1005,7 +1025,12 @@ impl Window {
         }
         if let Some(pick) = self.shell.clicked_focus {
             let period = pick.and_then(|id| crate::focus::periods(&self.props).into_iter().find(|p| p.id() == id));
-            let value = period.map_or_else(|| crate::focus::value_for(app, pick), crate::focus::period_value);
+            let mate = pick.and_then(|id| crate::focus::mates(&self.props).into_iter().find(|m| crate::focus::mate_id(m) == id));
+            let value = match (period, mate) {
+                (Some(p), _) => crate::focus::period_value(p),
+                (None, Some(m)) => crate::focus::mate_value(&m),
+                (None, None) => crate::focus::value_for(app, pick),
+            };
             self.asks.push(Ask::Set(crate::focus::KEY.into(), value));
         }
         // a box taken out of the row (dropped on the cross, or its own cross clicked): a period or a character added
@@ -1019,9 +1044,13 @@ impl Window {
             self.asks.push(Ask::Set("focusOrder".into(), crate::focus::chars_value(&order)));
             let periods = crate::focus::periods(&self.props);
             let chars = crate::focus::chars(&self.props);
+            let mates = crate::focus::mates(&self.props);
             if periods.iter().any(|p| p.id() == id) {
                 let left: Vec<_> = periods.into_iter().filter(|p| p.id() != id).collect();
                 self.asks.push(Ask::Set(crate::focus::PERIODS_KEY.into(), crate::focus::periods_value(&left)));
+            } else if mates.iter().any(|m| crate::focus::mate_id(m) == id) {
+                let left: Vec<String> = mates.into_iter().filter(|m| crate::focus::mate_id(m) != id).collect();
+                self.asks.push(Ask::Set(crate::focus::MATES_KEY.into(), crate::focus::mates_value(&left)));
             } else if chars.contains(&id) && !crate::focus::candidates(app).iter().any(|(r, _)| r.char_id == id) {
                 let left: Vec<i32> = chars.into_iter().filter(|c| *c != id).collect();
                 self.asks.push(Ask::Set(crate::focus::CHARS_KEY.into(), crate::focus::chars_value(&left)));

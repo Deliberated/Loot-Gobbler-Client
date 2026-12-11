@@ -1337,12 +1337,19 @@ With Show cheaters on, runs with a reported player are tagged too.",
                 Vec::new(),
             ),
             step(
-                "Who plays with whom",
-                "New on the Playbag: who plays with whom in your guild. Every player wears their character, and the wider a band, the more runs together.
+                "Who you play with",
+                "New on the Playbag: the guildmates you play with the most, Gobbler or not. The wider a band, the more runs together.
 
-Switch between your own runs and the whole guild's, with or without you.",
+Click a player: they join your focus row, and Battles shows only your dungeons with them.",
                 Some("Profile:playbag"),
-                vec!["playbag.together.switch", "playbag.together"],
+                vec!["playbag.with_you"],
+                Vec::new(),
+            ),
+            step(
+                "Who plays with whom",
+                "Beside it, your whole guild: every member's runs put together, with or without you. Every player has their own colour, the same in every Gobbler.",
+                None,
+                vec!["playbag.together"],
                 Vec::new(),
             ),
             step("That's it for now", "Happy hunting, and keep the realm clean!", None, Vec::new(), Vec::new()),
