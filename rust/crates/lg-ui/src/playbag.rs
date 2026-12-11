@@ -543,6 +543,11 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
     ui.add_space(20.0);
 
     let hardest = bag.hardest_not_completed(&data.difficulty, HARDEST);
+    // their portals, beside their names
+    let hardest_icons: Vec<Option<(egui::TextureHandle, f32)>> = hardest
+        .iter()
+        .map(|(d, _, _)| crate::fame_bonuses::portal_id(data, d).and_then(|id| icons.portal(ui.ctx(), data, id, HARDEST_ICON)))
+        .collect();
     let cards: Vec<widgets::Card<'_, ()>> = vec![
         Box::new(|ui: &mut Ui, _: &mut ()| {
             heading(ui, p, "Most played characters");
@@ -572,7 +577,7 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
             muted(ui, "You completed every dungeon you entered.");
             return;
         }
-        hardest_grid(ui, p, &hardest);
+        hardest_grid(ui, p, &hardest, &hardest_icons);
     })];
     row(ui, p, GAP, &mut (), cards);
     ui.add_space(20.0);
@@ -2395,7 +2400,10 @@ fn death_bars(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Ico
 }
 
 /// The hardest dungeons not completed, three to a line: name and difficulty, below how often entered.
-fn hardest_grid(ui: &mut Ui, p: &Palette, hardest: &[(&str, f64, u32)]) {
+/// The size of a portal in the hardest not completed yet.
+const HARDEST_ICON: f32 = 40.0;
+
+fn hardest_grid(ui: &mut Ui, p: &Palette, hardest: &[(&str, f64, u32)], icons: &[Option<(egui::TextureHandle, f32)>]) {
     const COLS: usize = 3;
     let f = text(18.0);
     let painter = ui.painter().clone();
@@ -2403,15 +2411,24 @@ fn hardest_grid(ui: &mut Ui, p: &Palette, hardest: &[(&str, f64, u32)]) {
     let gap = 40.0;
     let col_w = (w - gap * (COLS - 1) as f32) / COLS as f32;
     let (lh, sh) = (crate::jtext::height(&painter, &f), crate::jtext::height(&painter, &f));
-    for line in hardest.chunks(COLS) {
-        ui.add_space(8.0);
-        let (r, _) = ui.allocate_exact_size(vec2(w, lh + sh + 4.0), Sense::hover());
+    let uv = egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    let h = (lh + sh + 4.0).max(HARDEST_ICON);
+    for (k, line) in hardest.chunks(COLS).enumerate() {
+        ui.add_space(12.0);
+        let (r, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+        let ty = r.center().y - (lh + sh + 4.0) / 2.0;
         for (i, (d, diff, runs)) in line.iter().enumerate() {
             let x = r.left() + i as f32 * (col_w + gap);
-            crate::jtext::draw(&painter, pos2(x, r.top()), Align2::LEFT_TOP, d, &f, p.ink);
-            crate::jtext::draw(&painter, pos2(x + col_w, r.top()), Align2::RIGHT_TOP, &difficulty(*diff), &f, p.gold);
+            // the dungeon's portal at the left, the name and how often entered beside it
+            let slot = egui::Rect::from_min_size(pos2(x, r.center().y - HARDEST_ICON / 2.0), vec2(HARDEST_ICON, HARDEST_ICON));
+            if let Some(Some((t, s))) = icons.get(k * COLS + i) {
+                painter.image(t.id(), egui::Rect::from_center_size(slot.center(), slot.size() * *s), uv, egui::Color32::WHITE);
+            }
+            let tx = slot.right() + 10.0;
+            crate::jtext::draw(&painter, pos2(tx, ty), Align2::LEFT_TOP, d, &f, p.ink);
+            crate::jtext::draw(&painter, pos2(x + col_w, ty), Align2::RIGHT_TOP, &difficulty(*diff), &f, p.gold);
             let said = format!("entered {}, never completed", plural(*runs, "time", "times"));
-            crate::jtext::draw(&painter, pos2(x, r.top() + lh + 4.0), Align2::LEFT_TOP, &said, &f, p.ink_soft);
+            crate::jtext::draw(&painter, pos2(tx, ty + lh + 4.0), Align2::LEFT_TOP, &said, &f, p.ink_soft);
         }
     }
 }
