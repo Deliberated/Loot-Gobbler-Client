@@ -72,12 +72,20 @@ pub fn colour_of(name: &str) -> Color32 {
 /// Colours for players shown together, the first ones first: each keeps their own colour unless one already shown
 /// has it or one much alike; then the next free one far enough from all taken (or, when none is, the farthest).
 pub fn colours_of(names: &[&str]) -> Vec<Color32> {
+    colours_avoiding(names, &[])
+}
+
+/// [`colours_of`], also kept far from colours already taken elsewhere (`avoid`: players' own balloons, say).
+pub fn colours_avoiding(names: &[&str], avoid: &[Color32]) -> Vec<Color32> {
     const FAR: f32 = 60.0;
+    let rgb = |c: Color32| (u32::from(c.r()) << 16) | (u32::from(c.g()) << 8) | u32::from(c.b());
+    let avoid: Vec<u32> = avoid.iter().map(|c| rgb(*c)).collect();
     let mut taken: Vec<usize> = Vec::with_capacity(names.len());
     for name in names {
         let start = liked(name);
         let free: Vec<usize> = (0..SET.len()).map(|k| (start + k) % SET.len()).filter(|k| !taken.contains(k)).collect();
-        let nearest = |k: usize| taken.iter().map(|t| apart(SET[k], SET[*t])).fold(f32::INFINITY, f32::min);
+        let nearest =
+            |k: usize| taken.iter().map(|t| SET[*t]).chain(avoid.iter().copied()).map(|t| apart(SET[k], t)).fold(f32::INFINITY, f32::min);
         let pick = free
             .iter()
             .copied()

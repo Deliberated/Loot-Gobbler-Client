@@ -412,28 +412,6 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
     let mut flow_nodes = Vec::new();
     let mut flow_runs = Vec::new();
     let mut flow_names = Vec::new();
-    // no two alike: you first, then the others by name (so switching how they are counted keeps their colours)
-    let mut others: Vec<&str> = flows.iter().filter(|f| !f.2.is_empty()).map(|f| f.2.as_str()).collect();
-    others.sort_by_key(|n| n.to_lowercase());
-    let named: Vec<&str> = std::iter::once(me.map_or("You", |m| mine.mates[m].name.as_str())).chain(others.iter().copied()).collect();
-    // their own balloon's colour where known, else one of the balloon colours, no two alike
-    let balloons = balloon_colours(app);
-    let mut fresh = crate::chord::colours_of(&named);
-    for (n, c) in named.iter().zip(fresh.iter_mut()) {
-        if let Some(b) = balloons.get(&n.trim().to_lowercase()) {
-            *c = *b;
-        }
-    }
-    if let Some(c) = fresh.first() {
-        you.colour = *c;
-    }
-    let colour_by: std::collections::HashMap<String, egui::Color32> =
-        named.iter().zip(&fresh).skip(1).map(|(n, c)| (n.to_string(), *c)).collect();
-    for f in flows.iter_mut() {
-        if let Some(c) = colour_by.get(&f.2) {
-            f.0.colour = *c;
-        }
-    }
     for (n, r, name) in flows {
         flow_nodes.push(n);
         flow_runs.push(r);
@@ -459,12 +437,31 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
         Default::default()
     };
     let stacked = |i: usize| guild.others > 0 && i + 1 == guild.mates.len();
-    let mut guild_colours = crate::chord::colours_of(
-        &guild.mates.iter().enumerate().filter(|(i, _)| !stacked(*i)).map(|(_, m)| m.name.as_str()).collect::<Vec<_>>(),
-    );
-    for (m, c) in guild.mates.iter().zip(guild_colours.iter_mut()) {
-        if let Some(b) = balloons.get(&m.name.trim().to_lowercase()) {
-            *c = *b;
+    // one colour per player over both charts: their own balloon's where known; the rest, by name, one of the balloon
+    // colours, no two alike and none like a balloon shown
+    let my_name = me.map(|m| mine.mates[m].name.clone());
+    let mut everyone: Vec<String> = my_name
+        .iter()
+        .cloned()
+        .chain(flow_names.iter().filter(|n| !n.is_empty()).cloned())
+        .chain(guild.mates.iter().enumerate().filter(|(i, _)| !stacked(*i)).map(|(_, m)| m.name.clone()))
+        .map(|n| n.trim().to_lowercase())
+        .collect();
+    everyone.sort();
+    everyone.dedup();
+    let balloons = balloon_colours(app);
+    let rest: Vec<&str> = everyone.iter().filter(|n| !balloons.contains_key(*n)).map(String::as_str).collect();
+    let shown_balloons: Vec<egui::Color32> = everyone.iter().filter_map(|n| balloons.get(n).copied()).collect();
+    let mut colour_by: std::collections::HashMap<String, egui::Color32> =
+        rest.iter().map(|n| n.to_string()).zip(crate::chord::colours_avoiding(&rest, &shown_balloons)).collect();
+    colour_by.extend(balloons.iter().map(|(k, v)| (k.clone(), *v)));
+    let colour_for = |name: &str| colour_by.get(&name.trim().to_lowercase()).copied();
+    if let Some(c) = my_name.as_deref().and_then(colour_for) {
+        you.colour = c;
+    }
+    for (node, name) in flow_nodes.iter_mut().zip(&flow_names) {
+        if let Some(c) = colour_for(name) {
+            node.colour = c;
         }
     }
     let nodes: Vec<crate::chord::Node> = guild
@@ -479,7 +476,7 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
             crate::chord::Node {
                 name: if m.me { format!("{} (you)", m.name) } else { m.name.clone() },
                 icon: look(icons, m),
-                colour: guild_colours.get(i).copied().unwrap_or_else(|| crate::chord::colour_of(&m.name)),
+                colour: colour_for(&m.name).unwrap_or_else(|| crate::chord::colour_of(&m.name)),
             }
         })
         .collect();
