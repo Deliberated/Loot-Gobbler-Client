@@ -946,6 +946,8 @@ fn portal(painter: &egui::Painter, m: &Member, at: Rect, count_f: &egui::FontId,
 }
 
 /// One number with its caption and a line below (Java `tile`).
+/// "Nice to know": the span the "(+x)" counts the new ones over.
+const FRESH_MS: i64 = 3 * 24 * 3600 * 1000;
 /// How many suggestion boxes the overview shows.
 const SUGGESTIONS: usize = 4;
 
@@ -956,13 +958,22 @@ fn nice_to_know(ui: &mut Ui, p: &Palette, app: &App, now: i64, w: f32, gap: f32)
     let since = now - WEEK_MS;
     let cheaters = crate::suspects::cheaters(ui.ctx(), app);
     let (pc, sc) = counts(cheaters.values().filter(|s| s.last >= since).map(|s| &s.level));
+    // new in the last 3 days: became a potential cheater or a cheater then
+    let fresh = now - FRESH_MS;
+    let (pc_new, sc_new) = counts(cheaters.values().filter(|s| s.last >= since && s.since >= fresh).map(|s| &s.level));
     let dupes = crate::suspects::dupes(ui.ctx(), app);
     let recent: Vec<&Level> = app.dungeon_visits.visits.iter().filter(|v| v.start >= since).filter_map(|v| dupes.get(&v.start)).collect();
     let (pd, sd) = counts(recent);
     // who and what, for the tooltips: the sure ones first
     let mut who: Vec<(&Level, &str)> = cheaters.values().filter(|s| s.last >= since).map(|s| (&s.level, s.name.as_str())).collect();
     who.sort_by(|a, b| b.0.cmp(a.0).then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase())));
-    let who: Vec<String> = who.iter().map(|(l, n)| format!("{n}{}", if **l == Level::Sure { "  (cheater)" } else { "" })).collect();
+    let who: Vec<String> = who
+        .iter()
+        .map(|(l, n)| {
+            let reported = cheaters.get(&n.to_lowercase()).is_some_and(|s| s.reported);
+            format!("{n}{}", if reported { "  (reported)" } else if **l == Level::Sure { "  (cheater)" } else { "" })
+        })
+        .collect();
     let mut where_: Vec<(String, usize, usize)> = Vec::new();
     for v in app.dungeon_visits.visits.iter().filter(|v| v.start >= since) {
         let Some(l) = dupes.get(&v.start) else { continue };
@@ -993,10 +1004,10 @@ fn nice_to_know(ui: &mut Ui, p: &Palette, app: &App, now: i64, w: f32, gap: f32)
     let h = 64.0;
     let top = ui.cursor().min;
     let boxes = [
-        ("Cheaters in the last week", pc, sc, "potential cheater", "cheater", Some("Battles:cheaters"), who),
-        ("Duped dungeons in the last week", pd, sd, "potential dupe", "dupe", Some("Battles:dupes"), where_),
+        ("Cheaters in the last week", pc, sc, "potential cheater", "cheater", Some("Battles:cheaters"), who, Some((pc_new, sc_new))),
+        ("Duped dungeons in the last week", pd, sd, "potential dupe", "dupe", Some("Battles:dupes"), where_, None),
     ];
-    for (k, (title, potential, sure, one, other, open, names)) in boxes.into_iter().enumerate() {
+    for (k, (title, potential, sure, one, other, open, names, fresh_n)) in boxes.into_iter().enumerate() {
         let r = egui::Rect::from_min_size(pos2(top.x + k as f32 * (w + gap), top.y), vec2(w, h));
         crate::guide::mark(ui, if k == 0 { "profile.nice.cheaters" } else { "profile.nice.dupes" }, r);
         let resp = ui.interact(r, ui.scope_id().with(("nice", k)), Sense::click());
@@ -1028,7 +1039,13 @@ fn nice_to_know(ui: &mut Ui, p: &Palette, app: &App, now: i64, w: f32, gap: f32)
         // the counts at the right of the title, each in its colour
         let f = text(16.0);
         let mut x = r.right() - 14.0;
-        for (n, c) in [(sure, pur), (potential, lav)] {
+        let (pn, sn) = fresh_n.unwrap_or((0, 0));
+        for (n, new, c) in [(sure, sn, pur), (potential, pn, lav)] {
+            // the new ones of the last 3 days after the count, softer
+            if new > 0 {
+                let t = crate::jtext::draw(painter, pos2(x, r.top() + 12.0), egui::Align2::RIGHT_TOP, &format!("(+{new})"), &f, c.gamma_multiply(0.75));
+                x = t.left() - 4.0;
+            }
             let t = crate::jtext::draw_bold(painter, pos2(x, r.top() + 12.0), egui::Align2::RIGHT_TOP, &n.to_string(), &f, c);
             x = t.left() - 10.0;
         }
@@ -1038,6 +1055,9 @@ fn nice_to_know(ui: &mut Ui, p: &Palette, app: &App, now: i64, w: f32, gap: f32)
         } else {
             format!("{} and {} in the last 7 days", plural(potential, one), plural(sure, other))
         };
+        if let Some((pn, sn)) = fresh_n.filter(|(a, b)| a + b > 0) {
+            tip += &format!(", {} new in the last 3 days", pn + sn);
+        }
         // the names (or dungeons), up to 15
         const NAMES: usize = 15;
         for n in names.iter().take(NAMES) {

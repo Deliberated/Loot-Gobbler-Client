@@ -27,14 +27,23 @@ pub fn dupes(ctx: &egui::Context, app: &App) -> Dupes {
 /// The players the god mode rule makes suspects of, by lowercase name.
 pub fn cheaters(ctx: &egui::Context, app: &App) -> Cheaters {
     let r = &app.dps_history.runs;
-    let stamp = (r.len(), r.first().map_or(0, |x| x.start), r.iter().filter(|x| x.hidden).count());
+    let stamp = (r.len(), r.first().map_or(0, |x| x.start), r.iter().filter(|x| x.hidden).count(), app.server.reports_version);
     let id = egui::Id::unique("suspects-cheaters");
-    if let Some((s, c)) = ctx.data(|d| d.get_temp::<((usize, i64, usize), Cheaters)>(id))
+    if let Some((s, c)) = ctx.data(|d| d.get_temp::<((usize, i64, usize, u64), Cheaters)>(id))
         && s == stamp
     {
         return c;
     }
-    let c: Cheaters = Arc::new(lg_app::suspects::cheaters(r));
+    // the rules' suspects, and the players your server's members reported (when first reported)
+    let mut all = lg_app::suspects::cheaters(r);
+    let reported: std::collections::HashMap<String, i64> = app
+        .server
+        .reports
+        .iter()
+        .map(|(k, x)| (k.clone(), x.notes.iter().map(|n| n.at).filter(|t| *t > 0).min().unwrap_or(x.last)))
+        .collect();
+    lg_app::suspects::with_reported(&mut all, r, &reported);
+    let c: Cheaters = Arc::new(all);
     ctx.data_mut(|x| x.insert_temp(id, (stamp, c.clone())));
     c
 }

@@ -23,10 +23,17 @@ const DAY_MS: i64 = 86_400_000;
 /// How far back "the last week" reaches.
 pub const WEEK_MS: i64 = 7 * DAY_MS;
 
+/// How many modifiers a key needs (after the event modifiers are left out) to be compared at all: one alone is too
+/// common to tell a dupe, and an event can put a rollable one on every key (Found Treasure!).
+const MIN_MODS: usize = 2;
+
 /// A visit's modifiers as compared: sorted, the grade and the event modifiers (`events`: those a key can not roll,
-/// the same on every key while the event runs) left out.
+/// the same on every key while the event runs) left out; empty (never alike) with fewer than MIN_MODS left.
 fn key<'a>(v: &'a Visit, events: &HashSet<String>) -> Vec<&'a str> {
     let mut k: Vec<&str> = v.modifiers.iter().map(String::as_str).filter(|m| !m.starts_with('|') && !events.contains(*m)).collect();
+    if k.len() < MIN_MODS {
+        return Vec::new();
+    }
     k.sort_unstable();
     k
 }
@@ -107,6 +114,11 @@ pub struct Suspect {
     pub level: Level,
     pub last: i64,
     pub name: String,
+    /// When they became this: their first god mode fight, the run their row of hitless runs reached its length, or
+    /// (reported) the later of the first report and the first run with them.
+    pub since: i64,
+    /// Reported as a cheater by a member of your Gobbler server.
+    pub reported: bool,
 }
 
 /// Every player the rules make a suspect of (by name, lowercase), over the runs given (any order). A run counts
@@ -149,7 +161,7 @@ pub fn cheaters(runs: &[Run]) -> HashMap<String, Suspect> {
     for (name, list) in seen {
         let held = list.iter().filter(|s| s.god).count();
         // the longest row of runs without a hit taken; a run with a hit breaks it, one without damage dealt is skipped
-        let (mut row, mut best, mut last_zero) = (0, 0, 0);
+        let (mut row, mut best, mut last_zero, mut sure_at) = (0, 0, 0, 0);
         for s in &list {
             if s.taken > 0 {
                 row = 0;
@@ -157,6 +169,9 @@ pub fn cheaters(runs: &[Run]) -> HashMap<String, Suspect> {
                 row += 1;
                 best = best.max(row);
                 last_zero = s.start;
+                if row == SURE_ROW && sure_at == 0 {
+                    sure_at = s.start;
+                }
             }
         }
         let level = if best >= SURE_ROW {
@@ -168,9 +183,46 @@ pub fn cheaters(runs: &[Run]) -> HashMap<String, Suspect> {
         };
         let last_god = list.iter().filter(|s| s.god).map(|s| s.start).max().unwrap_or(0);
         let shown = list.last().map_or_else(|| name.clone(), |s| s.name.clone());
-        out.insert(name, Suspect { level, last: last_god.max(if best >= SURE_ROW { last_zero } else { 0 }), name: shown });
+        let first_god = list.iter().filter(|s| s.god).map(|s| s.start).min().unwrap_or(0);
+        let since = if level == Level::Sure { sure_at } else { first_god };
+        let last = last_god.max(if best >= SURE_ROW { last_zero } else { 0 });
+        out.insert(name, Suspect { level, last, name: shown, since, reported: false });
     }
     out
+}
+
+/// The players reported as cheaters by your server's members (lower-case name: when first reported) made cheaters
+/// wherever you were in a run with them: their last run with you and, as when they became one, the later of the
+/// first report and the first run with them.
+pub fn with_reported(suspects: &mut HashMap<String, Suspect>, runs: &[Run], reported: &HashMap<String, i64>) {
+    if reported.is_empty() {
+        return;
+    }
+    // per reported player: the first and the last run with them, and their name as shown
+    let mut seen: HashMap<String, (i64, i64, String)> = HashMap::new();
+    for r in runs.iter().filter(|r| !r.hidden && !r.guild_hall) {
+        for p in r.bosses.iter().flat_map(|b| &b.players).filter(|p| !p.me) {
+            let key = p.name.to_lowercase();
+            if !reported.contains_key(&key) {
+                continue;
+            }
+            let e = seen.entry(key).or_insert((r.start, r.start, p.name.clone()));
+            e.0 = e.0.min(r.start);
+            if r.start >= e.1 {
+                (e.1, e.2) = (r.start, p.name.clone());
+            }
+        }
+    }
+    for (key, (first, last, name)) in seen {
+        let since = first.max(reported[&key]);
+        let s = suspects.entry(key).or_insert(Suspect { level: Level::Sure, last, name, since, reported: true });
+        if s.level != Level::Sure {
+            s.since = since; // a cheater only now
+        } else {
+            s.since = s.since.min(since);
+        }
+        (s.level, s.reported, s.last) = (Level::Sure, true, s.last.max(last));
+    }
 }
 
 /// How many of each level: (potential, sure).
@@ -192,12 +244,12 @@ mod tests {
     fn same_dungeon_same_modifiers_in_a_row() {
         // p i p i i p: the three i's alike (other dungeons in between don't break the row), two of the p's alike
         let v = vec![
-            visit("Pirate Cave", 1, &["A"]),
+            visit("Pirate Cave", 1, &["A", "C"]),
             visit("Ice Citadel", 2, &["X", "Y"]),
-            visit("Pirate Cave", 3, &["B"]),
+            visit("Pirate Cave", 3, &["B", "C"]),
             visit("Ice Citadel", 4, &["Y", "X"]),
             visit("Ice Citadel", 5, &["X", "Y", "|S"]),
-            visit("Pirate Cave", 6, &["B"]),
+            visit("Pirate Cave", 6, &["C", "B"]),
         ];
         let d = dupes(&v, &HashSet::new());
         assert_eq!(d.get(&2), Some(&Level::Sure));
@@ -206,8 +258,10 @@ mod tests {
         assert_eq!(d.get(&1), None);
         assert_eq!(d.get(&3), Some(&Level::Potential));
         assert_eq!(d.get(&6), Some(&Level::Potential));
-        // no modifiers known: never alike
+        // no modifiers known, or only one (an event can put the same on every key): never alike
         assert!(dupes(&[visit("Pirate Cave", 1, &[]), visit("Pirate Cave", 2, &[])], &HashSet::new()).is_empty());
+        let one = [visit("Davy Jones' Locker", 1, &["FOOUNDTREASURE"]), visit("Davy Jones' Locker", 2, &["FOOUNDTREASURE"])];
+        assert!(dupes(&one, &HashSet::new()).is_empty());
     }
 
     #[test]
@@ -224,11 +278,24 @@ mod tests {
         assert_eq!(dupe_on_entry(&v, &visit("Ice Citadel", 5, &[]), &HashSet::new()), None);
         // an event's modifier is left out: alike by the rest, and with nothing else not alike at all
         let events: HashSet<String> = ["REMNANT".to_string()].into();
-        let w = vec![visit("Pirate Cave", 1, &["REMNANT", "X"]), visit("Pirate Cave", 2, &["X"])];
-        assert_eq!(dupe_on_entry(&w, &visit("Pirate Cave", 3, &["X", "REMNANT"]), &events).map(|d| d.in_a_row), Some(3));
+        let w = vec![visit("Pirate Cave", 1, &["REMNANT", "X", "Z"]), visit("Pirate Cave", 2, &["Z", "X"])];
+        assert_eq!(dupe_on_entry(&w, &visit("Pirate Cave", 3, &["X", "REMNANT", "Z"]), &events).map(|d| d.in_a_row), Some(3));
         let only = vec![visit("Pirate Cave", 1, &["REMNANT"]), visit("Pirate Cave", 2, &["REMNANT"])];
         assert_eq!(dupe_on_entry(&only, &visit("Pirate Cave", 3, &["REMNANT"]), &events), None);
         assert!(dupes(&only, &events).is_empty());
+    }
+
+    #[test]
+    fn reported_players_are_cheaters_where_you_met_them() {
+        // Sus took hits (no rule holds); reported at 15 after runs at 10 and 20; Ghost reported but never met
+        let runs = vec![run(10, 300), run(20, 300)];
+        let mut all = cheaters(&runs);
+        assert!(all.get("sus").is_none());
+        let reported: HashMap<String, i64> = [("sus".to_string(), 15), ("ghost".to_string(), 1)].into();
+        with_reported(&mut all, &runs, &reported);
+        let s = &all["sus"];
+        assert_eq!((s.level, s.reported, s.last, s.since), (Level::Sure, true, 20, 15));
+        assert!(!all.contains_key("ghost"));
     }
 
     fn run(start: i64, taken: i32) -> Run {
