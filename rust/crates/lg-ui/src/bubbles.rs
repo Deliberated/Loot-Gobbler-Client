@@ -21,6 +21,48 @@ const SWELL: f32 = 0.22;
 const NEAR_R: f32 = 0.9;
 const NEAR_PX: f32 = 36.0;
 const EASE_S: f32 = 0.14;
+/// The least radius a bubble opens to (the small ones grow to it, to be read and hit).
+const MIN_OPEN_R: f32 = 30.0;
+/// The room kept between bubbles pushed apart, in pixels.
+const PUSH_GAP: f32 = 2.0;
+
+/// Where the bubbles go once the swollen ones pressed their neighbours away: from where they rest, overlapping
+/// pairs moved apart (the more swollen one the less), kept inside `room`, a few rounds.
+fn push_apart(home: &[Pos2], radii: &[f32], swell: &[f32], room: Rect) -> Vec<Pos2> {
+    let mut at = home.to_vec();
+    if swell.iter().all(|t| *t < 0.001) {
+        return at;
+    }
+    let n = at.len();
+    for _ in 0..24 {
+        let mut moved = false;
+        for a in 0..n {
+            for b in a + 1..n {
+                let d = at[b] - at[a];
+                let want = radii[a] + radii[b] + PUSH_GAP;
+                let len = d.length();
+                if len >= want {
+                    continue;
+                }
+                let dir = if len > 0.01 { d / len } else { vec2(1.0, 0.0) };
+                // the swollen one holds its ground
+                let (wa, wb) = (1.0 / (1.0 + 8.0 * swell[a]), 1.0 / (1.0 + 8.0 * swell[b]));
+                let over = want - len;
+                at[a] -= dir * over * wa / (wa + wb);
+                at[b] += dir * over * wb / (wa + wb);
+                moved = true;
+            }
+        }
+        for (c, r) in at.iter_mut().zip(radii) {
+            let (lo, hi) = (room.min + vec2(*r, *r), room.max - vec2(*r, *r));
+            *c = pos2(c.x.clamp(lo.x, hi.x.max(lo.x)), c.y.clamp(lo.y, hi.y.max(lo.y)));
+        }
+        if !moved {
+            break;
+        }
+    }
+    at
+}
 
 /// The warm tones for the rest, each the theme's gold mixed with a warm hue.
 fn tones(p: &Palette) -> [Color32; 5] {
@@ -108,25 +150,39 @@ pub fn bubbles(ui: &mut Ui, p: &Palette, id: &str, parts: &[Bubble], h: f32, tel
     let hover = resp.hover_pos();
     let tones = tones(p);
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-    // each bubble's swell, eased towards how near the pointer is
-    let mut drawn: Vec<(usize, usize, Pos2, f32, f32)> = Vec::with_capacity(order.len()); // (rank, part, centre, radius, swell)
-    let mut lit: Option<(usize, Pos2, f32)> = None;
+    // each bubble's swell, eased towards how near the pointer is (measured from where it rests, so the pushing below
+    // does not feed back)
+    let n = order.len();
+    let home: Vec<Pos2> = (0..n).map(|k| place(at[k])).collect();
+    let mut swell = vec![0.0f32; n];
+    let mut grown = vec![0.0f32; n];
     for (k, &i) in order.iter().enumerate() {
-        let (c, r) = (place(at[k]), radii[k] * scale);
+        let (c, r) = (home[k], radii[k] * scale);
         let near = hover.map_or(0.0, |q| {
             let d = q.distance(c) - r;
             if d <= 0.0 { 1.0 } else { (1.0 - d / (r * NEAR_R + NEAR_PX)).clamp(0.0, 1.0).powi(2) * 0.6 }
         });
         let t = ui.ctx().animate_value_with_time(egui::Id::unique("bubble").with((id, i)), near, EASE_S);
-        if hover.is_some_and(|q| q.distance(c) <= r * (1.0 + SWELL * t)) {
-            lit = Some((i, c, r * (1.0 + SWELL * t)));
+        swell[k] = t;
+        // grown: a share bigger, the small ones at least big enough to read and hit
+        grown[k] = r + t * ((r * (1.0 + SWELL)).max(MIN_OPEN_R) - r);
+    }
+    let centres = push_apart(&home, &grown, &swell, room);
+    let mut drawn: Vec<(usize, usize, Pos2, f32, f32)> = Vec::with_capacity(n); // (rank, part, centre, radius, swell)
+    let mut lit: Option<(usize, Pos2, f32)> = None;
+    for (k, &i) in order.iter().enumerate() {
+        let (c, r) = (centres[k], grown[k]);
+        // the hit: the one under the pointer, the most swollen if two touch it
+        if hover.is_some_and(|q| q.distance(c) <= r)
+            && lit.is_none_or(|l| swell[order.iter().position(|o| *o == l.0).unwrap_or(0)] < swell[k])
+        {
+            lit = Some((i, c, r));
         }
-        drawn.push((k, i, c, r, t));
+        drawn.push((k, i, c, r, swell[k]));
     }
     // the swollen ones drawn last, over their neighbours
     drawn.sort_by(|a, b| a.4.total_cmp(&b.4));
-    for &(k, i, c, r0, t) in &drawn {
-        let r = r0 * (1.0 + SWELL * t);
+    for &(k, i, c, r, t) in &drawn {
         let base = if k == 0 { p.gold } else { tones[(k - 1) % tones.len()] };
         let on = lit.is_some_and(|l| l.0 == i);
         let fill = crate::scenery::mix(base, Color32::WHITE, 0.18 * t);
