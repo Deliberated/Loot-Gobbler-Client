@@ -204,7 +204,8 @@ fn together(ui: &Ui, app: &App, hardest: bool) -> std::sync::Arc<lg_app::playbag
 /// Each caravan member's balloon colour for the charts (by name, lower case); yours as you picked it last.
 fn balloon_colours(app: &App) -> std::collections::HashMap<String, egui::Color32> {
     let me = app.profile.ign.trim().to_lowercase();
-    let mut out: std::collections::HashMap<String, egui::Color32> = std::collections::HashMap::new();
+    // each player's (middle, middle with the outer blended in)
+    let mut both: std::collections::HashMap<String, (egui::Color32, egui::Color32)> = std::collections::HashMap::new();
     let mut my_id = 0;
     if let Some(Ok(caravan)) = &app.server.guild.caravan {
         for m in &caravan.members {
@@ -213,14 +214,19 @@ fn balloon_colours(app: &App) -> std::collections::HashMap<String, egui::Color32
                 my_id = m.id;
             }
             let colour = if ign == me { app.profile.balloon.or(m.balloon) } else { m.balloon };
-            out.insert(ign, crate::caravan::balloon_colour(m.id, colour));
+            both.insert(ign, crate::caravan::balloon_colour(m.id, colour));
         }
     }
     // yours from your profile even before the caravan is loaded
     if !me.is_empty() && app.profile.balloon.is_some() {
-        out.insert(me, crate::caravan::balloon_colour(my_id, app.profile.balloon));
+        both.insert(me, crate::caravan::balloon_colour(my_id, app.profile.balloon));
     }
-    out
+    // the middle gore's colour; players sharing it get the outer one blended in
+    let mut middles: std::collections::HashMap<egui::Color32, usize> = std::collections::HashMap::new();
+    for (mid, _) in both.values() {
+        *middles.entry(*mid).or_default() += 1;
+    }
+    both.into_iter().map(|(ign, (mid, mixed))| (ign, if middles[&mid] > 1 { mixed } else { mid })).collect()
 }
 
 fn plural(n: impl Into<i64>, one: &str, many: &str) -> String {
