@@ -204,8 +204,8 @@ fn together(ui: &Ui, app: &App, hardest: bool) -> std::sync::Arc<lg_app::playbag
 /// Each caravan member's balloon colour for the charts (by name, lower case); yours as you picked it last.
 fn balloon_colours(app: &App) -> std::collections::HashMap<String, egui::Color32> {
     let me = app.profile.ign.trim().to_lowercase();
-    // each player's (middle, middle with the outer blended in)
-    let mut both: std::collections::HashMap<String, (egui::Color32, egui::Color32)> = std::collections::HashMap::new();
+    // each Gobbler user's balloon middle (and member id, to keep the order fixed)
+    let mut middles: std::collections::HashMap<String, (egui::Color32, i64)> = std::collections::HashMap::new();
     let mut my_id = 0;
     if let Some(Ok(caravan)) = &app.server.guild.caravan {
         for m in &caravan.members {
@@ -214,19 +214,15 @@ fn balloon_colours(app: &App) -> std::collections::HashMap<String, egui::Color32
                 my_id = m.id;
             }
             let colour = if ign == me { app.profile.balloon.or(m.balloon) } else { m.balloon };
-            both.insert(ign, crate::caravan::balloon_colour(m.id, colour));
+            middles.insert(ign, (crate::caravan::balloon_middle(m.id, colour), m.id));
         }
     }
     // yours from your profile even before the caravan is loaded
     if !me.is_empty() && app.profile.balloon.is_some() {
-        both.insert(me, crate::caravan::balloon_colour(my_id, app.profile.balloon));
+        middles.insert(me, (crate::caravan::balloon_middle(my_id, app.profile.balloon), my_id));
     }
-    // the middle gore's colour; players sharing it get the outer one blended in
-    let mut middles: std::collections::HashMap<egui::Color32, usize> = std::collections::HashMap::new();
-    for (mid, _) in both.values() {
-        *middles.entry(*mid).or_default() += 1;
-    }
-    both.into_iter().map(|(ign, (mid, mixed))| (ign, if middles[&mid] > 1 { mixed } else { mid })).collect()
+    let players: Vec<(String, egui::Color32, i64)> = middles.into_iter().map(|(n, (c, id))| (n, c, id)).collect();
+    crate::chord::vivid(&players)
 }
 
 fn plural(n: impl Into<i64>, one: &str, many: &str) -> String {

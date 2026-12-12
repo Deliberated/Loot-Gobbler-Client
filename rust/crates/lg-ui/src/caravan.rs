@@ -321,11 +321,9 @@ fn balloon_gores(player: i64, colour: Option<i32>) -> [Color32; 5] {
     [side, BALLOON_CREAM, middle, BALLOON_CREAM, side]
 }
 
-/// A player's colours in the charts: their balloon's middle gore, and it with a share of the outer gores blended in
-/// (for when another player's middle is the same).
-pub fn balloon_colour(player: i64, colour: Option<i32>) -> (Color32, Color32) {
-    let g = balloon_gores(player, colour);
-    (g[2], crate::radar::mix(g[2], g[0], 0.35))
+/// A player's balloon's middle gore (the colour the charts start from, see [`crate::chord::vivid`]).
+pub fn balloon_middle(player: i64, colour: Option<i32>) -> Color32 {
+    balloon_gores(player, colour)[2]
 }
 
 /// Bag colours, rarest first: the order of the bag counts, and the pile order from the top down.

@@ -75,6 +75,73 @@ pub fn colours_of(names: &[&str]) -> Vec<Color32> {
     colours_avoiding(names, &[])
 }
 
+/// The Gobbler users' colours in the charts: each the nearest free one of a vivid wheel (red, orange, yellow, green,
+/// teal, blue, indigo, purple, pink; then each again deeper) to their balloon's middle colour, so two never share one.
+/// Taken in the order of their balloons' hues (then member ids), so everyone gets the same in every chart and Gobbler.
+/// `players`: (name, balloon middle, member id).
+pub fn vivid(players: &[(String, Color32, i64)]) -> std::collections::HashMap<String, Color32> {
+    const WHEEL: [f32; 9] = [0.0, 28.0, 50.0, 120.0, 172.0, 210.0, 240.0, 280.0, 320.0];
+    // the bright ring first; the deeper one counts as a little further away
+    let slots: Vec<(f32, f32, f32)> = WHEEL.iter().map(|h| (*h, 0.75, 0.92)).chain(WHEEL.iter().map(|h| (*h, 0.85, 0.58))).collect();
+    let apart = |a: f32, b: f32| {
+        let d = (a - b).rem_euclid(360.0);
+        d.min(360.0 - d)
+    };
+    let mut order: Vec<&(String, Color32, i64)> = players.iter().collect();
+    order.sort_by(|a, b| hue(a.1).total_cmp(&hue(b.1)).then(a.2.cmp(&b.2)).then(a.0.cmp(&b.0)));
+    let mut used = vec![false; slots.len()];
+    let mut out = std::collections::HashMap::new();
+    for (name, middle, _) in order {
+        let h = hue(*middle);
+        let cost = |i: usize| apart(slots[i].0, h) + if i >= WHEEL.len() { 21.6 } else { 0.0 };
+        let near = |free: bool| (0..slots.len()).filter(|i| !free || !used[*i]).min_by(|a, b| cost(*a).total_cmp(&cost(*b)));
+        // more players than colours: the nearest again
+        let Some(i) = near(true).or_else(|| near(false)) else { continue };
+        used[i] = true;
+        let (h, s, v) = slots[i];
+        out.insert(name.clone(), hsv(h, s, v));
+    }
+    out
+}
+
+/// A colour's hue in degrees (0 for greys).
+fn hue(c: Color32) -> f32 {
+    let (r, g, b) = (c.r() as f32 / 255.0, c.g() as f32 / 255.0, c.b() as f32 / 255.0);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let d = max - min;
+    if d <= 0.0 {
+        return 0.0;
+    }
+    let h = if max == r {
+        ((g - b) / d).rem_euclid(6.0)
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    h * 60.0
+}
+
+/// The colour of hue `h` (degrees), saturation `s` and value `v`; cyan and teal glare on the dark pages, so they come
+/// calmer and deeper (the most at 180 degrees).
+fn hsv(h: f32, s: f32, v: f32) -> Color32 {
+    let k = (1.0 - (h - 180.0).abs() / 40.0).max(0.0);
+    let (s, v) = (s * (1.0 - 0.15 * k), v * (1.0 - 0.28 * k));
+    let c = v * s;
+    let x = c * (1.0 - ((h / 60.0).rem_euclid(2.0) - 1.0).abs());
+    let (r, g, b) = match (h.rem_euclid(360.0) / 60.0) as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = v - c;
+    let q = |f: f32| ((f + m) * 255.0).round().clamp(0.0, 255.0) as u8;
+    Color32::from_rgb(q(r), q(g), q(b))
+}
+
 /// [`colours_of`], also kept far from colours already taken elsewhere (`avoid`: players' own balloons, say).
 pub fn colours_avoiding(names: &[&str], avoid: &[Color32]) -> Vec<Color32> {
     // how far apart at least: from one another, and (further) from the balloons shown
@@ -341,5 +408,28 @@ pub fn chord(ui: &mut Ui, p: &Palette, id: &str, nodes: &[Node], m: &[Vec<u32>],
         widgets::tip(ui, rect, (id, "chord-node", i), &tip);
     } else if let Some((i, j)) = hovered_band {
         widgets::tip(ui, rect, (id, "chord-band", i, j), &format!("{} and {}: {}", nodes[i].name, nodes[j].name, what(m[i][j])));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vivid_colours_are_never_shared_and_stay_near_the_balloon() {
+        let c = |v: u32| Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8);
+        let mids = [0xC98A9A, 0xD7A8CF, 0x8FCFC6, 0xD7A8CF, 0xC98A9A, 0xE9B48F, 0xE9B48F, 0x95BEDD, 0xE79F94, 0xC98A9A, 0xD7A8CF, 0xC98A9A];
+        let players: Vec<(String, Color32, i64)> = mids.iter().enumerate().map(|(i, m)| (format!("p{i}"), c(*m), i as i64)).collect();
+        let got = vivid(&players);
+        let mut all: Vec<Color32> = got.values().copied().collect();
+        all.sort_by_key(|c| c.to_array());
+        all.dedup();
+        assert_eq!(all.len(), players.len(), "{got:?}");
+        // the seafoam balloon gets the (calmed) teal, the sky one the blue
+        assert!((hue(got["p2"]) - 172.0).abs() < 2.0 && got["p2"].g() < 200);
+        assert!((hue(got["p7"]) - 210.0).abs() < 2.0);
+        // reused when there are more players than colours
+        let many: Vec<(String, Color32, i64)> = (0..25).map(|i| (format!("q{i}"), c(0xC98A9A), i)).collect();
+        assert_eq!(vivid(&many).len(), 25);
     }
 }
