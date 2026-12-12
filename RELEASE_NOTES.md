@@ -1,13 +1,18 @@
-v0.2.3: Balloon colours
+v0.2.4: Playbag Guild
 
-**Playbag charts:** 
-- Every player in Who you play with and Who plays with whom wears their own balloon's colour
-- Change your balloon and your colour in the charts follows right away
-- Players without a caravan balloon get one of the balloon colours, no two alike
+**Playbag Guild:** 
+- A new section at the end of the Playbag with Who you play with and Who plays with whom
+- Dungeons per day: every Gobbler user's dungeons of the last 30 days as smooth stacked bands; hover a day to see who ran how many
+- Every Gobbler user has their own strong colour, picked near their balloon's colour, the same in every chart and no two alike
 
-**Settings:** 
-- The sound drop-downs under Item Sounds open now: pick a sound and you hear it
+**Your Playbag:** 
+- Dungeons played: every dungeon as a bubble as big as how often you ran it; bubbles grow as the mouse comes near and push their neighbours aside
+- Hardest not completed yet shows each dungeon's portal
+- Your dungeons, last 50 runs each, moved to the bottom of the page
 
-**Fixes:** 
-- Spider Den and Spectral Penitentiary clears no longer swap places in the character list counts of the old Java data
-- Notes about objects the app doesn't follow yet go to their own file (other-objects.txt) instead of the holdings journal
+**Server:** 
+- Waiting for approval after registering? Once accepted you are logged in by yourself, with a note in the bell (a refusal is told there too)
+- Moderation marks members of another guild (not in guild), and members whose guild isn't known yet
+- Switching guilds refreshes the guild views once your profile reaches the server
+
+Needs server v0.9.9 for Dungeons per day, the guild marks and the login after approval.
