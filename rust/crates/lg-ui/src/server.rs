@@ -646,10 +646,13 @@ pub fn show(ui: &mut Ui, c: &mut Ctx) {
                             sub.push_str(&format!(" - {client}"));
                         }
                         let mut title = if u.id == me.id { format!("{} (you)", u.ign) } else { u.ign.clone() };
-                        if let (Some(own), Some(theirs)) = (&own_guild, &u.guild)
-                            && !own.eq_ignore_ascii_case(theirs)
-                        {
-                            title.push_str(" (not in guild)");
+                        // set against your guild: another (or none) is not in it; not synced yet, not known
+                        if let Some(own) = &own_guild {
+                            match &u.guild {
+                                Some(theirs) if !own.eq_ignore_ascii_case(theirs) => title.push_str(" (not in guild)"),
+                                None => title.push_str(" (guild not known)"),
+                                _ => {}
+                            }
                         }
                         let shown: Vec<(&str, Style)> = buttons.iter().map(|b| (b.0, b.1)).collect();
                         if let Some(i) = list_row(ui, &mut rw, rw_w, &title, &sub, &shown, &format!("member-{}", u.id)) {

@@ -440,22 +440,6 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
     row(ui, p, GAP, &mut (), cards);
     ui.add_space(20.0);
 
-    // --- each dungeon's last runs ---
-    let rows = bag.by_difficulty(&data.difficulty);
-    let cards: Vec<widgets::Card<'_, ()>> = vec![Box::new(|ui: &mut Ui, _: &mut ()| {
-        heading(ui, p, &format!("Your dungeons, last {LAST_RUNS} runs each"));
-        ui.add_space(4.0);
-        soft(ui, p, "The hardest first; at the same difficulty, the less damage you take the higher.");
-        ui.add_space(10.0);
-        if rows.is_empty() {
-            muted(ui, "Run some dungeons to see them here.");
-            return;
-        }
-        dungeon_table(ui, p, &rows);
-    })];
-    row(ui, p, GAP, &mut (), cards);
-    ui.add_space(28.0);
-
     // --- the guild: who you play with, who plays with whom, everyone's dungeons per day ---
     heading(ui, p, "Playbag Guild");
     ui.add_space(12.0);
@@ -674,6 +658,22 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
             }
             Some(Ok(d)) => crate::daily::daily(ui, p, "guild-daily", &app.zone, d.first, d.days, &series, DAILY_H),
         }
+    })];
+    row(ui, p, GAP, &mut (), cards);
+    ui.add_space(28.0);
+
+    // --- each dungeon's last runs ---
+    let rows = bag.by_difficulty(&data.difficulty);
+    let cards: Vec<widgets::Card<'_, ()>> = vec![Box::new(|ui: &mut Ui, _: &mut ()| {
+        heading(ui, p, &format!("Your dungeons, last {LAST_RUNS} runs each"));
+        ui.add_space(4.0);
+        soft(ui, p, "The hardest first; at the same difficulty, the less damage you take the higher.");
+        ui.add_space(10.0);
+        if rows.is_empty() {
+            muted(ui, "Run some dungeons to see them here.");
+            return;
+        }
+        dungeon_table(ui, p, &rows);
     })];
     row(ui, p, GAP, &mut (), cards);
 }

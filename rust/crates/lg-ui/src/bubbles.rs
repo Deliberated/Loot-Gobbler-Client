@@ -1,6 +1,7 @@
 //! A proportional area chart: each part a bubble as big (in area) as its value, packed around the biggest in the
-//! middle. The biggest stands out in gold, the rest share one colour; each wears its picture, the bigger ones their
-//! value too. Hovering one tells its name and value.
+//! middle. The biggest stands out in the theme's gold, the rest in warm tones made from it (gold, orange, amber,
+//! bronze); each wears its picture, the bigger ones their value too. The pointer coming near swells a bubble, the
+//! more the nearer (fully over it); hovering one tells its name and value.
 
 use crate::theme::Palette;
 use egui::{Color32, Pos2, Rect, Sense, TextureHandle, Ui, pos2, vec2};
@@ -14,8 +15,24 @@ pub struct Bubble {
 
 /// The gap kept between two bubbles (in the packing's own units, before scaling).
 const GAP: f32 = 0.06;
-/// The rest's colour (the most in gold).
-const REST: Color32 = Color32::from_rgb(0x3F, 0xB8, 0xAF);
+/// How much bigger a bubble grows with the pointer over it, how far around it the pointer starts it growing (in
+/// its radii, plus some pixels), and how quickly it follows.
+const SWELL: f32 = 0.22;
+const NEAR_R: f32 = 0.9;
+const NEAR_PX: f32 = 36.0;
+const EASE_S: f32 = 0.14;
+
+/// The warm tones for the rest, each the theme's gold mixed with a warm hue.
+fn tones(p: &Palette) -> [Color32; 5] {
+    let mix = crate::scenery::mix;
+    [
+        mix(p.gold, Color32::from_rgb(0xE0, 0x7A, 0x2A), 0.55), // orange
+        mix(p.gold, Color32::from_rgb(0xC9, 0x8B, 0x3C), 0.6),  // honey
+        mix(p.gold, Color32::from_rgb(0xF2, 0xB1, 0x34), 0.5),  // amber
+        mix(p.gold, Color32::from_rgb(0x9C, 0x5A, 0x26), 0.6),  // bronze
+        mix(p.gold, Color32::from_rgb(0xD9, 0x53, 0x2F), 0.4),  // ember
+    ]
+}
 
 /// Circles of the radii given (the biggest first), packed: each placed where it touches two placed ones (or the first
 /// one) nearest the middle without overlapping any. Their centres, around (0, 0).
@@ -82,31 +99,49 @@ pub fn bubbles(ui: &mut Ui, p: &Palette, id: &str, parts: &[Bubble], h: f32, tel
         lo = lo.min(*c - vec2(*r, *r));
         hi = hi.max(*c + vec2(*r, *r));
     }
+    // room kept at the edges for the bubbles that swell there
     let room = rect.shrink(6.0);
-    let scale = (room.width() / (hi.x - lo.x)).min(room.height() / (hi.y - lo.y));
+    let scale = (room.width() / (hi.x - lo.x)).min(room.height() / (hi.y - lo.y)) / (1.0 + SWELL * 0.6);
     let mid = lo + (hi - lo) / 2.0;
     let place = |c: Pos2| room.center() + (c - mid) * scale;
     let painter = ui.painter_at(rect);
     let hover = resp.hover_pos();
-    let mut lit: Option<(usize, Pos2, f32)> = None;
+    let tones = tones(p);
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    // each bubble's swell, eased towards how near the pointer is
+    let mut drawn: Vec<(usize, usize, Pos2, f32, f32)> = Vec::with_capacity(order.len()); // (rank, part, centre, radius, swell)
+    let mut lit: Option<(usize, Pos2, f32)> = None;
     for (k, &i) in order.iter().enumerate() {
         let (c, r) = (place(at[k]), radii[k] * scale);
-        let on = hover.is_some_and(|q| q.distance(c) <= r);
-        if on {
-            lit = Some((i, c, r));
+        let near = hover.map_or(0.0, |q| {
+            let d = q.distance(c) - r;
+            if d <= 0.0 { 1.0 } else { (1.0 - d / (r * NEAR_R + NEAR_PX)).clamp(0.0, 1.0).powi(2) * 0.6 }
+        });
+        let t = ui.ctx().animate_value_with_time(egui::Id::unique("bubble").with((id, i)), near, EASE_S);
+        if hover.is_some_and(|q| q.distance(c) <= r * (1.0 + SWELL * t)) {
+            lit = Some((i, c, r * (1.0 + SWELL * t)));
         }
-        let base = if k == 0 { p.gold } else { REST };
-        let fill = if on { crate::radar::mix(base, Color32::WHITE, 0.2) } else { base };
+        drawn.push((k, i, c, r, t));
+    }
+    // the swollen ones drawn last, over their neighbours
+    drawn.sort_by(|a, b| a.4.total_cmp(&b.4));
+    for &(k, i, c, r0, t) in &drawn {
+        let r = r0 * (1.0 + SWELL * t);
+        let base = if k == 0 { p.gold } else { tones[(k - 1) % tones.len()] };
+        let on = lit.is_some_and(|l| l.0 == i);
+        let fill = crate::scenery::mix(base, Color32::WHITE, 0.18 * t);
+        if t > 0.02 {
+            painter.circle_filled(c + vec2(0.0, 2.0 * t), r, Color32::from_black_alpha((60.0 * t) as u8));
+        }
         painter.circle_filled(c, r, fill);
-        // the picture, as big as fits (at most 48); the value under it in the bigger ones
-        let size = (r * 1.1).min(48.0);
+        // the picture, as big as fits (at most 48, growing with the bubble); the value under it in the bigger ones
+        let size = (r * 1.1).min(48.0 * (1.0 + SWELL * t));
         let show_value = r >= 34.0;
         let icon_c = if show_value { c - vec2(0.0, 8.0) } else { c };
         if size >= 12.0
-            && let Some((t, s)) = &parts[i].icon
+            && let Some((tex, s)) = &parts[i].icon
         {
-            painter.image(t.id(), Rect::from_center_size(icon_c, vec2(size, size) * *s), uv, Color32::WHITE);
+            painter.image(tex.id(), Rect::from_center_size(icon_c, vec2(size, size) * *s), uv, Color32::WHITE);
         }
         if show_value {
             let f = egui::FontId::proportional(12.0);
@@ -118,9 +153,11 @@ pub fn bubbles(ui: &mut Ui, p: &Palette, id: &str, parts: &[Bubble], h: f32, tel
                 Color32::from_black_alpha(200),
             );
         }
+        if on {
+            painter.circle_stroke(c, r, egui::Stroke::new(1.5, p.ink));
+        }
     }
     if let Some((i, c, r)) = lit {
-        painter.circle_stroke(c, r, egui::Stroke::new(1.5, p.ink));
         let t = format!("{}: {}", parts[i].name, tell(parts[i].value));
         crate::widgets::quick_tip(ui, Rect::from_center_size(c, vec2(r * 2.0, r * 2.0)), (id, i), &t);
     }
