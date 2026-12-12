@@ -58,6 +58,9 @@ pub struct Gui {
     seen_run: Option<i64>,
     /// The missions' fetch whose battle pass pictures were looked for (-1: none yet).
     art_for: i64,
+    /// The guild your profile on the server last said (None: not uploaded yet this run); another one: the guild's
+    /// views asked again.
+    guild_synced: Option<String>,
     /// The update checks (none with --offline), and when the restart into a new version began.
     updater: Option<lg_net::updater::Updater>,
     restarting: Option<std::time::Instant>,
@@ -98,6 +101,7 @@ impl Gui {
             net: Default::default(),
             seen_run: None,
             art_for: -1,
+            guild_synced: None,
             updater: updates.then(|| lg_net::updater::Updater::new(env!("CARGO_PKG_VERSION"))),
             restarting: None,
             notes: None,
@@ -580,6 +584,14 @@ impl Gui {
             self.app.server.guild.caravan_stale = true;
             // and the drop log fetches them
             self.app.server.guild.log.soon();
+        }
+        // you switched guilds and your profile told the server: everything guild-wide asked again, of the new one
+        if sync.uploaded.contains(&"profile") {
+            let now_guild = self.app.profile.guild.trim().to_lowercase();
+            if self.guild_synced.as_ref().is_some_and(|g| *g != now_guild) {
+                self.app.server.guild_changed();
+            }
+            self.guild_synced = Some(now_guild);
         }
         if sync.uploaded.contains(&"collection") || sync.uploaded.contains(&"dps_history") {
             self.app.server.profile_guild.stale = true; // your run or drops reached the server

@@ -60,10 +60,16 @@ fn perform(job: Job) -> Option<Done> {
         }
         Job::Register { url, ign, password, role_token, client } => {
             let s = Server::new(&url, "");
-            let result = s.register(&ign, &password, &role_token).and_then(|u| {
+            let mut pending_key = String::new();
+            let result = s.register(&ign, &password, &role_token).and_then(|(u, key)| {
+                pending_key = key;
                 if u.status == "active" { s.login(&ign, &password, &client).map(|(t, u)| (Some(t), u)) } else { Ok((None, u)) }
             });
-            Done::Register { url, result }
+            Done::Register { url, result, pending_key }
+        }
+        Job::Pending { url, key, client } => {
+            let result = Server::new(&url, "").pending_login(&key, &client);
+            Done::Pending { url, key, result }
         }
         Job::Logout { url, token } => {
             let _ = Server::new(&url, &token).logout();

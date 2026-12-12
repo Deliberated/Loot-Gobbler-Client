@@ -187,6 +187,21 @@ pub struct TestResult {
     pub session_sent: bool,
 }
 
+/// A registration waiting for approval: its server, IGN and one-time key.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pending {
+    pub url: String,
+    pub ign: String,
+    pub key: String,
+}
+
+/// The saved waiting registration ("<url>\t<IGN>\t<key>").
+fn pending_of(v: &str) -> Option<Pending> {
+    let mut it = v.trim().split('\t');
+    let (url, ign, key) = (it.next()?, it.next()?, it.next()?);
+    (!url.is_empty() && !key.is_empty()).then(|| Pending { url: url.into(), ign: ign.into(), key: key.into() })
+}
+
 /// A call for the network thread to make.
 #[derive(Debug, Clone)]
 pub enum Job {
@@ -217,6 +232,12 @@ pub enum Job {
     Logout {
         url: String,
         token: String,
+    },
+    /// A registration's pending key: logged in once the account is approved.
+    Pending {
+        url: String,
+        key: String,
+        client: String,
     },
     Redeem {
         url: String,
@@ -277,10 +298,17 @@ pub enum Done {
         url: String,
         result: Result<(String, User), Error>,
     },
-    /// The session if the new account was logged in.
+    /// The session if the new account was logged in; else the key that logs it in once approved.
     Register {
         url: String,
         result: Result<(Option<String>, User), Error>,
+        pending_key: String,
+    },
+    /// The session once approved; None while still waiting.
+    Pending {
+        url: String,
+        key: String,
+        result: Result<Option<(String, User)>, Error>,
     },
     Redeem {
         url: String,
@@ -339,6 +367,10 @@ pub fn new_password_problem(password: &str, again: &str) -> Option<String> {
 }
 
 const KEY_URL: &str = "serverUrl";
+/// A registration waiting for approval: "<server url>\t<IGN>\t<pending key>" (never the password).
+const KEY_PENDING: &str = "serverPendingKey";
+/// How often a waiting registration asks whether it was approved.
+const PENDING_EVERY_MS: i64 = 60_000;
 /// How often the cheater reports are asked again.
 const REPORTS_EVERY_MS: i64 = 300_000;
 /// Telling the server the seasons failed: again after this long.
@@ -361,6 +393,9 @@ pub struct Connection {
     /// Not reachable: when to try the saved server again (0: not set). A server down when the app started is
     /// found once it is back, its session and the sync taking up from there.
     reconnect_at: i64,
+    /// A registration waiting for approval, and when it asks next.
+    pub pending: Option<Pending>,
+    pending_at: i64,
     /// "Loot Gobbler <version>", sent on logging in.
     pub client: String,
     pub jobs: Vec<Job>,
@@ -541,6 +576,7 @@ impl Connection {
         Connection {
             url: props.get(KEY_URL).unwrap_or("").trim().to_string(),
             token: props.get(KEY_TOKEN).unwrap_or("").trim().to_string(),
+            pending: props.get(KEY_PENDING).and_then(pending_of),
             client: client.to_string(),
             ..Default::default()
         }
@@ -743,10 +779,29 @@ impl Connection {
         }
     }
 
+    /// A registration waiting for approval, once a frame: online at its server and not logged in, it asks once a
+    /// minute whether it was approved (then it is logged in).
+    fn pending_tick(&mut self, now: i64) {
+        let Some(p) = &self.pending else { return };
+        if self.state != State::Online || self.user.is_some() || p.url != self.url || now < self.pending_at {
+            return;
+        }
+        self.pending_at = now + PENDING_EVERY_MS;
+        self.jobs.push(Job::Pending { url: p.url.clone(), key: p.key.clone(), client: self.client.clone() });
+    }
+
+    /// The waiting registration is over (approved, refused, gone, or logged in by hand).
+    fn forget_pending(&mut self) {
+        if self.pending.take().is_some() {
+            self.save(KEY_PENDING, "");
+        }
+    }
+
     /// Java `ApprovalWatcher`, once a frame: for moderators and admins, the approval queue checked once a minute
     /// (and right after logging in); its players in the bell.
     pub fn watch(&mut self, now: i64) {
         self.reconnect_tick(now);
+        self.pending_tick(now);
         let m = if self.state == State::Online { self.user.clone().filter(|u| u.at_least_moderator()) } else { None };
         let account = m.as_ref().map_or(String::new(), |u| format!("{}|{}", self.url, u.id));
         if account != self.watched {
@@ -1273,6 +1328,17 @@ impl Connection {
     }
 
     /// "server|account": whose the reports are.
+    /// You are in another guild now (and the server knows): the guildmates, who plays with whom, the days, the
+    /// caravan and your guild on the Profile page are asked afresh.
+    pub fn guild_changed(&mut self) {
+        self.mates.account.clear();
+        self.together_from.clear();
+        self.daily_from.clear();
+        self.guild.caravan_stale = true;
+        self.profile_guild.stale = true;
+        self.moderation.loaded_for.clear(); // who is in your guild, in the moderation
+    }
+
     fn account_key(&self) -> String {
         format!("{}|{}", self.url, self.user.as_ref().map_or(0, |u| u.id))
     }
@@ -1732,6 +1798,9 @@ impl Connection {
                 match result {
                     Err(e) => self.account_feedback = e.message(),
                     Ok((token, user)) if url == self.url => {
+                        if self.pending.as_ref().is_some_and(|p| p.url == url && p.ign.eq_ignore_ascii_case(&user.ign)) {
+                            self.forget_pending();
+                        }
                         self.token = token.clone();
                         self.save(KEY_TOKEN, &token);
                         self.user = Some(user);
@@ -1742,10 +1811,17 @@ impl Connection {
                 }
                 None
             }
-            Done::Register { url, result } => {
+            Done::Register { url, result, pending_key } => {
                 match result {
                     Err(e) => self.account_feedback = e.message(),
                     Ok((token, user)) => {
+                        if token.is_none() && !pending_key.is_empty() {
+                            // kept to be logged in once approved
+                            let p = Pending { url: url.clone(), ign: user.ign.clone(), key: pending_key };
+                            self.save(KEY_PENDING, &format!("{}\t{}\t{}", p.url, p.ign, p.key));
+                            self.pending = Some(p);
+                            self.pending_at = now_ms() + PENDING_EVERY_MS;
+                        }
                         self.clear_password = true;
                         self.clear_register_token = true;
                         if let Some(t) = token.filter(|_| url == self.url) {
@@ -1755,10 +1831,45 @@ impl Connection {
                         }
                         self.account_feedback = if user.status == "active" {
                             String::new()
+                        } else if self.pending.is_some() {
+                            format!("Registered. Once a moderator or admin accepts {}, you are logged in by yourself.", user.ign)
                         } else {
                             format!("Registered. A moderator or admin needs to accept {} before you can log in.", user.ign)
                         };
                     }
+                }
+                None
+            }
+            Done::Pending { url, key, result } => {
+                if self.pending.as_ref().is_none_or(|p| p.key != key) {
+                    return None; // forgotten meanwhile
+                }
+                let now = now_ms();
+                match result {
+                    Ok(None) => {} // still waiting
+                    Ok(Some((token, user))) => {
+                        self.forget_pending();
+                        if url == self.url && self.user.is_none() {
+                            self.token = token.clone();
+                            self.save(KEY_TOKEN, &token);
+                            self.account_feedback.clear();
+                            let text = format!("{} was accepted. You are logged in now.", user.ign);
+                            self.user = Some(user);
+                            self.post("registration", "Account approved".into(), text, true, now);
+                        }
+                    }
+                    Err(e) if e.status() == 410 => {
+                        self.forget_pending();
+                        self.post(
+                            "registration",
+                            "Registration not approved".into(),
+                            "A moderator or admin did not accept your registration.".into(),
+                            true,
+                            now,
+                        );
+                    }
+                    Err(e) if e.status() == 404 => self.forget_pending(), // used, expired or unknown: log in by hand
+                    Err(_) => {}                                          // unreachable and the like: asked again later
                 }
                 None
             }
@@ -1866,5 +1977,44 @@ mod caravan_offline_tests {
         c.watch(1_000 + RECONNECT_MS);
         assert_eq!(c.state, State::Connecting);
         assert!(!c.jobs.is_empty(), "asked again");
+    }
+}
+
+#[cfg(test)]
+mod pending_tests {
+    use super::*;
+
+    fn waiting() -> Connection {
+        let mut c = Connection { url: "https://s".into(), state: State::Online, ..Default::default() };
+        let user = User { ign: "Bob".into(), status: "pending".into(), ..Default::default() };
+        c.done(Done::Register { url: c.url.clone(), result: Ok((None, user)), pending_key: "lgp_k".into() });
+        c
+    }
+
+    #[test]
+    fn approved_logs_in_by_itself() {
+        let mut c = waiting();
+        assert_eq!(c.pending.as_ref().map(|p| p.ign.as_str()), Some("Bob"));
+        assert!(c.props.iter().any(|(k, v)| k == KEY_PENDING && v == "https://s\tBob\tlgp_k"));
+        assert_eq!(pending_of("https://s\tBob\tlgp_k"), c.pending);
+        c.pending_at = 0;
+        c.jobs.clear();
+        c.watch(1);
+        assert!(matches!(c.jobs.as_slice(), [Job::Pending { key, .. }] if key == "lgp_k"));
+        c.done(Done::Pending { url: c.url.clone(), key: "lgp_k".into(), result: Ok(None) });
+        assert!(c.pending.is_some() && c.user.is_none());
+        let user = User { ign: "Bob".into(), status: "active".into(), ..Default::default() };
+        c.done(Done::Pending { url: c.url.clone(), key: "lgp_k".into(), result: Ok(Some(("lgs_t".into(), user))) });
+        assert!(c.pending.is_none() && c.token == "lgs_t" && c.user.is_some());
+        assert!(c.notifications.iter().any(|n| n.key == "registration") && c.unread);
+    }
+
+    #[test]
+    fn refused_tells_once() {
+        let mut c = waiting();
+        let refused = Error::Server { status: 410, code: "refused".into(), message: String::new(), current: None };
+        c.done(Done::Pending { url: c.url.clone(), key: "lgp_k".into(), result: Err(refused) });
+        assert!(c.pending.is_none() && c.user.is_none());
+        assert!(c.notifications.iter().any(|n| n.title == "Registration not approved"));
     }
 }

@@ -105,14 +105,23 @@ impl Server {
         Ok((text(j.get("token")), j.get("user").map(user_of).unwrap_or_default()))
     }
 
-    /// Creates an account (with a role token: active at once); the user as the server answers.
-    pub fn register(&self, ign: &str, password: &str, role_token: &str) -> Result<User, Error> {
+    /// Creates an account (with a role token: active at once); the user as the server answers, and for one waiting
+    /// for approval the one-time key that logs it in once approved (see `pending_login`; "" from older servers).
+    pub fn register(&self, ign: &str, password: &str, role_token: &str) -> Result<(User, String), Error> {
         let mut o = Obj::new().str("ign", ign).str("password", password);
         if !role_token.trim().is_empty() {
             o = o.str("token", role_token.trim());
         }
         let j = self.call("POST", "/auth/register", Some(&o.end()))?.unwrap_or(Json::Null);
-        Ok(j.get("user").map(user_of).unwrap_or_default())
+        Ok((j.get("user").map(user_of).unwrap_or_default(), text(j.get("pendingKey"))))
+    }
+
+    /// Asks with a registration's pending key: the session once the account is approved, None while it waits.
+    pub fn pending_login(&self, key: &str, client: &str) -> Result<Option<(String, User)>, Error> {
+        let body = Obj::new().str("key", key).str("client", client).end();
+        let j = self.call("POST", "/auth/pending", Some(&body))?.unwrap_or(Json::Null);
+        let token = text(j.get("token"));
+        Ok((!token.is_empty()).then(|| (token, j.get("user").map(user_of).unwrap_or_default())))
     }
 
     /// Java `redeem`: an admin or moderator token applied to the logged-in account; the account as it is now.
@@ -233,7 +242,7 @@ mod live {
         assert_eq!(st.api_version, API_VERSION);
         // the first account with the admin token: active at once
         match s.register("Tester", "password123", &admin) {
-            Ok(u) => assert_eq!(u.status, "active"),
+            Ok((u, _)) => assert_eq!(u.status, "active"),
             Err(e) => assert_eq!(e.code(), "ign_taken", "{e:?}"),
         }
         let (token, user) = s.login("Tester", "password123", "Loot Gobbler test").expect("login");
