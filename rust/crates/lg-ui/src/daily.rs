@@ -63,25 +63,40 @@ pub fn daily(ui: &mut Ui, p: &Palette, id: &str, zone: &lg_app::localtime::Zone,
         bands.push((below.clone(), above.clone()));
         below = above;
     }
-    // the band under the pointer (between the day points: along the edges)
+    // the smooth bands: each player's count eased from day to day (a curve that never leaves the two days' counts,
+    // so no band dips below nothing or crosses another), stacked at points between the days
+    let curves: Vec<Vec<f32>> = series.iter().map(|s| (0..days).map(|d| count(s, d)).collect()).collect();
+    let slopes: Vec<Vec<f32>> = curves.iter().map(|c| monotone_slopes(c)).collect();
+    let steps = (col / 4.0).clamp(1.0, 16.0) as usize;
+    let ts: Vec<f32> = (0..days.saturating_sub(1))
+        .flat_map(|d| (0..steps).map(move |k| d as f32 + k as f32 / steps as f32))
+        .chain([(days - 1) as f32])
+        .collect();
+    let xt = |t: f32| if days > 1 { plot.left() + t / (days - 1) as f32 * plot.width() } else { plot.center().x };
+    // per band: its lower and upper edge at each point
+    let mut under = vec![0.0f32; ts.len()];
+    let mut smooth: Vec<(Vec<f32>, Vec<f32>)> = Vec::with_capacity(series.len());
+    for (c, m) in curves.iter().zip(&slopes) {
+        let over: Vec<f32> = ts.iter().enumerate().map(|(j, t)| under[j] + ease(c, m, *t)).collect();
+        smooth.push((under.clone(), over.clone()));
+        under = over;
+    }
+    // the band under the pointer
     let lit = hover.filter(|q| plot.contains(*q)).and_then(|q| {
-        let t = ((q.x - plot.left()) / col).clamp(0.0, (days - 1) as f32);
-        let (d0, d1) = (t.floor() as usize, (t.ceil() as usize).min(days - 1));
-        let f = t - d0 as f32;
-        let at = |e: &[f32]| y(e[d0] + (e[d1] - e[d0]) * f);
-        bands.iter().position(|(lo, hi)| q.y <= at(lo) && q.y >= at(hi) && at(lo) - at(hi) > 0.5)
+        let j = ts.iter().enumerate().min_by(|a, b| (xt(*a.1) - q.x).abs().total_cmp(&(xt(*b.1) - q.x).abs()))?.0;
+        smooth.iter().position(|(lo, hi)| q.y <= y(lo[j]) && q.y >= y(hi[j]) && y(lo[j]) - y(hi[j]) > 0.5)
     });
     // the bands, each with a lighter top edge
-    for (k, (s, (lo, hi))) in series.iter().zip(&bands).enumerate() {
+    for (k, (s, (lo, hi))) in series.iter().zip(&smooth).enumerate() {
         let fill = if lit == Some(k) { crate::radar::mix(s.colour, Color32::WHITE, 0.2) } else { s.colour };
         // one mesh for the band (pieces drawn one by one would show seams where they meet)
         let mut mesh = egui::Mesh::default();
-        for d in 0..days {
-            mesh.colored_vertex(pos2(x(d), y(lo[d])), fill);
-            mesh.colored_vertex(pos2(x(d), y(hi[d])), fill);
+        for (j, t) in ts.iter().enumerate() {
+            mesh.colored_vertex(pos2(xt(*t), y(lo[j])), fill);
+            mesh.colored_vertex(pos2(xt(*t), y(hi[j])), fill);
         }
-        for d in 0..days.saturating_sub(1) {
-            let i = (d * 2) as u32;
+        for j in 0..ts.len().saturating_sub(1) {
+            let i = (j * 2) as u32;
             mesh.add_triangle(i, i + 2, i + 3);
             mesh.add_triangle(i, i + 3, i + 1);
         }
@@ -89,7 +104,7 @@ pub fn daily(ui: &mut Ui, p: &Palette, id: &str, zone: &lg_app::localtime::Zone,
         if days == 1 && hi[0] > lo[0] {
             painter.rect_filled(Rect::from_min_max(pos2(x(0) - 8.0, y(hi[0])), pos2(x(0) + 8.0, y(lo[0]))), 0.0, fill);
         }
-        let edge: Vec<_> = (0..days).map(|d| pos2(x(d), y(hi[d]))).collect();
+        let edge: Vec<_> = ts.iter().enumerate().map(|(j, t)| pos2(xt(*t), y(hi[j]))).collect();
         painter.add(egui::Shape::line(edge, egui::Stroke::new(1.5, crate::radar::mix(fill, Color32::WHITE, 0.3))));
     }
     for d in 0..days {
@@ -149,5 +164,66 @@ pub fn daily(ui: &mut Ui, p: &Palette, id: &str, zone: &lg_app::localtime::Zone,
         painter.rect_filled(Rect::from_center_size(pos2(x + 6.0, ly), vec2(12.0, 12.0)), 2.0, s.colour);
         crate::jtext::draw(painter, pos2(x + 18.0, ly), Align2::LEFT_CENTER, &s.name, &small, p.ink_soft);
         x += wd;
+    }
+}
+
+/// The slopes at each point of a curve through `v` (one point a day) that never overshoots: flat at a peak or a
+/// valley, so between two days it stays between their values (Fritsch and Carlson).
+fn monotone_slopes(v: &[f32]) -> Vec<f32> {
+    let n = v.len();
+    if n < 2 {
+        return vec![0.0; n];
+    }
+    let d: Vec<f32> = (0..n - 1).map(|i| v[i + 1] - v[i]).collect();
+    let mut m: Vec<f32> = (0..n)
+        .map(|i| match i {
+            0 => d[0],
+            _ if i == n - 1 => d[n - 2],
+            _ if d[i - 1] * d[i] <= 0.0 => 0.0,
+            _ => (d[i - 1] + d[i]) / 2.0,
+        })
+        .collect();
+    for i in 0..n - 1 {
+        if d[i] == 0.0 {
+            m[i] = 0.0;
+            m[i + 1] = 0.0;
+            continue;
+        }
+        let (a, b) = (m[i] / d[i], m[i + 1] / d[i]);
+        let h = a * a + b * b;
+        if h > 9.0 {
+            let t = 3.0 / h.sqrt();
+            m[i] = t * a * d[i];
+            m[i + 1] = t * b * d[i];
+        }
+    }
+    m
+}
+
+/// The curve through `v` with slopes `m` at `t` (in days, between 0 and the last).
+fn ease(v: &[f32], m: &[f32], t: f32) -> f32 {
+    let i = (t.floor() as usize).min(v.len().saturating_sub(2));
+    if v.len() < 2 {
+        return v.first().copied().unwrap_or(0.0);
+    }
+    let u = (t - i as f32).clamp(0.0, 1.0);
+    let (u2, u3) = (u * u, u * u * u);
+    let v = (2.0 * u3 - 3.0 * u2 + 1.0) * v[i] + (u3 - 2.0 * u2 + u) * m[i] + (-2.0 * u3 + 3.0 * u2) * v[i + 1] + (u3 - u2) * m[i + 1];
+    v.max(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_curve_stays_between_the_days() {
+        let v = [0.0, 3.0, 0.0, 0.0, 8.0, 2.0, 2.0];
+        let m = super::monotone_slopes(&v);
+        for k in 0..=60 {
+            let t = k as f32 / 10.0;
+            let i = (t.floor() as usize).min(v.len() - 2);
+            let e = super::ease(&v, &m, t);
+            assert!(e >= v[i].min(v[i + 1]) - 1e-4 && e <= v[i].max(v[i + 1]) + 1e-4, "{t}: {e}");
+        }
+        assert_eq!(super::ease(&v, &m, 4.0), 8.0);
     }
 }
