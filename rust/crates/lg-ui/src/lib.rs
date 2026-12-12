@@ -5,12 +5,14 @@
 
 pub mod account;
 pub mod battles;
+pub mod bubbles;
 pub mod caravan;
 pub mod card;
 pub mod characters;
 pub mod charts;
 pub mod chord;
 pub mod classes;
+pub mod daily;
 pub mod damage_graph;
 pub mod detail;
 pub mod dialogs;

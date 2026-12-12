@@ -77,20 +77,23 @@ pub fn colours_of(names: &[&str]) -> Vec<Color32> {
 
 /// [`colours_of`], also kept far from colours already taken elsewhere (`avoid`: players' own balloons, say).
 pub fn colours_avoiding(names: &[&str], avoid: &[Color32]) -> Vec<Color32> {
+    // how far apart at least: from one another, and (further) from the balloons shown
     const FAR: f32 = 60.0;
+    const FAR_FROM_BALLOONS: f32 = 110.0;
     let rgb = |c: Color32| (u32::from(c.r()) << 16) | (u32::from(c.g()) << 8) | u32::from(c.b());
     let avoid: Vec<u32> = avoid.iter().map(|c| rgb(*c)).collect();
     let mut taken: Vec<usize> = Vec::with_capacity(names.len());
     for name in names {
         let start = liked(name);
         let free: Vec<usize> = (0..SET.len()).map(|k| (start + k) % SET.len()).filter(|k| !taken.contains(k)).collect();
-        let nearest =
-            |k: usize| taken.iter().map(|t| SET[*t]).chain(avoid.iter().copied()).map(|t| apart(SET[k], t)).fold(f32::INFINITY, f32::min);
-        let pick = free
-            .iter()
-            .copied()
-            .find(|k| nearest(*k) >= FAR)
-            .or_else(|| free.iter().copied().max_by(|a, b| nearest(*a).total_cmp(&nearest(*b))));
+        // how well a colour keeps away: 1 or more is far enough from all
+        let room = |k: usize| {
+            let others = taken.iter().map(|t| apart(SET[k], SET[*t])).fold(f32::INFINITY, f32::min) / FAR;
+            let balloons = avoid.iter().map(|t| apart(SET[k], *t)).fold(f32::INFINITY, f32::min) / FAR_FROM_BALLOONS;
+            others.min(balloons)
+        };
+        let pick =
+            free.iter().copied().find(|k| room(*k) >= 1.0).or_else(|| free.iter().copied().max_by(|a, b| room(*a).total_cmp(&room(*b))));
         // more players than colours: theirs again
         taken.push(pick.unwrap_or(start));
     }

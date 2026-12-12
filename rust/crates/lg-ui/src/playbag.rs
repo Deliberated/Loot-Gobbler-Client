@@ -17,6 +17,11 @@ const DUNGEONS: usize = 10;
 const HARDEST: usize = 6;
 const RADAR_H: f32 = 340.0;
 const TREEMAP_H: f32 = 300.0;
+/// The dungeons played as bubbles.
+const BUBBLES_H: f32 = 420.0;
+/// The guild's dungeons per day: how many days, and the chart's height.
+const DAILY_DAYS: usize = 30;
+const DAILY_H: f32 = 320.0;
 const GAP: f32 = 16.0;
 /// Where the headline bar keeps which tile is open.
 const BAR_ID: &str = "playbag-headline-bar";
@@ -321,6 +326,28 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
     ];
     row(ui, p, 12.0, &mut (), tiles);
     ui.add_space(20.0);
+    // every dungeon played, as a bubble as big as how often
+    let bubbles: Vec<crate::bubbles::Bubble> = lg_app::playbag::visit_counts(&app.dungeon_visits, &app.characters, &filter)
+        .into_iter()
+        .map(|(d, n)| crate::bubbles::Bubble {
+            icon: crate::fame_bonuses::portal_id(data, &d).and_then(|id| icons.portal(ui.ctx(), data, id, 48.0)),
+            name: d,
+            value: n as f64,
+        })
+        .collect();
+    let cards: Vec<widgets::Card<'_, ()>> = vec![Box::new(|ui: &mut Ui, _: &mut ()| {
+        heading(ui, p, "Dungeons played");
+        ui.add_space(4.0);
+        soft(ui, p, "Each dungeon as big as how often you played it.");
+        ui.add_space(10.0);
+        if bubbles.is_empty() {
+            muted(ui, "Run some dungeons to see them here.");
+            return;
+        }
+        crate::bubbles::bubbles(ui, p, "dungeons-played", &bubbles, BUBBLES_H, &|n| plural(n as i64, "run", "runs"));
+    })];
+    row(ui, p, GAP, &mut (), cards);
+    ui.add_space(20.0);
     // the loot by kind, each item as big as how often it dropped
     // each kind in one of the app's colours: weapons red, abilities blue, armor green, rings purple, the rest gold
     let kind_colour = [fixed::RED, fixed::BLUE, fixed::GREEN, fixed::PURPLE, p.gold];
@@ -372,6 +399,66 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
             icon: crate::fame_bonuses::portal_id(data, d).and_then(|id| icons.portal(ui.ctx(), data, id, 36.0)),
         })
         .collect();
+
+    let hardest = bag.hardest_not_completed(&data.difficulty, HARDEST);
+    // their portals, beside their names
+    let hardest_icons: Vec<Option<(egui::TextureHandle, f32)>> = hardest
+        .iter()
+        .map(|(d, _, _)| crate::fame_bonuses::portal_id(data, d).and_then(|id| icons.portal(ui.ctx(), data, id, HARDEST_ICON)))
+        .collect();
+    let cards: Vec<widgets::Card<'_, ()>> = vec![
+        Box::new(|ui: &mut Ui, _: &mut ()| {
+            heading(ui, p, "Most played characters");
+            ui.add_space(6.0);
+            if classes.len() < 3 {
+                muted(ui, "Play at least 3 classes to see them here.");
+            } else {
+                crate::radar::radar(ui, p, "classes", &classes, RADAR_H, &|ms| format!("{} played", duration(ms as i64)));
+            }
+        }),
+        Box::new(|ui: &mut Ui, _: &mut ()| {
+            heading(ui, p, "Most played dungeons");
+            ui.add_space(6.0);
+            if dungeons.len() < 3 {
+                muted(ui, "Run at least 3 different dungeons to see them here.");
+            } else {
+                crate::radar::radar(ui, p, "dungeons", &dungeons, RADAR_H, &|n| plural(n as i64, "run", "runs"));
+            }
+        }),
+    ];
+    row(ui, p, GAP, &mut (), cards);
+    ui.add_space(20.0);
+    let cards: Vec<widgets::Card<'_, ()>> = vec![Box::new(|ui: &mut Ui, _: &mut ()| {
+        heading(ui, p, "Hardest not completed yet");
+        ui.add_space(6.0);
+        if hardest.is_empty() {
+            muted(ui, "You completed every dungeon you entered.");
+            return;
+        }
+        hardest_grid(ui, p, &hardest, &hardest_icons);
+    })];
+    row(ui, p, GAP, &mut (), cards);
+    ui.add_space(20.0);
+
+    // --- each dungeon's last runs ---
+    let rows = bag.by_difficulty(&data.difficulty);
+    let cards: Vec<widgets::Card<'_, ()>> = vec![Box::new(|ui: &mut Ui, _: &mut ()| {
+        heading(ui, p, &format!("Your dungeons, last {LAST_RUNS} runs each"));
+        ui.add_space(4.0);
+        soft(ui, p, "The hardest first; at the same difficulty, the less damage you take the higher.");
+        ui.add_space(10.0);
+        if rows.is_empty() {
+            muted(ui, "Run some dungeons to see them here.");
+            return;
+        }
+        dungeon_table(ui, p, &rows);
+    })];
+    row(ui, p, GAP, &mut (), cards);
+    ui.add_space(28.0);
+
+    // --- the guild: who you play with, who plays with whom, everyone's dungeons per day ---
+    heading(ui, p, "Playbag Guild");
+    ui.add_space(12.0);
     // --- with whom you play (your runs, every guildmate seen) beside who plays with whom in the whole guild ---
     let online = app.server.user.is_some() && app.server.state == lg_app::server::State::Online;
     let palette = crate::chord::colours(p);
@@ -436,6 +523,19 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
         status = Some("Log in on the Server tab to see your whole guild.".into());
         Default::default()
     };
+    // every Gobbler user's dungeons per day, from the server, counted in your time zone
+    let daily: Option<Result<lg_app::playbag::Daily, String>> = if online {
+        let now_s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        let tz = app.zone.offset(now_s) / 60;
+        crate::window::ask_later(ui.ctx(), crate::window::Ask::Server(crate::window::ServerAsk::DailyLoad(DAILY_DAYS, tz)));
+        app.server.guild_daily.clone()
+    } else {
+        None
+    };
+    let daily_names: Vec<String> = match &daily {
+        Some(Ok(d)) => d.members.iter().map(|m| m.0.clone()).collect(),
+        _ => Vec::new(),
+    };
     let stacked = |i: usize| guild.others > 0 && i + 1 == guild.mates.len();
     // one colour per player over both charts: their own balloon's where known; the rest, by name, one of the balloon
     // colours, no two alike and none like a balloon shown
@@ -445,6 +545,7 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
         .cloned()
         .chain(flow_names.iter().filter(|n| !n.is_empty()).cloned())
         .chain(guild.mates.iter().enumerate().filter(|(i, _)| !stacked(*i)).map(|(_, m)| m.name.clone()))
+        .chain(daily_names.iter().cloned())
         .map(|n| n.trim().to_lowercase())
         .collect();
     everyone.sort();
@@ -541,59 +642,38 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
     ];
     row(ui, p, GAP, &mut (), cards);
     ui.add_space(20.0);
-
-    let hardest = bag.hardest_not_completed(&data.difficulty, HARDEST);
-    // their portals, beside their names
-    let hardest_icons: Vec<Option<(egui::TextureHandle, f32)>> = hardest
-        .iter()
-        .map(|(d, _, _)| crate::fame_bonuses::portal_id(data, d).and_then(|id| icons.portal(ui.ctx(), data, id, HARDEST_ICON)))
-        .collect();
-    let cards: Vec<widgets::Card<'_, ()>> = vec![
-        Box::new(|ui: &mut Ui, _: &mut ()| {
-            heading(ui, p, "Most played characters");
-            ui.add_space(6.0);
-            if classes.len() < 3 {
-                muted(ui, "Play at least 3 classes to see them here.");
-            } else {
-                crate::radar::radar(ui, p, "classes", &classes, RADAR_H, &|ms| format!("{} played", duration(ms as i64)));
-            }
-        }),
-        Box::new(|ui: &mut Ui, _: &mut ()| {
-            heading(ui, p, "Most played dungeons");
-            ui.add_space(6.0);
-            if dungeons.len() < 3 {
-                muted(ui, "Run at least 3 different dungeons to see them here.");
-            } else {
-                crate::radar::radar(ui, p, "dungeons", &dungeons, RADAR_H, &|n| plural(n as i64, "run", "runs"));
-            }
-        }),
-    ];
-    row(ui, p, GAP, &mut (), cards);
-    ui.add_space(20.0);
+    let series: Vec<crate::daily::Series> = match &daily {
+        Some(Ok(d)) => d
+            .members
+            .iter()
+            .map(|(n, c)| crate::daily::Series {
+                colour: colour_for(n).unwrap_or_else(|| crate::chord::colour_of(n)),
+                name: n.clone(),
+                counts: c.clone(),
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
     let cards: Vec<widgets::Card<'_, ()>> = vec![Box::new(|ui: &mut Ui, _: &mut ()| {
-        heading(ui, p, "Hardest not completed yet");
-        ui.add_space(6.0);
-        if hardest.is_empty() {
-            muted(ui, "You completed every dungeon you entered.");
-            return;
-        }
-        hardest_grid(ui, p, &hardest, &hardest_icons);
-    })];
-    row(ui, p, GAP, &mut (), cards);
-    ui.add_space(20.0);
-
-    // --- each dungeon's last runs ---
-    let rows = bag.by_difficulty(&data.difficulty);
-    let cards: Vec<widgets::Card<'_, ()>> = vec![Box::new(|ui: &mut Ui, _: &mut ()| {
-        heading(ui, p, &format!("Your dungeons, last {LAST_RUNS} runs each"));
+        heading(ui, p, "Dungeons per day");
         ui.add_space(4.0);
-        soft(ui, p, "The hardest first; at the same difficulty, the less damage you take the higher.");
+        soft(ui, p, &format!("How many dungeons each Gobbler user ran per day, the last {DAILY_DAYS} days."));
         ui.add_space(10.0);
-        if rows.is_empty() {
-            muted(ui, "Run some dungeons to see them here.");
-            return;
+        match &daily {
+            None if !online => {
+                let _ = muted(ui, "Log in on the Server tab to see your whole guild.");
+            }
+            None => {
+                let _ = muted(ui, "Asking the server for your guild's dungeons...");
+            }
+            Some(Err(e)) => {
+                let _ = muted(ui, e);
+            }
+            Some(Ok(_)) if series.iter().all(|s| s.counts.iter().all(|c| *c == 0)) => {
+                let _ = muted(ui, "No dungeons in these days yet.");
+            }
+            Some(Ok(d)) => crate::daily::daily(ui, p, "guild-daily", &app.zone, d.first, d.days, &series, DAILY_H),
         }
-        dungeon_table(ui, p, &rows);
     })];
     row(ui, p, GAP, &mut (), cards);
 }

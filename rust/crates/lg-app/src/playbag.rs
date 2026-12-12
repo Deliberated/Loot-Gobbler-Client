@@ -703,6 +703,12 @@ pub fn windows(visits: &DungeonVisits, dps: &crate::dps_history::DpsHistory) -> 
 /// The dungeon visited most within the account bar's scope and season (a visit's side, seasonal or not, is its
 /// character's; one whose character is not known counts only when both sides are shown), and how often.
 pub fn most_visited(visits: &DungeonVisits, chars: &Characters, filter: &LootFilter) -> Option<(String, usize)> {
+    visit_counts(visits, chars, filter).into_iter().next()
+}
+
+/// Every dungeon visited within the account bar's scope and season (as [`most_visited`] counts them), the most
+/// visited first (at the same count, by name).
+pub fn visit_counts(visits: &DungeonVisits, chars: &Characters, filter: &LootFilter) -> Vec<(String, usize)> {
     let mut count: BTreeMap<&str, usize> = BTreeMap::new();
     let shown: Vec<&Visit> = visits.visits.iter().filter(|v| !v.hidden).collect();
     let chained = led_on(&shown);
@@ -715,7 +721,9 @@ pub fn most_visited(visits: &DungeonVisits, chars: &Characters, filter: &LootFil
         }
         *count.entry(v.dungeon.as_str()).or_default() += 1;
     }
-    count.into_iter().max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(a.0))).map(|(d, n)| (d.to_string(), n))
+    let mut out: Vec<(String, usize)> = count.into_iter().map(|(d, n)| (d.to_string(), n)).collect();
+    out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    out
 }
 
 /// The loot dropped within the account bar's scope and season.
@@ -773,6 +781,40 @@ pub struct Together {
     pub mates: Vec<Mate>,
     pub pairs: Vec<Vec<u32>>,
     pub others: usize,
+}
+
+/// The guild's dungeons per day (from the server): each Gobbler user's count for each day, oldest first.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Daily {
+    /// The first day's start (ms).
+    pub first: i64,
+    pub days: usize,
+    /// Each member (the most active first): their name and a count per day.
+    pub members: Vec<(String, Vec<u32>)>,
+}
+
+/// The server's answer to `/guild/daily`.
+pub fn daily_of(j: &lg_world::json::Json) -> Daily {
+    use crate::server::{long, text};
+    use lg_world::json::Json;
+    let days = long(j.get("days")).max(0) as usize;
+    let members = match j.get("members") {
+        Some(Json::Array(a)) => a
+            .iter()
+            .map(|m| {
+                let mut counts = vec![0u32; days];
+                if let Some(Json::Array(c)) = m.get("counts") {
+                    for (k, v) in c.iter().enumerate().take(days) {
+                        counts[k] = long(Some(v)).max(0) as u32;
+                    }
+                }
+                (text(m.get("ign")), counts)
+            })
+            .filter(|(n, _)| !n.is_empty())
+            .collect(),
+        _ => Vec::new(),
+    };
+    Daily { first: long(j.get("first")), days, members }
 }
 
 /// The server's who plays with whom over the whole guild (`me`: your name, lower case).

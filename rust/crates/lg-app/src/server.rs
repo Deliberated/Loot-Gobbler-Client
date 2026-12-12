@@ -61,6 +61,8 @@ pub struct User {
     pub last_login_at: Option<i64>,
     /// In the admins' user list: the app of the session used last, e.g. "Rust v0.0.1" ("" if not known).
     pub client: String,
+    /// In the admins' user list: their guild as their profile has it ("": in none); None: no profile synced yet.
+    pub guild: Option<String>,
 }
 
 impl User {
@@ -134,6 +136,7 @@ pub fn user_of(j: &Json) -> User {
         created_at: long(j.get("createdAt")),
         last_login_at: j.get("lastLoginAt").filter(|v| !matches!(v, Json::Null)).map(|v| long(Some(v))),
         client: text(j.get("client")),
+        guild: j.get("guild").map(|g| text(Some(g)).trim().to_string()),
     }
 }
 
@@ -399,6 +402,12 @@ pub struct Connection {
     pub together_version: u64,
     together_at: i64,
     together_from: String,
+    /// The Playbag's guild dungeons per day (every member's, counted by the server); when last asked, for which
+    /// server, account and day count.
+    pub guild_daily: Option<Result<crate::playbag::Daily, String>>,
+    pub daily_version: u64,
+    daily_at: i64,
+    daily_from: String,
     pub report_feedback: String,
     reports_from: String,
     reports_at: i64,
@@ -999,6 +1008,14 @@ impl Connection {
                         self.seasons_next_at = now_ms() + SEASONS_RETRY_MS;
                     }
                     "reports" => self.reports_at = now_ms() + REPORTS_EVERY_MS,
+                    "daily" => {
+                        self.guild_daily = Some(Err(if e.status() == 404 {
+                            "The server is too old for this; it needs an update.".into()
+                        } else {
+                            e.message()
+                        }));
+                        self.daily_version += 1;
+                    }
                     "together" => {
                         self.guild_together = Some(Err(if e.status() == 404 {
                             "The server is too old for this; it needs an update.".into()
@@ -1137,6 +1154,10 @@ impl Connection {
                 if matches!(&self.guild.caravan_raw, Some(c) if c.season.start != start) {
                     self.caravan_load();
                 }
+            }
+            "daily" => {
+                self.guild_daily = Some(Ok(crate::playbag::daily_of(&j)));
+                self.daily_version += 1;
             }
             "together" => {
                 let me = self.user.as_ref().map(|u| u.ign.to_lowercase()).unwrap_or_default();
@@ -1295,6 +1316,25 @@ impl Connection {
         self.together_from = key;
         self.together_at = now + REPORTS_EVERY_MS;
         self.call("GET", &format!("/guild/together?range=all&most={most}"), None, "together");
+    }
+
+    /// The guild's dungeons per day over the last `days`, counted in your time zone (`tz`: minutes east of UTC),
+    /// asked when shown: at once for another server, account or span, else every few minutes.
+    pub fn daily_load(&mut self, days: usize, tz: i32) {
+        if self.user.is_none() || self.state != State::Online {
+            return;
+        }
+        let key = format!("{}|{days}|{tz}", self.account_key());
+        let now = now_ms();
+        if key == self.daily_from && now < self.daily_at {
+            return;
+        }
+        if key != self.daily_from {
+            self.guild_daily = None;
+        }
+        self.daily_from = key;
+        self.daily_at = now + REPORTS_EVERY_MS;
+        self.call("GET", &format!("/guild/daily?days={days}&tz={tz}"), None, "daily");
     }
 
     /// Whether a player was reported, by any member.

@@ -155,6 +155,8 @@ pub enum ServerAsk {
     WithdrawReport(String),
     /// The Playbag's who plays with whom over the whole guild (at most this many named).
     TogetherLoad(usize),
+    /// The guild's dungeons per day: days, time zone (minutes east of UTC).
+    DailyLoad(usize, i32),
     ClearReports(String),
     /// The quest maps again.
     MapsLoad,
