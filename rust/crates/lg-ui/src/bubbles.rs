@@ -1,7 +1,7 @@
 //! A proportional area chart: each part a bubble as big (in area) as its value, packed around the biggest in the
 //! middle. The biggest stands out in the theme's gold, the rest in warm tones made from it (gold, orange, amber,
 //! bronze); each wears its picture, the bigger ones their value too. The pointer coming near swells a bubble, the
-//! more the nearer (fully over it); hovering one tells its name and value.
+//! more the nearer (fully at its edge, no more over it); hovering one tells its name and value.
 
 use crate::theme::Palette;
 use egui::{Color32, Pos2, Rect, Sense, TextureHandle, Ui, pos2, vec2};
@@ -160,7 +160,8 @@ pub fn bubbles(ui: &mut Ui, p: &Palette, id: &str, parts: &[Bubble], h: f32, tel
         let (c, r) = (home[k], radii[k] * scale);
         let near = hover.map_or(0.0, |q| {
             let d = q.distance(c) - r;
-            if d <= 0.0 { 1.0 } else { (1.0 - d / (r * NEAR_R + NEAR_PX)).clamp(0.0, 1.0).powi(2) * 0.6 }
+            // grows only while coming closer: full at its edge, no more once over it
+            (1.0 - d.max(0.0) / (r * NEAR_R + NEAR_PX)).clamp(0.0, 1.0).powi(2)
         });
         let t = ui.ctx().animate_value_with_time(egui::Id::unique("bubble").with((id, i)), near, EASE_S);
         swell[k] = t;
