@@ -345,7 +345,7 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
                 soft(
                     ui,
                     p,
-                    "How you levelled up to 20, then your way along your fame: which stat pots you drank and the ones you got in trades.",
+                    "How you levelled up to 20, then your way along your fame: which stat pots you drank, and the dungeons and players you got them from.",
                 );
                 ui.add_space(10.0);
                 crate::levelling::section(ui, p, app, props, icons);

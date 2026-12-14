@@ -30,9 +30,26 @@ fn thousands(n: i64) -> String {
 
 use lg_app::levelling::per_pot;
 
+/// How long a dead character stays among the chips after its death.
+const DEAD_DAYS: i64 = 5;
+const DAY_MS: i64 = 86_400_000;
+
 pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Properties, icons: &mut crate::icons::Icons) {
     let data = app.world.data();
-    let mut chars: Vec<&lg_app::characters::Char> = app.characters.all().filter(|c| c.level > 0).collect();
+    // only the characters the Gobbler tracked here; a dead one for 5 days after its death, or while it is focused
+    let now = crate::window::now_ms();
+    let focused = crate::focus::focused_char(app, props).map(|c| c.char_id);
+    let mut chars: Vec<&lg_app::characters::Char> = app
+        .characters
+        .all()
+        .filter(|c| c.level > 0)
+        .filter(|c| {
+            let marks = app.levelling.of(c.char_id).next().is_some();
+            let tracked = marks || app.levelling.played_of(c.char_id) > 0;
+            let died = c.alive_at.max(c.last_played);
+            tracked && (c.alive || now - died <= DEAD_DAYS * DAY_MS || (marks && focused == Some(c.char_id)))
+        })
+        .collect();
     // the living ones by when last played (the latest first), the dead ones by fame
     chars.sort_by_key(|c| std::cmp::Reverse(if c.alive { (1, c.last_played) } else { (0, c.fame) }));
     if chars.is_empty() {
