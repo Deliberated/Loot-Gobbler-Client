@@ -2499,13 +2499,14 @@ fn under_road(p: &egui::Painter, r: Rect, dist: f32, night: f32) {
     let lit = |n: Color32, d: Color32| crate::scenery::mix(d, n, night);
     // the kerb
     p.rect_filled(Rect::from_min_size(r.min, vec2(r.width(), 5.0)), 0.0, lit(rgb(0x6B4E2E), rgb(0x9A7A50)));
-    // the pavement: cobbles in staggered rows
+    // the pavement: cobbles in staggered rows, nearer than the road so as fast as the bushes over it (slower, it
+    // looked to be going forwards next to them)
     let pave = Rect::from_min_size(r.min + vec2(0.0, 5.0), vec2(r.width(), 22.0));
     p.rect_filled(pave, 0.0, lit(rgb(0x3A2A1C), rgb(0x6E5A44)));
     let stone = lit(rgb(0x55402B), rgb(0x8C7458));
     for row in 0..2 {
         let y = pave.top() + 2.0 + row as f32 * 10.0;
-        let mut x = r.left() - 24.0 + (dist + row as f32 * 12.0).rem_euclid(24.0);
+        let mut x = r.left() - 24.0 + (dist * 1.25 + row as f32 * 12.0).rem_euclid(24.0);
         while x < r.right() {
             p.rect_filled(Rect::from_min_size(pos2(x, y), vec2(20.0, 8.0)), 1.0, stone);
             x += 24.0;
