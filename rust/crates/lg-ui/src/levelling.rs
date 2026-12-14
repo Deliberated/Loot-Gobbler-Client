@@ -253,7 +253,7 @@ fn progress(
     let small = text(14.0);
     let f = text(16.0);
     let w = ui.available_width();
-    let (r, resp) = ui.allocate_exact_size(vec2(w, 150.0), Sense::click_and_drag());
+    let (r, resp) = ui.allocate_exact_size(vec2(w, 170.0), Sense::click_and_drag());
     let painter = ui.painter().clone();
     let (left, right) = (r.left() + 60.0, r.right() - 200.0);
     let bar_y = r.top() + 92.0;
@@ -338,9 +338,13 @@ fn progress(
         }
     }
     // groups that would run into the next merged into it (their counts added up), until all fit where they were drunk
-    let width = |g: &Vec<Drunk>| -> f32 {
-        g.iter().map(|d| 18.0 + 1.0 + painter.layout_no_wrap(format!("×{}", d.n), small.clone(), p.ink_soft).size().x + 4.0).sum()
+    // a group as a grid: up to 3 pots one under the other, as many columns as it takes, each as wide as its widest
+    const ROWS: usize = 3;
+    let entry = |d: &Drunk| 18.0 + 1.0 + painter.layout_no_wrap(format!("×{}", d.n), small.clone(), p.ink_soft).size().x + 4.0;
+    let columns = |g: &Vec<Drunk>| -> Vec<f32> {
+        g.chunks(ROWS).map(|c| c.iter().map(entry).fold(0.0, f32::max)).collect()
     };
+    let width = |g: &Vec<Drunk>| -> f32 { columns(g).iter().sum() };
     loop {
         let hit = groups.windows(2).position(|w| w[1].0 - 9.0 < w[0].0 - 9.0 + width(&w[0].1) + 4.0);
         let Some(i) = hit else { break };
@@ -358,11 +362,18 @@ fn progress(
     }
     let mut end = f32::NEG_INFINITY;
     for (k, (x, group)) in groups.iter().enumerate() {
-        let mut cx = (x - 9.0).max(end + 8.0);
+        let cols = columns(group);
+        // not past the room right of the bar
+        let start = (x - 9.0).max(end + 8.0).min(r.right() - 8.0 - cols.iter().sum::<f32>());
+        let mut cx = start;
         for (j, d) in group.iter().enumerate() {
+            let (col, row) = (j / ROWS, j % ROWS);
+            if row == 0 && col > 0 {
+                cx += cols[col - 1];
+            }
             let label = format!("×{}", d.n);
             let lw = painter.layout_no_wrap(label.clone(), small.clone(), p.ink_soft).size().x;
-            let ir = Rect::from_min_size(pos2(cx, bar_y + 13.0), vec2(18.0, 18.0));
+            let ir = Rect::from_min_size(pos2(cx, bar_y + 13.0 + row as f32 * 20.0), vec2(18.0, 18.0));
             let tint = if d.past { Color32::WHITE } else { Color32::from_white_alpha(90) };
             if let Some(t) = lg_app::levelling::pot_item(data, d.stat, d.greater).and_then(|id| icons.object(ui.ctx(), data, id, 18)) {
                 painter.image(t.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
@@ -370,9 +381,8 @@ fn progress(
             crate::jtext::draw(&painter, pos2(ir.right() + 1.0, ir.center().y), Align2::LEFT_CENTER, &label, &small, p.ink_soft);
             let hit = Rect::from_min_max(ir.min, pos2(ir.right() + 1.0 + lw, ir.max.y));
             widgets::quick_tip(ui, hit, ("levelling-pot", k, j), &d.tips.join("\n\n"));
-            cx = hit.right() + 4.0;
         }
-        end = cx - 4.0;
+        end = start + cols.iter().sum::<f32>() - 4.0;
     }
     // where pots were got, above the bar: the dungeon (its portal) or the player traded with, then the pots got there
     let mut got: Vec<(i64, i64, bool, &str, Vec<(usize, i32, i32)>)> = Vec::new();
