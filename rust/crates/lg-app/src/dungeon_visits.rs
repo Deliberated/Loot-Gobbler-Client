@@ -118,11 +118,27 @@ pub struct Visit {
 }
 
 impl Visit {
-    /// The character that made it: of its class, the one whose fame readings (taken at least every 5 minutes
-    /// while played) come nearest its start, within 20 minutes; None if no character's do.
+    /// The character that made it: of its class, the one with the most fame readings (taken at least every 5
+    /// minutes while played) during it, as only one character is played at a time; else the one whose readings come
+    /// nearest its start, within 20 minutes (one wearing the visit's look before another as near); None if no
+    /// character's do. (A reading just before the start can be the character played before a switch.)
     pub fn character(&self, chars: &Characters) -> Option<i32> {
         const NEAR_MS: i64 = 20 * 60_000;
         let class = self.look.as_ref().map(|l| l.class_type);
+        let end = self.start + self.duration_ms;
+        let during = chars
+            .all()
+            .filter(|c| class.is_none_or(|k| k == c.class_type))
+            .map(|c| {
+                let (a, b) = (c.samples.partition_point(|s| s.t < self.start), c.samples.partition_point(|s| s.t <= end));
+                (b.saturating_sub(a), c.char_id)
+            })
+            .filter(|(n, _)| *n > 0)
+            .max();
+        if let Some((_, id)) = during {
+            return Some(id);
+        }
+        let worn = |c: &crate::characters::Char| self.look.as_ref().is_some_and(|l| l.skin == c.skin && l.skin > 0);
         let mut best: Option<(i64, i32)> = None;
         for c in chars.all() {
             if class.is_some_and(|k| k != c.class_type) {
@@ -132,6 +148,8 @@ impl Visit {
             let i = c.samples.partition_point(|s| s.t < self.start);
             let near =
                 [i.checked_sub(1), Some(i)].into_iter().flatten().filter_map(|j| c.samples.get(j)).map(|s| (s.t - self.start).abs()).min();
+            // the look worn counts as a minute nearer
+            let near = near.map(|d| if worn(c) { (d - 60_000).max(0) } else { d });
             if let Some(d) = near
                 && d <= NEAR_MS
                 && best.is_none_or(|(b, _)| d < b)
@@ -953,6 +971,13 @@ mod remove_tests {
         // nobody played then
         v.start = 50_000_000;
         assert_eq!(v.character(&chars), None);
+        // a switch just before it: the one read during it made it, not the one read nearest its start
+        chars.chars.insert(4, ch(4, 768, &[59_990_000]));
+        chars.chars.insert(5, ch(5, 768, &[60_030_000, 60_040_000, 60_100_000]));
+        chars.order = vec![1, 2, 3, 4, 5];
+        v.start = 60_000_000;
+        v.duration_ms = 200_000;
+        assert_eq!(v.character(&chars), Some(5));
     }
 
     #[test]
