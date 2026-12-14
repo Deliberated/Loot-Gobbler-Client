@@ -407,13 +407,11 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
                 .unwrap_or(list[list.len() - 1]);
             if list.len() > 1 {
                 // the mist when any of it was equipped, then up to two more behind, greyed
-                if list.iter().any(|&di| b.drops[di].worn.is_some()) {
+                if list.iter().any(|&di| b.drops[di].kept()) {
                     widgets::golden_mist(&painter, ir.center() - vec2(2.0, 2.0), ICON * 0.6);
                 }
                 for (n, &di) in list.iter().filter(|&&di| di != front).take(2).enumerate().collect::<Vec<_>>().into_iter().rev() {
                     let br = ir.translate(-vec2(3.0, 3.0) * (n + 1) as f32);
-                    painter.rect_filled(br.expand(1.0), 4.0, p.header);
-                    painter.rect_stroke(br.expand(1.0), 4.0, Stroke::new(1.0, p.line), egui::StrokeKind::Outside);
                     if let Some(t) = icons.object(ui.ctx(), data, b.drops[di].item, ICON as u32) {
                         painter.image(t.id(), br.shrink(1.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::from_gray(120));
                     }
@@ -495,7 +493,6 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
                         Stroke::new(1.5, p.gold.gamma_multiply(0.5)),
                     ));
                 }
-                painter.rect_filled(pr.expand(1.0), 4.0, p.header);
                 if let Some(t) = icons.object(ui.ctx(), data, item, ICON as u32) {
                     let tint = if dungeon.is_some() { Color32::WHITE } else { Color32::from_white_alpha(150) };
                     painter.image(t.id(), pr.shrink(1.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
@@ -528,8 +525,7 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
                 at_x += SIGN;
             }
             let ir = Rect::from_min_size(pos2(at_x, y - ICON / 2.0), vec2(ICON, ICON));
-            painter.rect_filled(ir.expand(1.0), 4.0, Color32::from_rgb(0x4A, 0x3A, 0x18));
-            painter.rect_stroke(ir.expand(1.0), 4.0, Stroke::new(2.0, p.gold), egui::StrokeKind::Outside);
+            widgets::golden_mist(&painter, ir.center(), ICON * 0.6);
             // one of several: the first, faded, with a question mark
             let shown = if c.made > 0 { c.made } else { c.options.first().copied().unwrap_or(0) };
             if let Some(t) = icons.object(ui.ctx(), data, shown, ICON as u32) {
@@ -583,8 +579,8 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
     }
 }
 
-/// One drop's picture: the golden mist behind it when equipped, its frame (gold when kept), the item, where it was
-/// kept in the corner, and the flag when it ended the branch.
+/// One drop's picture: the golden mist behind it when kept, the item, where it was kept in the
+/// corner, and the flag when it ended the branch.
 #[allow(clippy::too_many_arguments)]
 fn draw_drop(
     ui: &Ui,
@@ -598,15 +594,9 @@ fn draw_drop(
     mist: bool,
 ) {
     let kept = d.kept();
-    if mist && d.worn.is_some() {
+    // kept: the golden mist behind it (no box, no tile behind any)
+    if kept && mist {
         widgets::golden_mist(painter, ir.center(), ir.width() * 0.6);
-    }
-    // equipped: the mist alone; else a tile, gold framed when kept
-    if d.worn.is_none() {
-        painter.rect_filled(ir.expand(1.0), 4.0, if kept { Color32::from_rgb(0x4A, 0x3A, 0x18) } else { p.header });
-        if kept {
-            painter.rect_stroke(ir.expand(1.0), 4.0, Stroke::new(2.0, p.gold), egui::StrokeKind::Outside);
-        }
     }
     if let Some(t) = icons.object(ui.ctx(), app.world.data(), d.item, ir.width() as u32) {
         painter.image(t.id(), ir.shrink(1.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
@@ -834,11 +824,10 @@ fn legend(ui: &mut Ui, p: &Palette) {
             ui.painter().line_segment([pos2(r.left(), r.center().y), pos2(r.left() + 16.0, r.center().y)], Stroke::new(3.0, c));
             crate::jtext::draw(ui.painter(), pos2(r.left() + 22.0, r.center().y), Align2::LEFT_CENTER, t, &f, c);
         }
-        let t = "kept: corner shows who equipped it or the vault chest it went to; F forged (lines lead to what it made)";
+        let t = "kept (golden mist): the corner shows who equipped it or the vault chest it went to; F forged";
         let tw = ui.painter().layout_no_wrap(t.into(), f.clone(), p.ink_soft).size().x;
         let (r, _) = ui.allocate_exact_size(vec2(tw + 28.0, 20.0), Sense::hover());
-        let b = Rect::from_center_size(pos2(r.left() + 8.0, r.center().y), vec2(14.0, 14.0));
-        ui.painter().rect_stroke(b, 3.0, Stroke::new(2.0, p.gold), egui::StrokeKind::Outside);
+        widgets::golden_mist(ui.painter(), pos2(r.left() + 8.0, r.center().y), 6.0);
         crate::jtext::draw(ui.painter(), pos2(r.left() + 24.0, r.center().y), Align2::LEFT_CENTER, t, &f, p.ink_soft);
     });
 }
