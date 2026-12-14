@@ -959,12 +959,6 @@ impl TourStep {
     }
 
     /// Goes on when `w` happened, not on the click.
-    /// Its parts scroll into sight from their top (a tall part, its start shown first).
-    fn top_first(mut self) -> Self {
-        self.merged = true;
-        self
-    }
-
     fn waits(mut self, w: Wait) -> Self {
         self.wait = Some(w);
         self
@@ -1380,55 +1374,6 @@ Click a player: they join your focus row, and Battles shows only your dungeons w
                 Vec::new(),
             ),
             step("That's it for now", "Happy hunting, and keep the realm clean!", None, Vec::new(), Vec::new()),
-        ],
-    }, Tour {
-        id: "v0.2.5",
-        steps: vec![
-            step(
-                "Your player from the viewpoint of...",
-                "The Playbag looks at you from one viewpoint at a time. Pick one on the pill, or drag its gold along. Dungeons played now lives in Most played.
-
-Click Farming loot.",
-                Some("Profile:playbag"),
-                vec!["playbag.viewpoints"],
-                vec!["playbag.viewpoint.farming"],
-            ),
-            step(
-                "Loot road",
-                "Which dungeons you ran, and the loot from them you still keep. Your runs go from left to right, one dot each.
-
-Every dungeon that gave you something you kept gets its own line: its portal and how many times you ran it. A dungeon you entered from another one sits under it.",
-                None,
-                vec!["lootroad.road"],
-                Vec::new(),
-            )
-            .shown()
-            .top_first(),
-            step(
-                "What you kept",
-                "Loot you still have glows gold. The small picture in its corner says where it went: the character wearing it, or the vault chest it is in. A flag marks the drop that made you stop farming a dungeon.
-
-Drops close together stack up under a number: hover it to fold the stack open.
-
-From now on, the Gobbler also records every use of the forge. When it knows for sure what went in, forged loot shows as ingredients = result.",
-                None,
-                vec!["lootroad.road"],
-                Vec::new(),
-            )
-            .shown()
-            .top_first(),
-            step(
-                "Your characters",
-                "All characters puts every road together. Click a character to see only theirs: the ones that ran the most come first, and the ones that died wear a halo.
-
-Your focus counts here too: a character, a period or a player you ran with narrows the road down.",
-                None,
-                vec!["lootroad.chips"],
-                Vec::new(),
-            )
-            .shown()
-            .top_first(),
-            step("That's it for now", "Happy farming!", None, Vec::new(), Vec::new()),
         ],
     }]
 }
