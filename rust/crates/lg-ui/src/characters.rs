@@ -34,6 +34,9 @@ pub struct CharactersView {
     /// The characters added to the focus row with their eye, and the one in focus (from the settings, each frame).
     focus_chars: Vec<i32>,
     focus_on: Option<i32>,
+    /// The focus when last shown: a new one in focus is selected (a character picked afterwards stays until the
+    /// focus changes again).
+    focus_seen: Option<Option<i32>>,
     /// A class to show on the Classes page's right (Java `ClassesView.open`).
     pub open_class: Option<i32>,
     pub range: usize,
@@ -81,6 +84,7 @@ impl Default for CharactersView {
         CharactersView {
             focus_chars: Vec::new(),
             focus_on: None,
+            focus_seen: None,
             page: 0,
             open_class: None,
             range: 1,
@@ -188,6 +192,14 @@ impl CharactersView {
         self.ensure_textures(ui.ctx());
         self.focus_chars = crate::focus::chars(c.props);
         self.focus_on = crate::focus::focused_char(c.app, c.props).map(|ch| ch.char_id);
+        if self.focus_seen != Some(self.focus_on) {
+            if let Some(id) = self.focus_on {
+                // the one in focus is alive: among the living
+                self.selected = id;
+                self.graveyard = false;
+            }
+            self.focus_seen = Some(self.focus_on);
+        }
         // a pick for the fame bonuses: over once a character is focused (back to them) or the tab was left
         let pass = ui.ctx().cumulative_pass_nr();
         if let Some(h) = &mut self.pick {

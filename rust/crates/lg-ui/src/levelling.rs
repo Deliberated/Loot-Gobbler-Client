@@ -1,6 +1,6 @@
-//! The Playbag's "Levelling and 8/8" viewpoint: one character's way along its fame, with where it reached level 20,
-//! the stat pots it drank (the one maxing a stat in gold mist, the last one of 8/8 flagged) and the pots it got in
-//! trades.
+//! The Playbag's "Levelling and 8/8" viewpoint: one character's way as a bar with a slider (its level-ups while below
+//! 20; from 20 on, along its fame, the stat pots it drank and the ones it got in trades), and below it the 8 stats'
+//! pots drunk up to the slider.
 
 use crate::theme::Palette;
 use crate::widgets::{self, text};
@@ -15,7 +15,6 @@ const ALL_KEY: &str = "levellingAll";
 /// The chips shown before "+N more".
 const CHIPS: usize = 12;
 const ICON: f32 = 26.0;
-const ROAD_H: f32 = 300.0;
 
 fn thousands(n: i64) -> String {
     let s = n.abs().to_string();
@@ -42,7 +41,22 @@ pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::
         widgets::muted(ui, "Play a character to see it here.");
         return;
     }
-    let picked = props.get(CHAR_KEY).and_then(|v| v.parse::<i32>().ok());
+    // a new character in focus is picked: while the pick saved is still the one from before it came into focus (another
+    // picked afterwards stays until the focus changes again)
+    let focus = crate::focus::focused_char(app, props).map(|c| c.char_id);
+    let seen_id = egui::Id::unique("levelling-focus-seen");
+    let saved = props.get(CHAR_KEY).and_then(|v| v.parse::<i32>().ok());
+    let (seen, stale): (Option<i32>, Option<i32>) = ui.data(|d| d.get_temp(seen_id)).unwrap_or((None, None));
+    let stale = if ui.data(|d| d.get_temp::<(Option<i32>, Option<i32>)>(seen_id)).is_none() || seen != focus {
+        ui.data_mut(|d| d.insert_temp(seen_id, (focus, saved)));
+        if let Some(id) = focus {
+            crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(CHAR_KEY.into(), id.to_string()));
+        }
+        saved
+    } else {
+        stale
+    };
+    let picked = if focus.is_some() && saved == stale { focus } else { saved };
     let on = picked
         .filter(|id| chars.iter().any(|c| c.char_id == *id))
         .or(Some(app.characters.current_char_id).filter(|id| chars.iter().any(|c| c.char_id == *id)))
@@ -51,14 +65,21 @@ pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::
     let f = text(19.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-        let shown: Vec<_> = chars.iter().enumerate().filter(|(i, c)| all || *i < CHIPS || c.char_id == on).map(|(_, c)| *c).collect();
+        // the living characters, then the dead ones, a line between
+        let ordered: Vec<_> = chars.iter().copied().filter(|c| c.alive).chain(chars.iter().copied().filter(|c| !c.alive)).collect();
+        let shown: Vec<_> = ordered.iter().enumerate().filter(|(i, c)| all || *i < CHIPS || c.char_id == on).map(|(_, c)| *c).collect();
         let more = chars.len() - shown.len();
+        let mut living: Option<bool> = None;
         for c in shown {
+            if living.is_some_and(|l| l != c.alive) {
+                crate::loot_road::separator(ui, p);
+            }
+            living = Some(c.alive);
             if crate::loot_road::char_chip(ui, p, icons, data, Some(c), &format!("{} fame", thousands(c.fame)), c.char_id == on, &f) {
                 crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(CHAR_KEY.into(), c.char_id.to_string()));
             }
         }
-        if more > 0 || all {
+        if chars.len() > CHIPS && (more > 0 || all) {
             let label = if all { "Fewer".to_string() } else { format!("+{more} more") };
             if crate::loot_road::chip(ui, p, &label, &f) {
                 crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(ALL_KEY.into(), (!all).to_string()));
@@ -67,13 +88,9 @@ pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::
     });
     let Some(c) = app.characters.get(on) else { return };
     ui.add_space(14.0);
-    level_road(ui, p, app, c);
-    ui.add_space(14.0);
-    stats_row(ui, p, app, icons, c);
-    ui.add_space(10.0);
-    road(ui, p, app, icons, c);
-    ui.add_space(6.0);
-    legend(ui, p);
+    let at = progress(ui, p, app, icons, c);
+    ui.add_space(16.0);
+    stat_bars(ui, p, app, icons, c, at);
 }
 
 /// "1h 05m", "12 min", "40 s".
@@ -86,295 +103,242 @@ fn duration(ms: i64) -> String {
     }
 }
 
-/// The way from level 1 to 20 along the time played: a stop at each level reached, the gaps as long as the play
-/// between them (each stop given room for its number).
-fn level_road(ui: &mut Ui, p: &Palette, app: &App, c: &lg_app::characters::Char) {
-    let levels: Vec<&lg_app::levelling::Mark> =
-        app.levelling.of(c.char_id).filter(|m| matches!(m.kind, Kind::Level(l) if l <= 20)).collect();
-    let f = text(16.0);
-    let small = text(14.0);
-    let w = ui.available_width();
-    let (r, _) = ui.allocate_exact_size(vec2(w, 84.0), Sense::hover());
-    let painter = ui.painter();
-    crate::jtext::draw(painter, pos2(r.left(), r.top() + 10.0), Align2::LEFT_CENTER, "Levelling up", &f, p.ink);
-    if levels.is_empty() {
-        let why = if c.level >= 20 {
-            "Level 20 was reached before the Gobbler wrote level-ups down: a new character shows each level here."
+/// The way the bar goes along: below level 20 the time played, from 20 on the fame.
+struct Axis {
+    by_fame: bool,
+    from: i64,
+    to: i64,
+    /// The play: to tell the time played up to a moment (the breaks left out).
+    sessions: Vec<lg_app::characters::Session>,
+}
+
+impl Axis {
+    fn of(c: &lg_app::characters::Char, marks: &[&lg_app::levelling::Mark]) -> Axis {
+        let sessions = lg_app::characters::Characters::sessions(c, 0);
+        if c.level >= 20 {
+            let from = marks.iter().find(|m| matches!(m.kind, Kind::Level(l) if l >= 20)).map_or(0, |m| m.fame);
+            let to = marks.iter().map(|m| m.fame).chain([c.fame]).max().unwrap_or(0);
+            Axis { by_fame: true, from, to, sessions }
         } else {
-            "The Gobbler writes each level-up down from now on, while you play this character."
-        };
-        crate::jtext::draw(painter, pos2(r.left(), r.top() + 46.0), Align2::LEFT_CENTER, why, &small, p.ink_muted);
-        return;
-    }
-    // the time played up to a moment (the breaks between plays left out)
-    let sessions = lg_app::characters::Characters::sessions(c, 0);
-    let played = |t: i64| -> i64 { sessions.iter().map(|s| (t.min(s.end) - s.start).max(0)).sum() };
-    // level 1: the character's first reading, if before the first level-up recorded
-    let first_at = c.samples.first().map(|s| s.t).filter(|t| *t < levels[0].at);
-    let mut stops: Vec<(i32, i64, i64)> = Vec::new(); // level, time played, fame
-    if let (Some(t), Kind::Level(l)) = (first_at, levels[0].kind)
-        && l == 2
-    {
-        stops.push((1, played(t), 0));
-    }
-    for m in &levels {
-        if let Kind::Level(l) = m.kind {
-            stops.push((l, played(m.at), m.fame));
+            let mut a = Axis { by_fame: false, from: 0, to: 0, sessions };
+            a.to = a.played(i64::MAX);
+            a
         }
     }
-    let (left, right) = (r.left() + 30.0, r.right() - 280.0);
-    let line_y = r.top() + 46.0;
-    let t0 = stops[0].1;
-    let span = (stops.last().map_or(0, |s| s.1) - t0).max(1) as f32;
-    // by time played, each stop at least this far from the one before, then the whole fitted in
-    const GAP: f32 = 30.0;
-    let mut xs: Vec<f32> = Vec::new();
-    for s in &stops {
-        let x = (s.1 - t0) as f32 / span * (right - left);
-        xs.push(xs.last().map_or(x, |&prev| x.max(prev + GAP)));
-    }
-    let wide = xs.last().copied().unwrap_or(0.0).max(1.0);
-    let xs: Vec<f32> = xs.iter().map(|x| left + x / wide.max(right - left) * (right - left)).collect();
-    let end = *xs.last().unwrap_or(&left);
-    painter.line_segment([pos2(left, line_y), pos2(end, line_y)], Stroke::new(3.0, p.gold.gamma_multiply(0.7)));
-    let reached = stops.last().map_or(0, |s| s.0);
-    for (k, (&(l, t, fame), &x)) in stops.iter().zip(xs.iter()).enumerate() {
-        let twenty = l >= 20;
-        let rad = if twenty { 13.0 } else { 10.0 };
-        painter.circle(pos2(x, line_y), rad, if twenty { p.gold } else { p.header }, Stroke::new(1.5, p.gold));
-        crate::jtext::draw(
-            painter,
-            pos2(x, line_y),
-            Align2::CENTER_CENTER,
-            &l.to_string(),
-            &small,
-            if twenty { p.on_accent } else { p.gold },
-        );
-        let tip = format!("Level {l} after {} played, at {} fame", duration(t - t0), thousands(fame));
-        widgets::quick_tip(ui, Rect::from_center_size(pos2(x, line_y), vec2(rad * 2.0, rad * 2.0)), ("level-stop", k), &tip);
-    }
-    let total = stops.last().map_or(0, |s| s.1) - t0;
-    let said = if reached >= 20 {
-        format!("level 20 in {} played", duration(total))
-    } else {
-        format!("level {reached} so far, {} played", duration(total))
-    };
-    crate::jtext::draw(painter, pos2(end + 20.0, line_y), Align2::LEFT_CENTER, &said, &f, p.gold);
-}
 
-/// The 8 stats as they are now: maxed in gold, else how many pots are left.
-fn stats_row(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c: &lg_app::characters::Char) {
-    let data = app.world.data();
-    let Some(max) = data.class(c.class_type).map(|k| k.max_stats) else { return };
-    let base = c.base_stats.clone().unwrap_or_default();
-    let w = ui.available_width();
-    let cell = (w / 8.0).floor();
-    let (r, _) = ui.allocate_exact_size(vec2(w, 54.0), Sense::hover());
-    let painter = ui.painter();
-    let f = text(16.0);
-    let small = text(14.0);
-    for s in 0..8 {
-        let cr = Rect::from_min_size(pos2(r.left() + s as f32 * cell, r.top()), vec2(cell - 8.0, 54.0));
-        let now = base.get(s).copied();
-        let maxed = now.is_some_and(|n| n >= max[s]);
-        painter.rect_filled(cr, 10.0, if maxed { p.gold.gamma_multiply(0.18) } else { p.header });
-        painter.rect_stroke(cr, 10.0, Stroke::new(1.0, if maxed { p.gold } else { p.line }), egui::StrokeKind::Inside);
-        let ir = Rect::from_center_size(pos2(cr.left() + 8.0 + ICON / 2.0, cr.center().y), vec2(ICON, ICON));
-        if let Some(t) = lg_app::levelling::pot_item(data, s, false).and_then(|id| icons.object(ui.ctx(), data, id, ICON as u32)) {
-            painter.image(t.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-        }
-        let x = ir.right() + 8.0;
-        crate::jtext::draw(painter, pos2(x, cr.center().y - 9.0), Align2::LEFT_CENTER, STATS[s], &f, if maxed { p.gold } else { p.ink });
-        let under = match now {
-            None => "not seen yet".to_string(),
-            Some(_) if maxed => "maxed".to_string(),
-            Some(n) => {
-                let left = (max[s] - n + per_pot(s) - 1) / per_pot(s);
-                format!("{left} {} to go", if left == 1 { "pot" } else { "pots" })
-            }
-        };
-        crate::jtext::draw(painter, pos2(x, cr.center().y + 10.0), Align2::LEFT_CENTER, &under, &small, p.ink_muted);
-        if let Some(n) = now {
-            widgets::quick_tip(ui, cr, ("levelling-stat", s), &format!("{}: {n} of {}", STATS[s], max[s]));
-        }
+    fn played(&self, t: i64) -> i64 {
+        self.sessions.iter().map(|s| (t.min(s.end) - s.start).max(0)).sum()
+    }
+
+    /// Where a mark is along it.
+    fn value(&self, m: &lg_app::levelling::Mark) -> i64 {
+        if self.by_fame { m.fame } else { self.played(m.at) }
+    }
+
+    /// 0 at the start, 1 at now.
+    fn share(&self, v: i64) -> f32 {
+        ((v - self.from) as f32 / (self.to - self.from).max(1) as f32).clamp(0.0, 1.0)
+    }
+
+    fn say(&self, v: i64) -> String {
+        if self.by_fame { format!("{} fame", thousands(v)) } else { format!("{} played", duration(v - self.from)) }
     }
 }
 
-/// The character's fame as a road from 0 to now: level 20 on it, the pots drunk above it and the pots traded below.
-fn road(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c: &lg_app::characters::Char) {
+/// The character's bar: its level-ups (below 20) or, from 20 on, the pots drunk above it and the ones got in trades
+/// below it; a slider along it (at now unless moved). The point it stands at along the bar, for the stats below.
+fn progress(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c: &lg_app::characters::Char) -> i64 {
     let data = app.world.data();
-    let max = data.class(c.class_type).map(|k| k.max_stats);
     let marks: Vec<&lg_app::levelling::Mark> = app.levelling.of(c.char_id).collect();
-    let end = marks.iter().map(|m| m.fame).chain([c.fame]).max().unwrap_or(0).max(1);
-    let w = ui.available_width();
-    let (r, _) = ui.allocate_exact_size(vec2(w, ROAD_H), Sense::hover());
-    let painter = ui.painter();
-    let (left, right) = (r.left() + 30.0, r.right() - 170.0);
-    let line_y = r.top() + 130.0;
-    let x_of = |fame: i64| left + (right - left) * (fame.clamp(0, end) as f32 / end as f32);
+    let axis = Axis::of(c, &marks);
     let small = text(14.0);
     let f = text(16.0);
-    // the road and its fame
-    painter.line_segment([pos2(left, line_y), pos2(right, line_y)], Stroke::new(3.0, p.gold));
-    painter.circle_filled(pos2(left, line_y), 5.0, p.gold);
-    painter.circle_stroke(pos2(right, line_y), 6.0, Stroke::new(2.0, p.gold));
-    crate::jtext::draw(painter, pos2(right + 14.0, line_y), Align2::LEFT_CENTER, &format!("{} fame", thousands(c.fame)), &f, p.gold);
-    if marks.is_empty() {
-        crate::jtext::draw(
-            painter,
-            pos2((left + right) / 2.0, line_y - 50.0),
-            Align2::CENTER_CENTER,
-            "Nothing recorded yet: the Gobbler writes down levels and pots from now on, while you play this character.",
-            &f,
-            p.ink_muted,
-        );
-        return;
+    let w = ui.available_width();
+    let (r, resp) = ui.allocate_exact_size(vec2(w, 150.0), Sense::click_and_drag());
+    let painter = ui.painter().clone();
+    let (left, right) = (r.left() + 60.0, r.right() - 200.0);
+    let bar_y = r.top() + 92.0;
+    let x_of = |share: f32| left + (right - left) * share;
+    // the slider: where it was left (a share of the bar), at now when never moved
+    let sid = egui::Id::unique("levelling-slider").with(c.char_id);
+    let mut share: f32 = ui.data(|d| d.get_temp(sid)).unwrap_or(1.0);
+    if (resp.dragged() || resp.clicked())
+        && let Some(q) = resp.interact_pointer_pos()
+    {
+        share = ((q.x - left) / (right - left)).clamp(0.0, 1.0);
+        ui.data_mut(|d| d.insert_temp(sid, share));
     }
-    // level 20: a gold post on the road
-    if let Some(m) = marks.iter().find(|m| matches!(m.kind, Kind::Level(l) if l >= 20)) {
-        let x = x_of(m.fame);
-        painter.line_segment([pos2(x, line_y - 14.0), pos2(x, line_y + 14.0)], Stroke::new(3.0, p.gold));
-        let lr = Rect::from_center_size(pos2(x, line_y + 30.0), vec2(74.0, 22.0));
-        painter.rect_filled(lr, 11.0, p.gold);
-        crate::jtext::draw(painter, lr.center(), Align2::CENTER_CENTER, "Level 20", &small, p.on_accent);
+    if resp.double_clicked() {
+        share = 1.0;
+        ui.data_mut(|d| d.insert_temp(sid, share));
+    }
+    let at = axis.from + ((axis.to - axis.from) as f32 * share).round() as i64;
+    // the bar: its start (level 20 held there, or level 1), the part up to the slider gold
+    let start = pos2(left - 30.0, bar_y);
+    if axis.by_fame {
+        painter.circle(start, 16.0, p.gold, Stroke::NONE);
+        crate::jtext::draw(&painter, start, Align2::CENTER_CENTER, "20", &f, p.on_accent);
         widgets::quick_tip(
             ui,
-            lr.union(Rect::from_center_size(pos2(x, line_y), vec2(10.0, 28.0))),
+            Rect::from_center_size(start, vec2(32.0, 32.0)),
             ("levelling-20", c.char_id),
-            &format!("Level 20 at {} fame, {}", thousands(m.fame), app.zone.local_date_time(m.at)),
+            "Level 20: the pots start here",
         );
+    } else {
+        painter.circle(start, 12.0, p.header, Stroke::new(1.5, p.gold));
+        crate::jtext::draw(&painter, start, Align2::CENTER_CENTER, "1", &small, p.gold);
     }
-    // the pots drunk, above the road: piled up where they come close
-    let mut piles: Vec<(f32, Vec<&lg_app::levelling::Mark>)> = Vec::new();
-    for m in marks.iter().filter(|m| matches!(m.kind, Kind::Stat(..))) {
-        let x = x_of(m.fame);
-        match piles.last_mut() {
-            Some((px, v)) if x - *px < ICON + 2.0 => v.push(m),
-            _ => piles.push((x, vec![m])),
-        }
-    }
-    // the stats maxed so far, for the pot that made 8/8
-    let mut maxed = [false; 8];
-    if let Some(mx) = max {
-        // stats maxed before the first pot recorded count as maxed already
-        for (s, done) in maxed.iter_mut().enumerate() {
-            let first = marks.iter().find_map(|m| match m.kind {
-                Kind::Stat(st, from, ..) if st == s => Some(from),
-                _ => None,
-            });
-            *done = first.is_some_and(|f| f >= mx[s])
-                || (first.is_none() && c.base_stats.as_ref().and_then(|b| b.get(s)).is_some_and(|v| *v >= mx[s]));
-        }
-    }
-    const SHOWN: usize = 4;
-    for (k, (x, pile)) in piles.iter().enumerate() {
-        for (j, m) in pile.iter().enumerate() {
-            let Kind::Stat(s, from, to, greater) = m.kind else { continue };
-            let maxing = max.is_some_and(|mx| to >= mx[s] && from < mx[s]);
-            let eight = maxing && !maxed[s] && {
-                maxed[s] = true;
-                maxed.iter().all(|d| *d)
-            };
-            if j >= SHOWN {
-                continue;
+    let track = Rect::from_min_max(pos2(left, bar_y - 6.0), pos2(right, bar_y + 6.0));
+    painter.rect_filled(track, 6.0, p.header);
+    painter.rect_filled(Rect::from_min_max(track.min, pos2(x_of(share), track.max.y)), 6.0, p.gold.gamma_multiply(0.85));
+    painter.rect_stroke(track, 6.0, Stroke::new(1.0, p.line), egui::StrokeKind::Inside);
+    let now = if axis.by_fame { format!("{} fame", thousands(c.fame)) } else { format!("level {}", c.level) };
+    crate::jtext::draw(&painter, pos2(right + 16.0, bar_y), Align2::LEFT_CENTER, &now, &f, p.gold);
+    if axis.by_fame {
+        // the pots drunk above the bar, piled up where they come close
+        const PILE: usize = 3;
+        let mut piles: Vec<(f32, Vec<&lg_app::levelling::Mark>)> = Vec::new();
+        for m in marks.iter().filter(|m| matches!(m.kind, Kind::Stat(..))) {
+            let x = x_of(axis.share(axis.value(m)));
+            match piles.last_mut() {
+                Some((px, v)) if x - *px < ICON - 4.0 => v.push(m),
+                _ => piles.push((x, vec![m])),
             }
-            let cy = line_y - 22.0 - j as f32 * (ICON + 2.0);
-            let ir = Rect::from_center_size(pos2(*x, cy), vec2(ICON, ICON));
-            if maxing {
-                widgets::golden_mist(painter, ir.center(), ICON * 0.6);
+        }
+        for (k, (x, pile)) in piles.iter().enumerate() {
+            let past = axis.value(pile[0]) <= at;
+            for (j, m) in pile.iter().take(PILE).enumerate() {
+                let Kind::Stat(s, from, to, greater) = m.kind else { continue };
+                let ir = Rect::from_center_size(pos2(*x, bar_y - 22.0 - j as f32 * (ICON - 4.0)), vec2(ICON, ICON));
+                if let Some(t) =
+                    lg_app::levelling::pot_item(data, s, greater > 0).and_then(|id| icons.object(ui.ctx(), data, id, ICON as u32))
+                {
+                    let tint = if past { Color32::WHITE } else { Color32::from_white_alpha(90) };
+                    painter.image(t.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
+                }
+                let plain = ((to - from - greater * 2 * per_pot(s)).max(0) + per_pot(s) - 1) / per_pot(s);
+                let what = match (plain, greater) {
+                    (0, 1) => format!("Greater Potion of {}", STATS[s]),
+                    (1, 0) => format!("Potion of {}", STATS[s]),
+                    (n, 0) => format!("{n} pots of {}", STATS[s]),
+                    (0, g) => format!("{g} greater pots of {}", STATS[s]),
+                    (n, g) => format!("{} pots of {} ({g} greater)", n + g, STATS[s]),
+                };
+                let tip = format!("{what}: {from} to {to}\nat {} fame, {}", thousands(m.fame), app.zone.local_date_time(m.at));
+                widgets::quick_tip(ui, ir, ("levelling-pot", k, j), &tip);
             }
-            if let Some(t) = lg_app::levelling::pot_item(data, s, greater > 0).and_then(|id| icons.object(ui.ctx(), data, id, ICON as u32))
-            {
+            if pile.len() > PILE {
+                let y = bar_y - 22.0 - PILE as f32 * (ICON - 4.0);
+                crate::jtext::draw(&painter, pos2(*x, y + 4.0), Align2::CENTER_CENTER, &format!("+{}", pile.len() - PILE), &small, p.gold);
+            }
+        }
+        // the pots got in trades, small below the bar: each in the first of two rows with room for it and its count
+        let mut ends = [f32::NEG_INFINITY; 2];
+        for (k, m) in marks.iter().enumerate() {
+            let Kind::Traded(s, n, greater) = m.kind else { continue };
+            let x = x_of(axis.share(axis.value(m)));
+            let lw = painter.layout_no_wrap(format!("×{n}"), small.clone(), p.ink_soft).size().x;
+            let row = ends.iter().position(|e| x - 9.0 > *e + 3.0).unwrap_or_else(|| if ends[0] <= ends[1] { 0 } else { 1 });
+            ends[row] = x + 10.0 + lw;
+            let ir = Rect::from_center_size(pos2(x, bar_y + 22.0 + row as f32 * 20.0), vec2(18.0, 18.0));
+            if let Some(t) = lg_app::levelling::pot_item(data, s, greater == n).and_then(|id| icons.object(ui.ctx(), data, id, 18)) {
                 painter.image(t.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             }
-            if eight {
-                let fx = ir.right() - 1.0;
-                painter.line_segment([pos2(fx, ir.top() - 8.0), pos2(fx, ir.top() + 2.0)], Stroke::new(1.5, p.gold));
-                painter.add(egui::Shape::convex_polygon(
-                    vec![pos2(fx, ir.top() - 8.0), pos2(fx + 8.0, ir.top() - 5.5), pos2(fx, ir.top() - 3.0)],
-                    p.gold,
-                    Stroke::NONE,
-                ));
-                crate::jtext::draw(painter, pos2(fx + 10.0, ir.top() - 6.0), Align2::LEFT_CENTER, "8/8", &small, p.gold);
-            }
-            // a greater pot gives twice a pot's
-            let plain = ((to - from - greater * 2 * per_pot(s)).max(0) + per_pot(s) - 1) / per_pot(s);
-            let what = match (plain, greater) {
-                (0, 1) => format!("Greater Potion of {}", STATS[s]),
-                (1, 0) => format!("Potion of {}", STATS[s]),
-                (n, 0) => format!("{n} pots of {}", STATS[s]),
-                (0, g) => format!("{g} greater pots of {}", STATS[s]),
-                (n, g) => format!("{} pots of {} ({g} greater)", n + g, STATS[s]),
-            };
-            let tail = if eight {
-                ", and 8/8"
-            } else if maxing {
-                ", maxed"
-            } else {
-                ""
-            };
-            widgets::quick_tip(
-                ui,
-                ir,
-                ("levelling-pot", k, j),
-                &format!("{what}: {from} to {to}{tail}\nat {} fame, {}", thousands(m.fame), app.zone.local_date_time(m.at)),
-            );
-        }
-        if pile.len() > SHOWN {
-            let top = line_y - 22.0 - SHOWN as f32 * (ICON + 2.0);
-            crate::jtext::draw(painter, pos2(*x, top + 6.0), Align2::CENTER_CENTER, &format!("+{}", pile.len() - SHOWN), &small, p.gold);
-        }
-        if !pile.is_empty() {
-            painter.line_segment([pos2(*x, line_y - 8.0), pos2(*x, line_y - 3.0)], Stroke::new(1.0, p.gold.gamma_multiply(0.6)));
-        }
-    }
-    // the pots got in trades, below the road
-    // each in the first of three rows with room for it (its picture and count)
-    let mut ends = [f32::NEG_INFINITY; 3];
-    for (k, m) in marks.iter().enumerate() {
-        let Kind::Traded(s, n, greater) = m.kind else { continue };
-        let x = x_of(m.fame);
-        // all greater: the greater pot's picture; some: said beside it
-        let label = if greater > 0 && greater < n { format!("×{n} ({greater} greater)") } else { format!("×{n}") };
-        let lw = painter.layout_no_wrap(label.clone(), small.clone(), p.ink_soft).size().x;
-        let row = ends
-            .iter()
-            .position(|e| x - ICON / 2.0 > *e + 4.0)
-            .unwrap_or_else(|| ends.iter().enumerate().min_by(|a, b| a.1.total_cmp(b.1)).map_or(0, |(i, _)| i));
-        ends[row] = x + ICON / 2.0 + 3.0 + lw;
-        let cy = line_y + 66.0 + row as f32 * (ICON + 4.0);
-        let ir = Rect::from_center_size(pos2(x, cy), vec2(ICON, ICON));
-        painter.line_segment([pos2(x, line_y + 3.0), pos2(x, ir.top())], Stroke::new(1.0, p.ink_muted));
-        if let Some(t) = lg_app::levelling::pot_item(data, s, greater == n).and_then(|id| icons.object(ui.ctx(), data, id, ICON as u32)) {
-            painter.image(t.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-        }
-        crate::jtext::draw(painter, pos2(ir.right() + 3.0, cy), Align2::LEFT_CENTER, &label, &small, p.ink_soft);
-        widgets::quick_tip(
-            ui,
-            ir,
-            ("levelling-trade", k),
-            &format!(
+            crate::jtext::draw(&painter, pos2(ir.right() + 1.0, ir.center().y), Align2::LEFT_CENTER, &format!("×{n}"), &small, p.ink_soft);
+            let tip = format!(
                 "Got {n} {}{} of {} in a trade\nat {} fame, {}",
                 if greater == n { "greater " } else { "" },
                 if n == 1 { "pot" } else { "pots" },
                 STATS[s],
                 thousands(m.fame),
                 app.zone.local_date_time(m.at)
-            ),
-        );
+            );
+            widgets::quick_tip(ui, ir, ("levelling-trade", k), &tip);
+        }
+    } else {
+        // the level-ups on the bar, each given room for its number
+        for (k, m) in marks.iter().enumerate() {
+            let Kind::Level(l) = m.kind else { continue };
+            let v = axis.value(m);
+            let x = x_of(axis.share(v));
+            let past = v <= at;
+            painter.circle(pos2(x, bar_y), 11.0, if past { p.gold } else { p.header }, Stroke::new(1.5, p.gold));
+            crate::jtext::draw(
+                &painter,
+                pos2(x, bar_y),
+                Align2::CENTER_CENTER,
+                &l.to_string(),
+                &small,
+                if past { p.on_accent } else { p.gold },
+            );
+            let tip = format!("Level {l} after {} played", duration(v));
+            widgets::quick_tip(ui, Rect::from_center_size(pos2(x, bar_y), vec2(22.0, 22.0)), ("levelling-level", k), &tip);
+        }
     }
+    // the slider's knob, with where it stands
+    let kx = x_of(share);
+    painter.circle(pos2(kx, bar_y), 9.0, p.gold_hover, Stroke::new(2.0, p.header));
+    if share < 1.0 {
+        crate::jtext::draw(&painter, pos2(kx, r.top() + 8.0), Align2::CENTER_CENTER, &axis.say(at), &small, p.gold);
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if marks.is_empty() {
+        let note = "Nothing recorded yet: the Gobbler writes down levels and pots from now on, while you play this character.";
+        crate::jtext::draw(&painter, pos2(left, bar_y + 40.0), Align2::LEFT_CENTER, note, &f, p.ink_muted);
+    }
+    at
 }
 
-fn legend(ui: &mut Ui, p: &Palette) {
-    let f = text(15.0);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(18.0, 6.0);
-        for t in [
-            "Above the road: the pots drunk, at the fame you had then",
-            "Gold mist: the pot that maxed a stat",
-            "Below: level 20 and the pots got in trades (×how many)",
-        ] {
-            ui.label(egui::RichText::new(t).font(f.clone()).color(p.ink_muted));
+/// The 8 stats: each its pot, a bar filling as its pots are drunk (up to the slider), and how many of how many.
+fn stat_bars(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c: &lg_app::characters::Char, at: i64) {
+    let data = app.world.data();
+    let Some(max) = data.class(c.class_type).map(|k| k.max_stats) else { return };
+    let marks: Vec<&lg_app::levelling::Mark> = app.levelling.of(c.char_id).collect();
+    let axis = Axis::of(c, &marks);
+    let base = c.base_stats.clone().unwrap_or_default();
+    let f = text(16.0);
+    const ROW: f32 = 34.0;
+    let w = ui.available_width();
+    let (r, _) = ui.allocate_exact_size(vec2(w, ROW * 8.0), Sense::hover());
+    let painter = ui.painter();
+    let (bar_l, bar_r) = (r.left() + 150.0, r.right() - 200.0);
+    for s in 0..8 {
+        let cy = r.top() + ROW * (s as f32 + 0.5);
+        let ir = Rect::from_center_size(pos2(r.left() + 18.0, cy), vec2(ICON, ICON));
+        if let Some(t) = lg_app::levelling::pot_item(data, s, false).and_then(|id| icons.object(ui.ctx(), data, id, ICON as u32)) {
+            painter.image(t.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         }
-    });
+        crate::jtext::draw(painter, pos2(r.left() + 42.0, cy), Align2::LEFT_CENTER, STATS[s], &f, p.ink);
+        // where it started (before the first pot recorded, else as it is now) and where it stood at the slider
+        let ups: Vec<(i64, i32, i32)> = marks
+            .iter()
+            .filter_map(|m| match m.kind {
+                Kind::Stat(st, from, to, _) if st == s => Some((axis.value(m), from, to)),
+                _ => None,
+            })
+            .collect();
+        let now = base.get(s).copied();
+        let start = ups.first().map(|u| u.1).or(now).unwrap_or(0);
+        let then = ups.iter().filter(|u| u.0 <= at).map(|u| u.2).next_back().unwrap_or(start);
+        let per = per_pot(s);
+        let need = ((max[s] - start).max(0) + per - 1) / per;
+        let drunk = (((then - start).max(0) + per - 1) / per).min(need);
+        let fill = if need == 0 { 1.0 } else { drunk as f32 / need as f32 };
+        let track = Rect::from_min_max(pos2(bar_l, cy - 7.0), pos2(bar_r, cy + 7.0));
+        painter.rect_filled(track, 7.0, p.header);
+        if fill > 0.0 {
+            let full = Rect::from_min_max(track.min, pos2(bar_l + (bar_r - bar_l) * fill, track.max.y));
+            painter.rect_filled(full, 7.0, if fill >= 1.0 { p.gold } else { p.gold.gamma_multiply(0.75) });
+        }
+        painter.rect_stroke(track, 7.0, Stroke::new(1.0, p.line), egui::StrokeKind::Inside);
+        let said = if need == 0 { "maxed".to_string() } else { format!("{drunk}/{need}") };
+        crate::jtext::draw(painter, pos2(bar_r + 16.0, cy), Align2::LEFT_CENTER, &said, &f, if fill >= 1.0 { p.gold } else { p.ink_soft });
+        let tip = format!("{}: {then} of {} at this point; {drunk} of the {need} pots from {start} to the most", STATS[s], max[s]);
+        widgets::quick_tip(
+            ui,
+            Rect::from_min_max(pos2(r.left(), cy - ROW / 2.0), pos2(r.right(), cy + ROW / 2.0)),
+            ("levelling-stat", s),
+            &tip,
+        );
+    }
 }

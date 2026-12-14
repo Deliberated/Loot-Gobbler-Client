@@ -196,17 +196,23 @@ impl Profile {
         let all = ui.max_rect().shrink(8.0);
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(all).layout(egui::Layout::top_down(egui::Align::Min)));
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-        const PAGES: [&str; 5] = ["Overview", "Quests", "Fame Bonuses", "Playbag", "Dungeon Stats"];
+        // the pages as shown, left to right (`self.page` keeps their own numbers: 0 Overview, 1 Quests, 2 Fame Bonuses,
+        // 3 Playbag, 4 Dungeon Stats)
+        const ORDER: [usize; 5] = [0, 3, 1, 2, 4];
+        const PAGES: [&str; 5] = ["Overview", "Playbag", "Quests", "Fame Bonuses", "Dungeon Stats"];
         let pages_at = ui.cursor().min + vec2(7.0, 0.0);
-        pages(&mut ui, &p, &PAGES, &mut self.page, &[4]);
-        // the tours point at the Overview and Fame Bonuses buttons
+        let mut shown = ORDER.iter().position(|&k| k == self.page).unwrap_or(0);
+        pages(&mut ui, &p, &PAGES, &mut shown, &[4]);
+        self.page = ORDER[shown];
+        // the tours point at the Overview, Fame Bonuses and Playbag buttons
         let tabs = widgets::segment_rects(ui.painter(), pages_at, 36.0, &PAGES, false);
         crate::guide::mark(&ui, "profile.page.overview", tabs[0]);
-        crate::guide::mark(&ui, "profile.page.fame", tabs[2]);
-        crate::guide::mark(&ui, "profile.page.playbag", tabs[3]);
+        crate::guide::mark(&ui, "profile.page.fame", tabs[3]);
+        crate::guide::mark(&ui, "profile.page.playbag", tabs[1]);
         ui.add_space(8.0);
         let rest = ui.available_rect_before_wrap();
-        let (mut ui, _) = widgets::section_slide(&mut ui, &p, self.page, true, rest);
+        // slid by where the pages stand, not their numbers
+        let (mut ui, _) = widgets::section_slide(&mut ui, &p, shown, true, rest);
         match self.page {
             0 => {
                 egui::ScrollArea::vertical().id_salt("profile-overview").show(&mut ui, |ui| {

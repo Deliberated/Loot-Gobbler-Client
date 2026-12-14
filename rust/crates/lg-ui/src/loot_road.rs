@@ -89,7 +89,7 @@ pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::
     };
     let singles = props.get(SINGLES_KEY) == Some("true");
     let all = props.get(ALL_KEY) == Some("true");
-    pickers(ui, p, app, icons, &mine, chosen.map(|r| r.char_id), singles, all, scope.char_id.is_none());
+    pickers(ui, p, app, icons, &mine, chosen.map(|r| r.char_id), singles, all, scope.char_id.is_some());
     if road.runs == 0 {
         ui.add_space(10.0);
         widgets::muted(ui, "No dungeons run in the focus.");
@@ -172,17 +172,19 @@ fn pickers(
     on: Option<i32>,
     singles: bool,
     all: bool,
-    together: bool,
+    focused: bool,
 ) {
     let data = app.world.data();
     let f = text(19.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-        // every character together: the latest ones' pictures overlapping (not with a character in focus)
-        if together {
-            let runs: usize = roads.iter().map(|r| r.runs).sum();
+        // every character together: the latest ones' pictures overlapping
+        // with a character in focus: every character's runs, and a click ends the focus
+        {
+            let everyone: Vec<&Road> = if focused { app.loot_roads.roads.iter().collect() } else { roads.to_vec() };
+            let runs: usize = everyone.iter().map(|r| r.runs).sum();
             let label = format!("All characters - {}", plural(runs, "run", "runs"));
-            let faces: Vec<_> = roads
+            let faces: Vec<_> = everyone
                 .iter()
                 .take(3)
                 .filter_map(|r| app.characters.get(r.char_id))
@@ -213,14 +215,27 @@ fn pickers(
             let ink = if lit { p.on_accent } else { p.ink_soft };
             crate::jtext::draw(painter, pos2(rect.left() + fw + 20.0, rect.center().y), Align2::LEFT_CENTER, &label, &f, ink);
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !lit {
+                if focused {
+                    crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(crate::focus::KEY.into(), String::new()));
+                }
                 crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(CHAR_KEY.into(), ALL.into()));
             }
         }
-        // the ones that ran the most, and the one shown even if not among them
+        // the living characters, then the dead ones, each the most runs first (and the one shown even if not among the
+        // first chips), a line between the groups
+        let alive = |r: &&Road| app.characters.get(r.char_id).is_some_and(|c| c.alive);
+        let ordered: Vec<&Road> = roads.iter().copied().filter(alive).chain(roads.iter().copied().filter(|r| !alive(r))).collect();
         let shown: Vec<&Road> =
-            roads.iter().enumerate().filter(|(i, r)| all || *i < CHIPS || Some(r.char_id) == on).map(|(_, r)| *r).collect();
+            ordered.iter().enumerate().filter(|(i, r)| all || *i < CHIPS || Some(r.char_id) == on).map(|(_, r)| *r).collect();
         let more = roads.len() - shown.len();
+        // the group of the chip before: 0 every character together, 1 living, 2 dead
+        let mut group: Option<u8> = Some(0);
         for r in shown {
+            let g = if alive(&r) { 1 } else { 2 };
+            if group.is_some_and(|before| before != g) {
+                separator(ui, p);
+            }
+            group = Some(g);
             let c = app.characters.get(r.char_id);
             let lit = Some(r.char_id) == on;
             if char_chip(ui, p, icons, data, c, &plural(r.runs, "run", "runs"), lit, &f) {
@@ -290,6 +305,12 @@ pub(crate) fn char_chip(
     };
     crate::jtext::draw(painter, pos2(rect.left() + FACE + 20.0, rect.center().y), Align2::LEFT_CENTER, &label, f, ink);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !lit
+}
+
+/// A thin upright line between groups of chips.
+pub(crate) fn separator(ui: &mut Ui, p: &Palette) {
+    let (r, _) = ui.allocate_exact_size(vec2(9.0, CHIP_H), Sense::hover());
+    ui.painter().line_segment([pos2(r.center().x, r.top() + 4.0), pos2(r.center().x, r.bottom() - 4.0)], Stroke::new(1.5, p.line));
 }
 
 pub(crate) fn chip(ui: &mut Ui, p: &Palette, label: &str, f: &egui::FontId) -> bool {
