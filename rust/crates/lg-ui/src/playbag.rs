@@ -342,11 +342,7 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
                 ui.add_space(18.0);
                 heading(ui, p, "Loot road");
                 ui.add_space(4.0);
-                soft(
-                    ui,
-                    p,
-                    "Which dungeons were run, what dropped there, and the loot that made them stop: every character together, or one. Left to right: the runs in order. A dungeon gets a branch when some of its loot was kept (equipped, put in the vault, or forged).",
-                );
+                soft(ui, p, "Showing you which dungeons you ran and which loot you got from them, that you still keep around.");
                 ui.add_space(10.0);
                 crate::loot_road::section(ui, p, app, props, icons);
             }
@@ -777,6 +773,23 @@ fn viewpoints(ui: &mut Ui, p: &Palette, props: &lg_app::properties::Properties) 
     if let Some(i) = chosen {
         crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(VIEWPOINTS_KEY.into(), i.to_string()));
     }
+}
+
+/// A dead character's glowing halo over the head of its picture `pic` (drawn before the picture: behind the head);
+/// `k` scales its glow's width.
+pub(crate) fn halo(painter: &egui::Painter, pic: egui::Rect, k: f32) {
+    let icon = pic.width();
+    let at = pos2(pic.center().x, pic.top() - icon * 0.04);
+    let radius = vec2(icon * 0.3, icon * 0.09);
+    let halo = egui::Color32::from_rgb(0xFF, 0xF1, 0x9C);
+    // `k`: the glow's widths against the fame chart's (1)
+    // its glow all round the ring, inside as well as out
+    painter.add(egui::Shape::ellipse_filled(at, radius, halo.gamma_multiply(0.12)));
+    for (grow, width, alpha) in [(0.0, 11.0, 0.06), (0.0, 7.0, 0.12), (0.0, 4.5, 0.22), (-0.25, 3.0, 0.14), (-0.45, 2.5, 0.08)] {
+        let rr = vec2(radius.x * (1.0 + grow), radius.y * (1.0 + grow));
+        painter.add(egui::Shape::ellipse_stroke(at, rr, egui::Stroke::new(width * k, halo.gamma_multiply(alpha))));
+    }
+    painter.add(egui::Shape::ellipse_stroke(at, radius, egui::Stroke::new((2.0 * k).max(1.0), halo)));
 }
 
 /// The page's title: "Playbag (beta) - the Gobbler's understanding about you", the "you" in italics.
@@ -1411,17 +1424,7 @@ fn fame_waterfall(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons:
             let pic = egui::Rect::from_center_size(pos2(cx, at_y), vec2(icon, icon));
             // the dead with a glowing halo, behind their heads
             if !c.alive {
-                let at = pos2(cx, pic.top() - icon * 0.04);
-                let radius = vec2(icon * 0.3, icon * 0.09);
-                let halo = egui::Color32::from_rgb(0xFF, 0xF1, 0x9C);
-                // its glow all round the ring, inside as well as out
-                painter.add(egui::Shape::ellipse_filled(at, radius, halo.gamma_multiply(0.12)));
-                for (grow, width, alpha) in [(0.0, 11.0, 0.06), (0.0, 7.0, 0.12), (0.0, 4.5, 0.22), (-0.25, 3.0, 0.14), (-0.45, 2.5, 0.08)]
-                {
-                    let rr = vec2(radius.x * (1.0 + grow), radius.y * (1.0 + grow));
-                    painter.add(egui::Shape::ellipse_stroke(at, rr, egui::Stroke::new(width, halo.gamma_multiply(alpha))));
-                }
-                painter.add(egui::Shape::ellipse_stroke(at, radius, egui::Stroke::new(2.0, halo)));
+                halo(&painter, pic, 1.0);
             }
             painter.image(t.id(), pic, uv, egui::Color32::WHITE);
         }

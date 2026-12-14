@@ -19,10 +19,15 @@ const SINGLES_KEY: &str = "lootRoadSingles";
 const ALL_KEY: &str = "lootRoadAll";
 /// The characters' chips shown before "+N more".
 const CHIPS: usize = 12;
+/// The picker chips: their height and the faces in them.
+const CHIP_H: f32 = 40.0;
+const FACE: f32 = 30.0;
 /// The dungeon names' column.
 const NAMES_W: f32 = 170.0;
 /// How far right of the one it is entered from a sub-dungeon's portal sits.
 const INDENT: f32 = 24.0;
+/// The extra room before a dungeon that starts a chain of its own.
+const CHAIN_GAP: f32 = 14.0;
 /// Room right of the last run for the branches' end words.
 const END_W: f32 = 380.0;
 /// Runs narrower than this get no circles of their own (only the branch's first and last do).
@@ -167,28 +172,28 @@ fn pickers(
     all: bool,
 ) {
     let data = app.world.data();
-    let f = text(17.0);
+    let f = text(19.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         // every character together: the latest ones' pictures overlapping
         {
             let runs: usize = roads.iter().map(|r| r.runs).sum();
-            let label = format!("All characters · {}", plural(runs, "run", "runs"));
+            let label = format!("All characters - {}", plural(runs, "run", "runs"));
             let faces: Vec<_> = roads
                 .iter()
                 .take(3)
                 .filter_map(|r| app.characters.get(r.char_id))
-                .filter_map(|c| icons.skin(ui.ctx(), data, if c.skin > 0 { c.skin } else { c.class_type }, c.tex1, c.tex2, 22))
+                .filter_map(|c| icons.skin(ui.ctx(), data, if c.skin > 0 { c.skin } else { c.class_type }, c.tex1, c.tex2, FACE as u32))
                 .collect();
-            let fw = 22.0 + 12.0 * faces.len().saturating_sub(1) as f32;
+            let fw = FACE + 14.0 * faces.len().saturating_sub(1) as f32;
             let tw = ui.painter().layout_no_wrap(label.clone(), f.clone(), p.ink).size().x;
-            let (rect, resp) = ui.allocate_exact_size(vec2(tw + fw + 26.0, 30.0), Sense::click());
+            let (rect, resp) = ui.allocate_exact_size(vec2(tw + fw + 32.0, CHIP_H), Sense::click());
             let lit = on.is_none();
             let hover = resp.hovered() && !lit;
             let painter = ui.painter();
             painter.rect_filled(
                 rect,
-                15.0,
+                CHIP_H / 2.0,
                 if lit {
                     p.gold
                 } else if hover {
@@ -197,13 +202,13 @@ fn pickers(
                     p.header
                 },
             );
-            painter.rect_stroke(rect, 15.0, Stroke::new(1.0, if lit { p.gold } else { p.line }), egui::StrokeKind::Inside);
+            painter.rect_stroke(rect, CHIP_H / 2.0, Stroke::new(1.0, if lit { p.gold } else { p.line }), egui::StrokeKind::Inside);
             for (i, t) in faces.iter().enumerate().rev() {
-                let r = Rect::from_min_size(pos2(rect.left() + 9.0 + 12.0 * i as f32, rect.center().y - 11.0), vec2(22.0, 22.0));
+                let r = Rect::from_min_size(pos2(rect.left() + 12.0 + 14.0 * i as f32, rect.center().y - FACE / 2.0), vec2(FACE, FACE));
                 painter.image(t.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             }
             let ink = if lit { p.on_accent } else { p.ink_soft };
-            crate::jtext::draw(painter, pos2(rect.left() + fw + 14.0, rect.center().y), Align2::LEFT_CENTER, &label, &f, ink);
+            crate::jtext::draw(painter, pos2(rect.left() + fw + 20.0, rect.center().y), Align2::LEFT_CENTER, &label, &f, ink);
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !lit {
                 crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(CHAR_KEY.into(), ALL.into()));
             }
@@ -216,16 +221,17 @@ fn pickers(
             let c = app.characters.get(r.char_id);
             let name = c.map_or("Character".to_string(), |c| c.class_name.clone());
             let dead = c.is_some_and(|c| !c.alive);
-            let label = format!("{name} · {}{}", plural(r.runs, "run", "runs"), if dead { " · dead" } else { "" });
-            let tex = c.and_then(|c| icons.skin(ui.ctx(), data, if c.skin > 0 { c.skin } else { c.class_type }, c.tex1, c.tex2, 22));
+            let label = format!("{name} - {}", plural(r.runs, "run", "runs"));
+            let tex =
+                c.and_then(|c| icons.skin(ui.ctx(), data, if c.skin > 0 { c.skin } else { c.class_type }, c.tex1, c.tex2, FACE as u32));
             let tw = ui.painter().layout_no_wrap(label.clone(), f.clone(), p.ink).size().x;
-            let (rect, resp) = ui.allocate_exact_size(vec2(tw + 46.0, 30.0), Sense::click());
+            let (rect, resp) = ui.allocate_exact_size(vec2(tw + FACE + 34.0, CHIP_H), Sense::click());
             let lit = Some(r.char_id) == on;
             let hover = resp.hovered() && !lit;
             let painter = ui.painter();
             painter.rect_filled(
                 rect,
-                15.0,
+                CHIP_H / 2.0,
                 if lit {
                     p.gold
                 } else if hover {
@@ -234,9 +240,12 @@ fn pickers(
                     p.header
                 },
             );
-            painter.rect_stroke(rect, 15.0, Stroke::new(1.0, if lit { p.gold } else { p.line }), egui::StrokeKind::Inside);
+            painter.rect_stroke(rect, CHIP_H / 2.0, Stroke::new(1.0, if lit { p.gold } else { p.line }), egui::StrokeKind::Inside);
             if let Some(t) = &tex {
-                let r = Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), vec2(22.0, 22.0));
+                let r = Rect::from_center_size(pos2(rect.left() + 12.0 + FACE / 2.0, rect.center().y + 2.0), vec2(FACE, FACE));
+                if dead {
+                    crate::playbag::halo(painter, r, 0.6);
+                }
                 painter.image(t.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             }
             let ink = if lit {
@@ -246,7 +255,7 @@ fn pickers(
             } else {
                 p.ink_soft
             };
-            crate::jtext::draw(painter, pos2(rect.left() + 36.0, rect.center().y), Align2::LEFT_CENTER, &label, &f, ink);
+            crate::jtext::draw(painter, pos2(rect.left() + FACE + 20.0, rect.center().y), Align2::LEFT_CENTER, &label, &f, ink);
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !lit {
                 crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(CHAR_KEY.into(), r.char_id.to_string()));
             }
@@ -269,10 +278,10 @@ fn pickers(
 /// An outlined chip with words; true when clicked.
 fn chip(ui: &mut Ui, p: &Palette, label: &str, f: &egui::FontId) -> bool {
     let tw = ui.painter().layout_no_wrap(label.into(), f.clone(), p.ink).size().x;
-    let (rect, resp) = ui.allocate_exact_size(vec2(tw + 24.0, 30.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(tw + 28.0, CHIP_H), Sense::click());
     let painter = ui.painter();
     let hover = resp.hovered();
-    painter.rect_stroke(rect, 15.0, Stroke::new(1.0, if hover { p.gold } else { p.line }), egui::StrokeKind::Inside);
+    painter.rect_stroke(rect, CHIP_H / 2.0, Stroke::new(1.0, if hover { p.gold } else { p.line }), egui::StrokeKind::Inside);
     crate::jtext::draw(painter, rect.center(), Align2::CENTER_CENTER, label, f, if hover { p.gold_hover } else { p.ink_muted });
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
@@ -300,7 +309,10 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
     let anchors: Vec<usize> =
         road.crafts.iter().map(|c| c.from.iter().filter_map(|&(bi, _)| row_of(bi)).max().unwrap_or(rows.len().saturating_sub(1))).collect();
     let forge_after: std::collections::BTreeSet<usize> = anchors.iter().copied().collect();
-    let height = LINE_Y + 28.0 + (rows.len() + forge_after.len()) as f32 * ROW_H + 24.0;
+    // more room before each chain (a dungeon not entered from one above it) than between a chain's own rows
+    let starts_before = |k: usize| rows[..k].iter().skip(1).filter(|b| b.depth == 0).count() + usize::from(k > 0 && rows[k].depth == 0);
+    let chain_room = |k: usize| starts_before(k) as f32 * CHAIN_GAP;
+    let height = LINE_Y + 28.0 + (rows.len() + forge_after.len()) as f32 * ROW_H + rows.len().checked_sub(1).map_or(0.0, chain_room) + 24.0;
     let (r, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let painter = ui.painter_at(r);
     let x = |run: usize| r.left() + NAMES_W + (run as f32 + 0.5) * step;
@@ -333,7 +345,7 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
     let mut portal_at: Vec<Option<(egui::Pos2, f32)>> = vec![None; road.branches.len()];
     for (k, b) in rows.iter().enumerate() {
         let below = forge_after.range(..k).count();
-        let y = line_y + 28.0 + (k + below) as f32 * ROW_H + ROW_H / 2.0 + 6.0;
+        let y = line_y + 28.0 + (k + below) as f32 * ROW_H + chain_room(k) + ROW_H / 2.0 + 6.0;
         ys.push(y);
         if let Some(i) = index_of(b) {
             y_of_branch[i] = Some(y);
@@ -688,7 +700,7 @@ fn drop_stack_panel(
     let (w, h) = (cols as f32 * CELL + 12.0, rows as f32 * CELL + 10.0);
     let cx = ir.center().x.clamp(bounds.left() + w / 2.0, (bounds.right() - w / 2.0).max(bounds.left() + w / 2.0));
     // clear of the stack and its corner marks
-    let bottom = ir.top() - 14.0;
+    let bottom = ir.top() - 4.0;
     let panel = Rect::from_min_max(pos2(cx - w / 2.0, bottom - h), pos2(cx + w / 2.0, bottom));
     let cell_of = |k: usize| {
         let row = k / cols;
