@@ -355,9 +355,9 @@ impl Holo {
         let r = jtext::draw(&hp, pos2(cx, y), Align2::CENTER_TOP, &line, &text((17.0 * s).max(13.0)), HOLO.gamma_multiply(0.8));
         y = r.bottom() + 10.0 * s;
         for i in 0..n {
-            // the oldest at the left
+            // the latest at the left
             let x = cx + (i as f32 - (n as f32 - 1.0) / 2.0) * 16.0 * s;
-            let on = n - 1 - i == k;
+            let on = i == k;
             let d = Rect::from_center_size(pos2(x, y + 4.0 * s), vec2(8.0, 8.0) * s);
             if on {
                 hp.rect_filled(d, 0.0, HOLO);
@@ -473,10 +473,10 @@ impl Holo {
         let sweep = pic.top() + ((now * 0.35).fract() as f32) * pic.height();
         hp.rect_filled(Rect::from_min_size(pos2(pic.left(), sweep), vec2(pic.width(), 3.0)), 0.0, HOLO.gamma_multiply(0.18));
         brackets(&hp, pic, 14.0 * s, HOLO_DIM);
-        // the arrows: back to older seasons, forward to newer
+        // the arrows: the latest seasons at the left, older ones to the right
         let ah = vec2(30.0, 50.0) * s;
-        let older = Rect::from_center_size(pos2(pic.left() - 48.0 * s, pic.center().y), ah);
-        let newer = Rect::from_center_size(pos2(pic.right() + 48.0 * s, pic.center().y), ah);
+        let newer = Rect::from_center_size(pos2(pic.left() - 48.0 * s, pic.center().y), ah);
+        let older = Rect::from_center_size(pos2(pic.right() + 48.0 * s, pic.center().y), ah);
         // the frame keeps clicks off the caravan under it; outside it, a click closes
         let ids = ui.scope_id().with("caravan-holo");
         let veil = ui.interact(vp, ids.with("veil"), Sense::click_and_drag());
@@ -493,7 +493,7 @@ impl Holo {
             chevron(
                 &hp,
                 r,
-                older_one,
+                !older_one,
                 if !can {
                     HOLO_DIM.gamma_multiply(0.35)
                 } else if hot {

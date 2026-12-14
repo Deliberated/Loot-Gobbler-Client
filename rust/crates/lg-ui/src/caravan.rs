@@ -110,6 +110,30 @@ fn sky(p: &egui::Painter, t: &T, ground: f32, caravan_w: f32, phase: f64, night:
     }
 }
 
+/// A change of the season on the road: from, to, when it was told (the frame clock, s); the zoom wanted and the
+/// scene's point in the middle of the view from before the hologram (back to them after), the scale and scroll
+/// offset shown when it was told.
+#[derive(Clone, Copy)]
+struct Swap {
+    from: usize,
+    to: usize,
+    at: f64,
+    zoom_before: f64,
+    back: Option<(f32, f32)>,
+    f_start: f32,
+    off_start: egui::Vec2,
+}
+
+/// While the season changes: the hologram folds away (the view zooming out to show both caravans whole), then the
+/// lightning, then the view back. Each member's strike (the wagons from the front, then the walkers): a little after
+/// the one before, at random, so they overlap.
+const SWAP_LEAD: f64 = 1.1;
+const SWAP_BACK: f64 = 0.9;
+fn strike_at(at: f64, k: usize) -> f64 {
+    let mut rnd = lg_app::java::JavaRandom::new((at * 1000.0) as i64 ^ (k as i64).wrapping_mul(7919));
+    k as f64 * 0.2 + f64::from(rnd.next_int(250)) / 1000.0
+}
+
 /// A date as "Dec 1, 2026" (UTC).
 fn day(ms: i64) -> String {
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -555,7 +579,7 @@ pub struct CaravanView {
     /// The season whose caravan is on the road (0 the one running now, then the past ones, the latest first), and
     /// a change of it under way: from, to, when the hologram was told (the frame clock, s).
     era: usize,
-    swap: Option<(usize, usize, f64)>,
+    swap: Option<Swap>,
     /// The seasons (see `eras`), and what they were made from.
     eras: Option<((u64, usize, usize, usize, i64), Vec<holo::Era>)>,
 }
@@ -1769,11 +1793,15 @@ impl CaravanView {
         let frame_s = ui.input(|i| i.time);
         let holo_on_now = HOLO_MOCKUP.load(std::sync::atomic::Ordering::Relaxed);
         if !holo_on_now {
-            (self.era, self.swap) = (0, None);
+            self.era = 0;
+            self.swap = None;
         }
         let held_swap = SWAP_PREVIEW.load(std::sync::atomic::Ordering::Relaxed);
         if holo_on_now && held_swap != u32::MAX {
-            self.swap = Some((0, (held_swap / 100_000) as usize, frame_s - 1.1 - f64::from(held_swap % 100_000) / 1000.0));
+            let at = frame_s - SWAP_LEAD - f64::from(held_swap % 100_000) / 1000.0;
+            let f_start = self.road.map_or(1.0, |r| r.2);
+            let off_start = self.road.map_or(egui::Vec2::ZERO, |r| r.0);
+            self.swap = Some(Swap { from: 0, to: (held_swap / 100_000) as usize, at, zoom_before: wanted, back: None, f_start, off_start });
         }
         let need_eras = holo_on_now && (self.holo.is_some() || self.era != 0 || self.swap.is_some() || HOLO_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) != u32::MAX);
         if need_eras {
@@ -1804,34 +1832,51 @@ impl CaravanView {
         fn split(v: Vec<&CaravanMember>) -> (Vec<&CaravanMember>, Vec<&CaravanMember>) {
             v.into_iter().partition(|m| m.total >= WALK_BELOW)
         }
-        // a change of season under way: the hologram folds away, then lightning swaps the wagons one at a time
-        const LEAD: f64 = 1.1;
-        const STEP: f64 = 0.55;
+        // a change of season under way: each member struck in turn, the old one zapped away and the new one in
         let mut strikes: Vec<(usize, f32)> = Vec::new();
+        // per wagon and walker place: whether someone stands there now
+        let (mut rider_here, mut walker_here): (Vec<bool>, Vec<bool>) = (Vec::new(), Vec::new());
+        // both caravans (to show them whole while it changes), and how far along (s since the strikes began; past
+        // the last strike, how far into the way back)
+        let mut swap_sets: Option<(Vec<&CaravanMember>, Vec<&CaravanMember>, Vec<&CaravanMember>, Vec<&CaravanMember>)> = None;
+        let mut swap_phase: Option<(Swap, f64, f64)> = None;
         let (road_riders, road_walkers) = match self.swap {
-            Some((from, to, at)) if !era_list.is_empty() => {
-                let ((rf, wf), (rt, wt)) = (split(of_era(from)), split(of_era(to)));
-                let n = rf.len().max(rt.len());
-                let t = frame_s - at - LEAD;
-                let switched = |i: usize| t >= i as f64 * STEP + 0.08;
-                for i in 0..=n {
-                    let age = t - i as f64 * STEP;
+            Some(sw) if !era_list.is_empty() => {
+                let ((rf, wf), (rt, wt)) = (split(of_era(sw.from)), split(of_era(sw.to)));
+                let (nr, nw) = (rf.len().max(rt.len()), wf.len().max(wt.len()));
+                let t = frame_s - sw.at - SWAP_LEAD;
+                let switched = |k: usize| t >= strike_at(sw.at, k) + 0.08;
+                let mut last = 0.0f64;
+                for k in 0..nr + nw {
+                    let s0 = strike_at(sw.at, k);
+                    last = last.max(s0);
+                    let age = t - s0;
                     if (0.0..0.4).contains(&age) {
-                        strikes.push((i, age as f32));
+                        strikes.push((k, age as f32));
                     }
                 }
+                let done = last + 0.6;
                 ui.ctx().request_repaint();
-                if t > n as f64 * STEP + 0.8 && held_swap == u32::MAX {
-                    self.era = to;
-                    self.swap = None;
+                fn pick<'a>(on: bool, old: Option<&&'a CaravanMember>, new: Option<&&'a CaravanMember>) -> Option<&'a CaravanMember> {
+                    if on { new.copied() } else { old.copied() }
                 }
-                let riders: Vec<&CaravanMember> =
-                    (0..n).filter_map(|i| if switched(i) { rt.get(i).copied() } else { rf.get(i).copied() }).collect();
-                (riders, if switched(n) { wt } else { wf })
+                let riders: Vec<&CaravanMember> = (0..nr).filter_map(|i| pick(switched(i), rf.get(i), rt.get(i))).collect();
+                let walkers: Vec<&CaravanMember> = (0..nw).filter_map(|j| pick(switched(nr + j), wf.get(j), wt.get(j))).collect();
+                rider_here = (0..nr).map(|i| pick(switched(i), rf.get(i), rt.get(i)).is_some()).collect();
+                walker_here = (0..nw).map(|j| pick(switched(nr + j), wf.get(j), wt.get(j)).is_some()).collect();
+                swap_sets = Some((rf, wf, rt, wt));
+                swap_phase = Some((sw, t, done));
+                if t > done + SWAP_BACK && held_swap == u32::MAX {
+                    // over: the new season's caravan, at the zoom from before
+                    self.era = sw.to;
+                    self.swap = None;
+                    self.zoom = Some(sw.zoom_before);
+                    self.shown_zoom = Some(sw.zoom_before);
+                }
+                (riders, walkers)
             }
             _ => split(of_era(era_now)),
         };
-        let strikes_n = road_riders.len();
         // the first look after a start: you picked and zoomed in on (not kept as the zoom wanted)
         if self.focus == 0 && FOCUS_ON_START.load(std::sync::atomic::Ordering::Relaxed) && members.iter().any(|m| m.id == me) {
             self.focus = 1;
@@ -1843,7 +1888,8 @@ impl CaravanView {
         let mut focus_found: Option<egui::Vec2> = None;
         let mut title = caravan.map_or("Loot Caravan".to_string(), |c| format!("Loot Caravan - {}", c.guild));
         // a past season's caravan on the road
-        if let Some(e) = era_list.get(self.swap.map_or(era_now, |s| s.1)).filter(|_| self.swap.map_or(era_now, |s| s.1) > 0) {
+        let on_road = self.swap.map_or(era_now, |s| s.to);
+        if let Some(e) = era_list.get(on_road).filter(|_| on_road > 0) {
             title = format!("{title} · {}", e.title);
         }
         let offline = caravan.is_some() && (guild.caravan_offline || !online);
@@ -1979,7 +2025,37 @@ impl CaravanView {
                     // Dragged with the mouse up to its edges, the road at the bottom first
                     let vp_h = (r.height() - 12.0 - 4.0 - 12.0).max(HEIGHT + 18.0);
                     let fit_h = vp_h - 18.0 - GROUND_ROOM - SKY_ROOM;
-                    let f_scale = if has { scene.fit(&painter, view_w, fit_h) * zoom as f32 } else { 1.0 };
+                    let mut f_scale = if has { scene.fit(&painter, view_w, fit_h) * zoom as f32 } else { 1.0 };
+                    // the season changing: out to both caravans whole (the road at the bottom), back after
+                    let mut swap_view: Option<(f32, f32, f32)> = None;
+                    if let (Some((sw, t, done)), Some((rf, wf, rt, wt))) = (swap_phase, &swap_sets)
+                        && has
+                    {
+                        let dims = |r: &Vec<&CaravanMember>, w: &Vec<&CaravanMember>| {
+                            let s = Scene { riders: r.clone(), walkers: w.clone(), ..scene };
+                            (s.content_width(&painter), s.content_height(), s.fit(&painter, view_w, fit_h))
+                        };
+                        let ((cw0, ch0, _), (cw1, ch1, fit1)) = (dims(rf, wf), dims(rt, wt));
+                        let (cw, ch) = (cw0.max(cw1), ch0.max(ch1));
+                        let over = ((view_w - 60.0) / (2.0 * PAD + cw)).min((vp_h - GROUND_ROOM - 34.0 - 30.0) / ch).max(0.05);
+                        let back = fit1 * sw.zoom_before as f32;
+                        let ease = |x: f64| {
+                            let x = x.clamp(0.0, 1.0) as f32;
+                            x * x * (3.0 - 2.0 * x)
+                        };
+                        // (the scale, how far out: 0 where it began / back, 1 at both whole)
+                        let (f, out, home) = if t < 0.0 {
+                            let e = ease((t + SWAP_LEAD) / SWAP_LEAD);
+                            (sw.f_start + (over - sw.f_start) * e, e, 0.0)
+                        } else if t <= done {
+                            (over, 1.0, 0.0)
+                        } else {
+                            let e = ease((t - done) / SWAP_BACK);
+                            (over + (back - over) * e, 1.0 - e, 1.0)
+                        };
+                        f_scale = f;
+                        swap_view = Some((cw, out, home));
+                    }
                     // the sky as high as the loads, and the satellite above them
                     let tallest = if SHOW_SATELLITE.load(std::sync::atomic::Ordering::Relaxed) {
                         scene.content_height().max(SATELLITE_HEIGHT + 60.0)
@@ -2025,7 +2101,18 @@ impl CaravanView {
                     // where the view was before the click, at the scale shown now
                     let back_off = holo_back
                         .map(|(bx, by)| vec2(start_x + (bx - PAD) * f_scale - view_w / 2.0, scene_h - 34.0 - by * f_scale - vp_h / 2.0));
-                    if let Some(h) = holo.as_ref()
+                    if let (Some((cw, out, home)), Some((sw, ..))) = (swap_view, swap_phase) {
+                        // both caravans whole in the middle, the road at the bottom; from where it was and back to
+                        // where it was before the hologram
+                        let whole = vec2(start_x + cw / 2.0 * f_scale - view_w / 2.0, scene_h + GROUND_ROOM - vp_h);
+                        let back = sw
+                            .back
+                            .map(|(bx, by)| vec2(start_x + (bx - PAD) * f_scale - view_w / 2.0, scene_h - 34.0 - by * f_scale - vp_h / 2.0))
+                            .unwrap_or(whole);
+                        let from = if home > 0.0 { back } else { sw.off_start };
+                        let o = from + (whole - from) * out;
+                        area = area.scroll_offset(vec2(o.x.max(0.0), o.y.max(0.0)));
+                    } else if let Some(h) = holo.as_ref()
                         && has
                     {
                         let g = h.glide(holo_now);
@@ -2047,7 +2134,7 @@ impl CaravanView {
                             _ => follow,
                         };
                         area = area.scroll_offset(vec2(o.x.max(0.0), o.y.max(0.0)));
-                    } else if let Some(b) = back_off {
+                    } else if let Some(b) = back_off.filter(|_| swap_phase.is_none()) {
                         area = area.scroll_offset(vec2(b.x.max(0.0), b.y.max(0.0)));
                     }
                     // the click: the scene's point in the middle of the view (as last frame), to come back to
@@ -2145,8 +2232,10 @@ impl CaravanView {
                         if !scene.walkers.is_empty() {
                             xx += 46.0;
                         }
+                        let mut walker_x: Vec<f32> = Vec::new();
                         for (i, m) in scene.walkers.iter().enumerate() {
                             let slot = scene.walker_width(&p2, m);
+                            walker_x.push(xx + slot / 2.0);
                             scene.walker(ui, icons, &p2, &t, m, i, xx, slot, ground, &mut hits);
                             xx += slot;
                         }
@@ -2158,14 +2247,21 @@ impl CaravanView {
                         if !strikes.is_empty() {
                             let (sx, sh) = satellite_spot(0.0, scene.content_width(&p2), scene.content_height());
                             let from = t.p(sx, ground - sh);
-                            for (i, age) in &strikes {
-                                let x = if *i < strikes_n {
-                                    PAD + OX_W + BAR + *i as f32 * (WAGON_W + STEP_W + BAR) + WAGON_W / 2.0
+                            let nr = rider_here.len();
+                            let riders_drawn = scene.riders.len() as f32;
+                            for (k, age) in &strikes {
+                                // where that place is (someone there or not): a wagon's bed, a walker's middle
+                                let (x, y) = if *k < nr {
+                                    let i = rider_here[..*k].iter().filter(|h| **h).count() as f32;
+                                    (PAD + OX_W + BAR + i * (WAGON_W + STEP_W + BAR) + WAGON_W / 2.0, ground - 70.0)
                                 } else {
-                                    PAD + OX_W + strikes_n as f32 * (BAR + WAGON_W + STEP_W) + 46.0 + 60.0
+                                    let j = walker_here[..(*k - nr).min(walker_here.len())].iter().filter(|h| **h).count();
+                                    let first = PAD + OX_W + riders_drawn * (BAR + WAGON_W + STEP_W) + 46.0;
+                                    let x = walker_x.get(j).copied().unwrap_or_else(|| walker_x.last().map_or(first + 40.0, |l| l + 80.0));
+                                    (x, ground - 30.0)
                                 };
-                                let to = t.p(x, ground - 70.0);
-                                let seed = (holo_now * 18.0) as i64 * 31 + *i as i64;
+                                let to = t.p(x, y);
+                                let seed = (holo_now * 18.0) as i64 * 31 + *k as i64;
                                 lightning(&p2, from, to, seed, *age, t.f);
                                 if *age < 0.1 {
                                     p2.rect_filled(sr, 0.0, Color32::from_white_alpha(((0.1 - age) * 300.0) as u8));
@@ -2233,7 +2329,7 @@ impl CaravanView {
                     road_now = Some((out.state.clamped_offset(), out.content_size, f_scale, start_x));
                     // mockup: the satellite clicked comes down and opens the past seasons over the caravan
                     if let Some(from) = sat_click {
-                        holo = Some(holo::Holo::open(holo_now, from, if era_now == 0 { 1 } else { 0 }));
+                        holo = Some(holo::Holo::open(holo_now, from, era_now));
                     }
                     if let Some(h) = holo.as_mut()
                         && let Some((at, u)) = sat_screen
@@ -2242,6 +2338,7 @@ impl CaravanView {
                         holo = None;
                     }
                     if let Some(k) = holo.as_mut().and_then(|h| h.take_brought()) {
+                        // (the strikes below begin once it has folded away)
                         brought = Some(k);
                     }
                     if holo.as_ref().is_some_and(|h| h.closed(holo_now)) {
@@ -2411,10 +2508,15 @@ impl CaravanView {
         self.picked = picked;
         self.holo = holo;
         if let Some(k) = brought {
-            self.swap = Some((self.swap.map_or(self.era, |s| s.1), k, frame_s));
+            // the view and zoom from before the hologram come back after the change (not as it closes)
+            let zoom_before = self.holo_zoom.take().unwrap_or(wanted);
+            let back = self.holo_back.take();
+            let (f_start, off_start) = self.road.map_or((1.0, egui::Vec2::ZERO), |r| (r.2, r.0));
+            let from = self.swap.map_or(self.era, |s| s.to);
+            self.swap = Some(Swap { from, to: k, at: frame_s, zoom_before, back, f_start, off_start });
         }
         // just clicked: where the view was, and (once known) the zoom out
-        if self.holo.is_some() && self.holo_back.is_none() {
+        if self.holo.is_some() && self.holo_back.is_none() && self.swap.is_none() {
             self.holo_back = back_now;
         }
         if self.holo.as_ref().is_some_and(|h| h.following())
