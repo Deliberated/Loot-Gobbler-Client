@@ -86,92 +86,96 @@ pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::
     });
     let Some(c) = app.characters.get(on) else { return };
     ui.add_space(14.0);
-    // the way to 20 along the time played (only while it was played); from 20 on along the fame
-    let reached = app.levelling.of(c.char_id).any(|m| matches!(m.kind, Kind::Level(l) if l >= 20));
-    let early = app.levelling.of(c.char_id).any(|m| matches!(m.kind, Kind::Level(l) if l < 20));
-    let mut at = 0;
-    if c.level < 20 || (reached && early) {
-        at = progress(ui, p, app, icons, c, false);
-        ui.add_space(8.0);
-    }
-    if c.level >= 20 {
-        at = progress(ui, p, app, icons, c, true);
-    }
+    let at = progress(ui, p, app, icons, c);
     ui.add_space(16.0);
     stat_bars(ui, p, app, icons, c, at);
 }
 
-/// "1h 05m", "12 min", "40 s".
-fn duration(ms: i64) -> String {
-    let s = ms.max(0) / 1000;
-    match s {
-        s if s >= 3600 => format!("{}h {:02}m", s / 3600, s % 3600 / 60),
-        s if s >= 60 => format!("{} min", s / 60),
-        s => format!("{s} s"),
-    }
-}
+/// Positions along the bar, 0 to this.
+const SCALE: i64 = 1_000_000;
+/// The share of the bar the way to 20 takes when the fame comes after it.
+const LEVELS_SHARE: f32 = 0.4;
 
-/// The way the bar goes along: below level 20 the time played (as the Gobbler watched it), from 20 on the fame, up
-/// to 8/8.
+/// The way the bar goes along: up to level 20 the time played (as the Gobbler watched it, so only while played),
+/// from 20 on the fame, up to 8/8. A position along it is 0 to [`SCALE`].
 struct Axis {
-    by_fame: bool,
-    from: i64,
-    to: i64,
-    /// On the way to 20 of a character past it: when it reached 20.
+    /// Where the way to 20 ends and the fame begins (0: no way to 20 recorded, 1: not 20 yet).
+    split: f32,
+    /// The time played at 20 (or now, below it), and when 20 was reached.
+    played_to: i64,
     until: i64,
+    fame_from: i64,
+    fame_to: i64,
+    /// The levels reached, where along it: to tell the level at a point.
+    levels: Vec<(i64, i32)>,
 }
 
 impl Axis {
-    /// Along the fame (from level 20 to 8/8, or now before) or the time played (up to level 20, or now while below).
-    fn of(app: &App, c: &lg_app::characters::Char, marks: &[&lg_app::levelling::Mark], by_fame: bool) -> Axis {
+    fn of(app: &App, c: &lg_app::characters::Char, marks: &[&lg_app::levelling::Mark]) -> Axis {
         let twenty = marks.iter().find(|m| matches!(m.kind, Kind::Level(l) if l >= 20));
-        if by_fame {
-            let max = app.world.data().class(c.class_type).map(|k| k.max_stats);
-            let base = c.base_stats.clone().unwrap_or_default();
-            let eight = max.is_some_and(|mx| base.len() >= 8 && (0..8).all(|s| base[s] >= mx[s]));
-            let last_pot = marks.iter().filter(|m| matches!(m.kind, Kind::Stat(..))).map(|m| m.fame).max();
-            let to = match (eight, last_pot) {
-                // 8/8: the bar ends at the pot that made it
-                (true, Some(f)) => f,
-                _ => marks.iter().map(|m| m.fame).chain([c.fame]).max().unwrap_or(0),
-            };
-            // from level 20; reached before the Gobbler watched: a little before the first mark
-            let from = match twenty {
-                Some(m) => m.fame,
-                None => marks.iter().map(|m| m.fame).min().map_or(0, |first| (first - (to - first) / 10 - 1).max(0)),
-            };
-            Axis { by_fame: true, from, to, until: i64::MAX }
-        } else {
-            let until = if c.level >= 20 { twenty.map_or(i64::MAX, |m| m.at) } else { i64::MAX };
-            let to = match twenty.filter(|_| c.level >= 20) {
-                Some(m) => m.played,
-                None => app.levelling.played_of(c.char_id),
-            };
-            Axis { by_fame: false, from: 0, to, until }
-        }
+        let early = marks.iter().any(|m| matches!(m.kind, Kind::Level(l) if l < 20));
+        let (split, played_to, until) = match (c.level >= 20, twenty) {
+            (false, _) => (1.0, app.levelling.played_of(c.char_id), i64::MAX),
+            (true, Some(m)) if early => (LEVELS_SHARE, m.played, m.at),
+            _ => (0.0, 0, i64::MIN),
+        };
+        let max = app.world.data().class(c.class_type).map(|k| k.max_stats);
+        let base = c.base_stats.clone().unwrap_or_default();
+        let eight = max.is_some_and(|mx| base.len() >= 8 && (0..8).all(|s| base[s] >= mx[s]));
+        let last_pot = marks.iter().filter(|m| matches!(m.kind, Kind::Stat(..))).map(|m| m.fame).max();
+        let fame_to = match (eight, last_pot) {
+            // 8/8: the bar ends at the pot that made it
+            (true, Some(f)) => f,
+            _ => marks.iter().map(|m| m.fame).chain([c.fame]).max().unwrap_or(0),
+        };
+        // from level 20; reached before the Gobbler watched: a little before the first mark
+        let fame_from = match twenty {
+            Some(m) => m.fame,
+            None => marks.iter().map(|m| m.fame).min().map_or(0, |first| (first - (fame_to - first) / 10 - 1).max(0)),
+        };
+        let mut a = Axis { split, played_to, until, fame_from, fame_to, levels: Vec::new() };
+        a.levels = marks.iter().filter_map(|m| if let Kind::Level(l) = m.kind { Some((a.value(m), l)) } else { None }).collect();
+        a
+    }
+
+    fn on_levels(&self, m: &lg_app::levelling::Mark) -> bool {
+        self.split > 0.0 && m.at <= self.until
     }
 
     /// Whether a mark belongs on it: on the way to 20 what came before 20, on the fame what came from 20 to 8/8.
     fn holds(&self, m: &lg_app::levelling::Mark) -> bool {
-        if self.by_fame {
-            m.fame >= self.from && m.fame <= self.to && !matches!(m.kind, Kind::Level(l) if l < 20)
-        } else {
-            m.at <= self.until
-        }
+        self.on_levels(m)
+            || (self.split < 1.0
+                && m.fame >= self.fame_from
+                && m.fame <= self.fame_to
+                && !matches!(m.kind, Kind::Level(_)))
     }
 
     /// Where a mark is along it.
     fn value(&self, m: &lg_app::levelling::Mark) -> i64 {
-        if self.by_fame { m.fame } else { m.played }
+        let share = if self.on_levels(m) {
+            self.split * (m.played as f32 / self.played_to.max(1) as f32).clamp(0.0, 1.0)
+        } else {
+            let f = (m.fame - self.fame_from) as f32 / (self.fame_to - self.fame_from).max(1) as f32;
+            self.split + (1.0 - self.split) * f.clamp(0.0, 1.0)
+        };
+        (share * SCALE as f32).round() as i64
     }
 
-    /// 0 at the start, 1 at now.
+    /// 0 at the start, 1 at the end.
     fn share(&self, v: i64) -> f32 {
-        ((v - self.from) as f32 / (self.to - self.from).max(1) as f32).clamp(0.0, 1.0)
+        (v as f32 / SCALE as f32).clamp(0.0, 1.0)
     }
 
     fn say(&self, v: i64) -> String {
-        if self.by_fame { format!("{} fame", thousands(v)) } else { format!("{} played", duration(v - self.from)) }
+        let share = self.share(v);
+        if share <= self.split {
+            let l = self.levels.iter().filter(|(at, _)| *at <= v).map(|(_, l)| *l).max().unwrap_or(1);
+            format!("level {l}")
+        } else {
+            let f = (share - self.split) / (1.0 - self.split);
+            format!("{} fame", thousands(self.fame_from + ((self.fame_to - self.fame_from) as f32 * f).round() as i64))
+        }
     }
 }
 
@@ -183,13 +187,11 @@ fn progress(
     app: &App,
     icons: &mut crate::icons::Icons,
     c: &lg_app::characters::Char,
-    by_fame: bool,
 ) -> i64 {
     let data = app.world.data();
     let all: Vec<&lg_app::levelling::Mark> = app.levelling.of(c.char_id).collect();
-    let axis = Axis::of(app, c, &all, by_fame);
+    let axis = Axis::of(app, c, &all);
     let marks: Vec<&lg_app::levelling::Mark> = all.iter().copied().filter(|m| axis.holds(m)).collect();
-    let done = !by_fame && axis.until < i64::MAX;
     let small = text(14.0);
     let f = text(16.0);
     let w = ui.available_width();
@@ -199,7 +201,7 @@ fn progress(
     let bar_y = r.top() + 92.0;
     let x_of = |share: f32| left + (right - left) * share;
     // the slider: where it was left (a share of the bar), at now when never moved
-    let sid = egui::Id::unique("levelling-slider").with((c.char_id, by_fame));
+    let sid = egui::Id::unique("levelling-slider").with(c.char_id);
     let mut share: f32 = ui.data(|d| d.get_temp(sid)).unwrap_or(1.0);
     if (resp.dragged() || resp.clicked())
         && let Some(q) = resp.interact_pointer_pos()
@@ -211,20 +213,17 @@ fn progress(
         share = 1.0;
         ui.data_mut(|d| d.insert_temp(sid, share));
     }
-    let at = axis.from + ((axis.to - axis.from) as f32 * share).round() as i64;
+    let at = (share * SCALE as f32).round() as i64;
     // the bar: its start (level 20 held there, or level 1), the part up to the slider gold
     let start = pos2(left - 30.0, bar_y);
-    if axis.by_fame {
+    if axis.split == 0.0 {
         painter.circle(start, 16.0, p.gold, Stroke::NONE);
         crate::jtext::draw(&painter, start, Align2::CENTER_CENTER, "20", &f, p.on_accent);
         widgets::quick_tip(
             ui,
             Rect::from_center_size(start, vec2(32.0, 32.0)),
             ("levelling-20", c.char_id),
-            &match all.iter().find(|m| matches!(m.kind, Kind::Level(l) if l >= 20)) {
-                Some(m) => format!("Level 20 after {} played: the road along the fame starts here", duration(m.played)),
-                None => "Level 20: the road along the fame starts here".to_string(),
-            },
+            "Level 20: the road along the fame starts here",
         );
     } else {
         painter.circle(start, 12.0, p.header, Stroke::new(1.5, p.gold));
@@ -234,11 +233,12 @@ fn progress(
     painter.rect_filled(track, 6.0, p.header);
     painter.rect_filled(Rect::from_min_max(track.min, pos2(x_of(share), track.max.y)), 6.0, p.gold.gamma_multiply(0.85));
     painter.rect_stroke(track, 6.0, Stroke::new(1.0, p.line), egui::StrokeKind::Inside);
-    let now = match (axis.by_fame, done) {
-        (true, _) if axis.to < c.fame => format!("8/8 at {} fame", thousands(axis.to)),
-        (true, _) => format!("{} fame", thousands(c.fame)),
-        (false, true) => format!("20 after {}", duration(axis.to)),
-        (false, false) => format!("level {}, {} played", c.level, duration(axis.to)),
+    let now = if c.level < 20 {
+        format!("level {}", c.level)
+    } else if axis.fame_to < c.fame {
+        format!("8/8 at {} fame", thousands(axis.fame_to))
+    } else {
+        format!("{} fame", thousands(c.fame))
     };
     crate::jtext::draw(&painter, pos2(right + 16.0, bar_y), Align2::LEFT_CENTER, &now, &f, p.gold);
     // the pots drunk, small below the bar: each in the first of two rows with room for it and its count
@@ -322,7 +322,7 @@ fn progress(
         widgets::quick_tip(ui, hit, ("levelling-got", k), &tip);
     }
     // the stages of the way to 20, above the bar: the place each run of level-ups was reached in
-    if !axis.by_fame {
+    {
         let mut stages: Vec<(&str, i32, i32, i64, i64)> = Vec::new();
         for m in &marks {
             let Kind::Level(l) = m.kind else { continue };
@@ -349,21 +349,33 @@ fn progress(
             widgets::quick_tip(ui, Rect::from_center_size(pos2(x, y), vec2(22.0, 22.0)), ("levelling-stage", k), &tip);
         }
         // the level-ups on the bar, each given room for its number
+        let mut last_x = f32::NEG_INFINITY;
         for (k, m) in marks.iter().enumerate() {
             let Kind::Level(l) = m.kind else { continue };
+            if !axis.on_levels(m) {
+                continue;
+            }
             let v = axis.value(m);
             let x = x_of(axis.share(v));
             let past = v <= at;
-            painter.circle(pos2(x, bar_y), 11.0, if past { p.gold } else { p.header }, Stroke::new(1.5, p.gold));
-            crate::jtext::draw(
-                &painter,
-                pos2(x, bar_y),
-                Align2::CENTER_CENTER,
-                &l.to_string(),
-                &small,
-                if past { p.on_accent } else { p.gold },
-            );
-            let tip = format!("Level {l} after {} played", duration(v));
+            // too close to the one before (or to 20): a dot, its number in the tooltip
+            let next_20 = marks.iter().filter(|n| matches!(n.kind, Kind::Level(20))).map(|n| x_of(axis.share(axis.value(n)))).next();
+            let crowded = l != 20 && (x - last_x < 23.0 || next_20.is_some_and(|x20| x20 - x < 23.0));
+            if crowded {
+                painter.circle(pos2(x, bar_y), 3.5, if past { p.on_accent } else { p.gold }, Stroke::NONE);
+            } else {
+                last_x = x;
+                painter.circle(pos2(x, bar_y), 11.0, if past { p.gold } else { p.header }, Stroke::new(1.5, p.gold));
+                crate::jtext::draw(
+                    &painter,
+                    pos2(x, bar_y),
+                    Align2::CENTER_CENTER,
+                    &l.to_string(),
+                    &small,
+                    if past { p.on_accent } else { p.gold },
+                );
+            }
+            let tip = if m.from.trim().is_empty() { format!("Level {l}") } else { format!("Level {l}, in {}", m.from) };
             widgets::quick_tip(ui, Rect::from_center_size(pos2(x, bar_y), vec2(22.0, 22.0)), ("levelling-level", k), &tip);
         }
     }
@@ -375,11 +387,7 @@ fn progress(
     }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     if marks.is_empty() {
-        let note = if by_fame {
-            "Nothing recorded yet: the Gobbler writes down levels and pots from now on, while you play this character."
-        } else {
-            "No level-ups recorded yet: the way to 20 goes along the time this character is played."
-        };
+        let note = "Nothing recorded yet: the Gobbler writes down levels and pots from now on, while you play this character.";
         crate::jtext::draw(&painter, pos2(left, bar_y + 40.0), Align2::LEFT_CENTER, note, &f, p.ink_muted);
     }
     at
@@ -392,7 +400,7 @@ fn stat_bars(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icon
     let data = app.world.data();
     let Some(max) = data.class(c.class_type).map(|k| k.max_stats) else { return };
     let marks: Vec<&lg_app::levelling::Mark> = app.levelling.of(c.char_id).collect();
-    let axis = Axis::of(app, c, &marks, c.level >= 20);
+    let axis = Axis::of(app, c, &marks);
     let base = c.base_stats.clone().unwrap_or_default();
     let f = text(20.0);
     let small = text(17.0);
