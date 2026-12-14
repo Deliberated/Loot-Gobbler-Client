@@ -354,7 +354,7 @@ impl Holo {
         parts.push(format!("{} items", crate::profile::num(items)));
         let line = parts.join("  ·  ");
         let r = jtext::draw(&hp, pos2(cx, y), Align2::CENTER_TOP, &line, &text((17.0 * s).max(13.0)), HOLO.gamma_multiply(0.8));
-        y = r.bottom() + 10.0 * s;
+        y = r.bottom() + 6.0 * s;
         for i in 0..n {
             // the latest at the left
             let x = cx + (i as f32 - (n as f32 - 1.0) / 2.0) * 16.0 * s;
@@ -367,24 +367,28 @@ impl Holo {
                 hp.rect_stroke(d, 0.0, Stroke::new(1.5, HOLO_DIM), StrokeKind::Inside);
             }
         }
-        let head_bottom = y + 14.0 * s;
+        let head_bottom = y + 10.0 * s;
         // the desk and its floor at the bottom of the frame
-        let (rx, ry, body) = (175.0 * s, 32.0 * s, 62.0 * s);
-        let top = pos2(cx, frame.bottom() - body - ry * 2.3 - 12.0 * s);
+        // (the desk and the crew a little smaller: the more room for the hologram)
+        let d = s * 0.8;
+        let (rx, ry, body) = (175.0 * d, 32.0 * d, 62.0 * d);
+        let top = pos2(cx, frame.bottom() - body - ry * 2.3 - 12.0 * d);
         // the hologram over the desk: the season's caravan
-        let pic = Rect::from_min_max(pos2(cx - 380.0 * s, head_bottom + 6.0 * s), pos2(cx + 380.0 * s, top.y - ry - 40.0 * s));
+        let pic = Rect::from_min_max(pos2(cx - 380.0 * s, head_bottom + 4.0 * s), pos2(cx + 380.0 * s, top.y - ry - 12.0 * d));
         // the players: two behind the desk (before it), two at its front corners (after it)
-        let fig = 84.0 * s;
+        let fig = 84.0 * d;
         let crew: Vec<&CaravanMember> = sm.iter().filter(|m| m.character.is_some()).take(4).collect();
         let tint = Color32::from_rgb(0xD8, 0xF6, 0xFF).gamma_multiply(flick);
         let names = text((14.0 * s).max(12.0));
         let mut tips: Vec<(Rect, String)> = Vec::new();
-        let back = [(-0.66f32, false), (0.66, true)];
+        // two out at the sides, a step behind the two at the desk's corners (none behind it: the hologram reaches
+        // down to it)
+        let back = [(-1.0f32, false), (1.0, true)];
         for (i, (t, left)) in back.iter().enumerate() {
             if let Some(m) = crew.get(i + 2) {
-                let r = Rect::from_center_size(pos2(cx + t * rx, top.y - fig * 0.32), vec2(fig, fig));
+                let r = Rect::from_center_size(pos2(cx + t * (rx * 1.32 + fig * 1.15), top.y + body * 0.45), vec2(fig, fig));
                 figure(ui, icons, data, &hp, m, r, *left, tint);
-                jtext::draw(&hp, pos2(r.center().x, r.top() + 4.0 * s), Align2::CENTER_BOTTOM, &m.ign, &names, HOLO.gamma_multiply(0.85));
+                jtext::draw(&hp, pos2(r.center().x, r.bottom() + 2.0 * s), Align2::CENTER_TOP, &m.ign, &names, HOLO.gamma_multiply(0.85));
                 tips.push((r, format!("{}: {} items that season", m.ign, m.total)));
             }
         }
