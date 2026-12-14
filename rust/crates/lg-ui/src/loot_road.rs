@@ -186,7 +186,9 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
         rows.push(b);
     }
     rows.extend(pending);
-    let height = LINE_Y + 28.0 + rows.len() as f32 * ROW_H + 24.0;
+    // the forge's row under the branches, when the forge made anything from these drops
+    let forge_rows = usize::from(!road.crafts.is_empty());
+    let height = LINE_Y + 28.0 + (rows.len() + forge_rows) as f32 * ROW_H + 24.0;
     let (r, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let painter = ui.painter_at(r);
     let x = |run: usize| r.left() + NAMES_W + (run as f32 + 0.5) * step;
@@ -214,8 +216,11 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
             y_of_branch[i] = Some(y);
         }
     }
+    // where each drop's picture is, for the forge's lines: (branch, drop) -> its rectangle
+    let mut drop_at: std::collections::HashMap<(usize, usize), Rect> = std::collections::HashMap::new();
     for (k, b) in rows.iter().enumerate() {
         let y = ys[k];
+        let bi = index_of(b);
         let col = colour(p, b.end);
         let x0 = x(b.runs[0]);
         let x1 = x(*b.runs.last().expect("a run"));
@@ -259,7 +264,7 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
         widgets::tip(ui, Rect::from_min_max(pos2(x0 - 4.0, y - 6.0), pos2(x1 + 4.0, y + 6.0)), ("branch", k), &branch_tip(app, b));
         // the drops above their runs, side by side when one run brought several
         let mut at_run: Vec<(usize, usize)> = Vec::new();
-        for d in &b.drops {
+        for (di, d) in b.drops.iter().enumerate() {
             let nth = match at_run.iter_mut().find(|(r, _)| *r == d.run) {
                 Some((_, n)) => {
                     *n += 1;
@@ -273,12 +278,19 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
             let c = pos2(x(d.run) + nth as f32 * (ICON + 2.0), y - ICON / 2.0 - 7.0);
             let ir = Rect::from_center_size(c, vec2(ICON, ICON));
             let stop = matches!(b.end, End::Got { item, .. } if item == d.item) && d.new;
-            painter.rect_filled(ir.expand(1.0), 4.0, if d.worn { p.gold.gamma_multiply(0.18) } else { Color32::from_black_alpha(60) });
-            if d.worn {
+            if let Some(bi) = bi {
+                drop_at.insert((bi, di), ir);
+            }
+            let kept = d.kept();
+            painter.rect_filled(ir.expand(1.0), 4.0, if kept { p.gold.gamma_multiply(0.18) } else { Color32::from_black_alpha(60) });
+            if kept {
                 painter.rect_stroke(ir.expand(1.0), 4.0, Stroke::new(2.0, p.gold), egui::StrokeKind::Outside);
             }
             if let Some(t) = icons.object(ui.ctx(), data, d.item, ICON as u32) {
                 painter.image(t.id(), ir.shrink(1.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            }
+            if kept {
+                badge(&painter, p, ir, keep_letter(d));
             }
             if stop {
                 // the flag on the loot that ended it
@@ -297,8 +309,8 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
                 Some(p.ink_soft),
                 false,
             )]);
-            if d.worn {
-                lines.push(vec![("Equipped afterwards".into(), Some(p.gold), false)]);
+            for k in keep_words(app, d) {
+                lines.push(vec![(k, Some(p.gold), false)]);
             }
             if !d.new {
                 lines.push(vec![("Not the first from here".into(), Some(p.ink_muted), false)]);
@@ -319,10 +331,114 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
         }
         crate::jtext::draw(&painter, pos2(ex, y), Align2::LEFT_CENTER, &words, &f, col);
     }
+    // the forge's row: what it made, with lines from the drops that went in
+    if !road.crafts.is_empty() {
+        let y = line_y + 28.0 + rows.len() as f32 * ROW_H + ROW_H / 2.0 + 6.0;
+        crate::jtext::draw(&painter, pos2(r.left() + NAMES_W - 16.0, y), Align2::RIGHT_CENTER, "Forged", &f, p.gold);
+        let mut taken: Vec<f32> = Vec::new();
+        for (k, c) in road.crafts.iter().enumerate() {
+            // side by side when several come close
+            let mut cx = x(c.run) + ICON;
+            while taken.iter().any(|&t| (t - cx).abs() < ICON + 4.0) {
+                cx += ICON + 4.0;
+            }
+            taken.push(cx);
+            let ir = Rect::from_center_size(pos2(cx, y), vec2(ICON, ICON));
+            for from in &c.from {
+                if let Some(dr) = drop_at.get(from) {
+                    let a = dr.center_bottom() + vec2(0.0, 2.0);
+                    let b = ir.center_top() - vec2(0.0, 2.0);
+                    let mid = (a.y + b.y) / 2.0;
+                    let curve = egui::epaint::CubicBezierShape::from_points_stroke(
+                        [a, pos2(a.x, mid), pos2(b.x, mid), b],
+                        false,
+                        Color32::TRANSPARENT,
+                        Stroke::new(1.5, p.gold.gamma_multiply(0.7)),
+                    );
+                    painter.add(curve);
+                }
+            }
+            painter.rect_filled(ir.expand(1.0), 4.0, p.gold.gamma_multiply(0.18));
+            painter.rect_stroke(ir.expand(1.0), 4.0, Stroke::new(2.0, p.gold), egui::StrokeKind::Outside);
+            // one of several: the first, faded, with a question mark
+            let shown = if c.made > 0 { c.made } else { c.options.first().copied().unwrap_or(0) };
+            if let Some(t) = icons.object(ui.ctx(), data, shown, ICON as u32) {
+                let tint = if c.made > 0 { Color32::WHITE } else { Color32::from_white_alpha(90) };
+                painter.image(t.id(), ir.shrink(1.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
+            }
+            if c.made < 0 {
+                badge(&painter, p, ir, "?");
+            }
+            let name = |id: i32| data.items.item(id).map_or(format!("Item {id}"), |i| i.name.clone());
+            let mut lines = if c.made > 0 {
+                widgets::item_tip_lines(data, c.made, None, "")
+            } else {
+                vec![
+                    vec![("Made one of these:".to_string(), Some(p.gold), false)],
+                    vec![(c.options.iter().map(|&i| name(i)).collect::<Vec<_>>().join(", "), Some(p.ink_soft), false)],
+                    vec![("(which one is known for what you forge from now on)".to_string(), Some(p.ink_muted), false)],
+                ]
+            };
+            let mut made_of: Vec<String> = c.from.iter().map(|&(bi, di)| name(road.branches[bi].drops[di].item)).collect();
+            made_of.extend(c.others.iter().map(|&i| name(i)));
+            let when = app.zone.local_date_time(c.at);
+            lines.push(vec![(
+                format!("Forged {} from {}", when[..when.len().min(16)].replace('T', " "), made_of.join(" + ")),
+                Some(p.gold),
+                false,
+            )]);
+            if c.char_id > 0 && c.char_id != road.char_id {
+                let by = app.characters.get(c.char_id).map_or("another character".to_string(), |o| format!("your {}", o.class_name));
+                lines.push(vec![(format!("by {by}"), Some(p.ink_soft), false)]);
+            }
+            widgets::rich_tip(ui, ir, ("craft", k, c.at), &lines);
+            if c.made > 0 {
+                widgets::item_link(ui, data, ir, c.made);
+            }
+        }
+    }
     if !singles && !road.singles.is_empty() {
         let t = format!("+ {} run once without loot: the dots on {who}'s line", plural(road.singles.len(), "dungeon", "dungeons"));
         crate::jtext::draw(&painter, pos2(r.left() + NAMES_W, r.bottom() - 10.0), Align2::LEFT_CENTER, &t, &small, p.ink_muted);
     }
+}
+
+/// The letter of how a drop was kept: E equipped, F forged, V the vault.
+fn keep_letter(d: &lg_app::loot_road::Drop) -> &'static str {
+    if d.worn {
+        "E"
+    } else if d.forged.is_some_and(|m| m != 0) {
+        "F"
+    } else {
+        "V"
+    }
+}
+
+/// Every way a drop was kept, for its tooltip.
+fn keep_words(app: &App, d: &lg_app::loot_road::Drop) -> Vec<String> {
+    let mut v = Vec::new();
+    if d.worn {
+        v.push("Equipped afterwards".to_string());
+    }
+    if d.vault {
+        v.push("Put in the vault".to_string());
+    }
+    match d.forged {
+        Some(m) if m > 0 => {
+            v.push(format!("Forged into {}", app.world.data().items.item(m).map_or(format!("Item {m}"), |i| i.name.clone())))
+        }
+        Some(-1) => v.push("Forged into something (see the forge's row)".to_string()),
+        Some(_) => v.push("Dismantled in the forge".to_string()),
+        None => {}
+    }
+    v
+}
+
+/// A small letter in the drop's corner.
+fn badge(painter: &egui::Painter, p: &Palette, ir: Rect, letter: &str) {
+    let c = ir.right_bottom() + vec2(-1.0, -1.0);
+    painter.circle(c, 6.5, p.gold, Stroke::new(1.0, p.header));
+    crate::jtext::draw(painter, c + vec2(0.0, 0.5), Align2::CENTER_CENTER, letter, &text(12.0), p.on_accent);
 }
 
 /// Which of the branch's runs `run` is (1: its first).
@@ -339,10 +455,10 @@ fn branch_tip(app: &App, b: &Branch) -> String {
     if let (Some(f), Some(l)) = (b.starts.first(), b.starts.last()) {
         t += &if day(*f) == day(*l) { format!(", {}", day(*f)) } else { format!(", {} to {}", day(*f), day(*l)) };
     }
-    let worn = b.drops.iter().filter(|d| d.worn).count();
+    let kept = b.drops.iter().filter(|d| d.kept()).count();
     t += &format!("\n{}", plural(b.drops.len(), "drop", "drops"));
-    if worn > 0 {
-        t += &format!(", {worn} equipped afterwards");
+    if kept > 0 {
+        t += &format!(", {kept} kept");
     }
     t
 }
@@ -363,7 +479,7 @@ fn legend(ui: &mut Ui, p: &Palette) {
             ui.painter().line_segment([pos2(r.left(), r.center().y), pos2(r.left() + 16.0, r.center().y)], Stroke::new(3.0, c));
             crate::jtext::draw(ui.painter(), pos2(r.left() + 22.0, r.center().y), Align2::LEFT_CENTER, t, &f, c);
         }
-        let t = "equipped afterwards";
+        let t = "kept: E equipped, V in the vault, F forged (the forge's row shows what it made)";
         let tw = ui.painter().layout_no_wrap(t.into(), f.clone(), p.ink_soft).size().x;
         let (r, _) = ui.allocate_exact_size(vec2(tw + 28.0, 20.0), Sense::hover());
         let b = Rect::from_center_size(pos2(r.left() + 8.0, r.center().y), vec2(14.0, 14.0));

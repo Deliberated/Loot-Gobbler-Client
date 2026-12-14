@@ -70,7 +70,13 @@ impl ItemUse {
         remove(col, &used, collection::FORGED, "Forge", c.now, time);
         // what it made, and from what (the loot road shows both as kept)
         let made: Vec<i32> = types.into_iter().filter(|&t| t > 0).collect();
-        col.forges.push(collection::Forging { at: c.now, char_id: playing, made, used: used.iter().map(|u| u.id).collect() });
+        col.forges.push(collection::Forging {
+            at: c.now,
+            char_id: playing,
+            made,
+            used: used.iter().map(|u| u.id).collect(),
+            guessed: false,
+        });
         col.forges_dirty = true;
     }
 

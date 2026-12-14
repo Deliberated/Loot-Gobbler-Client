@@ -37,7 +37,8 @@ pub struct Drop {
     pub worn: bool,
     /// It went into the vault afterwards.
     pub vault: bool,
-    /// It went into the forge: what that made (0: nothing known, as when dismantled for essence).
+    /// It went into the forge: what that made (-1: something crafted, which not known; 0: nothing, as when
+    /// dismantled for essence).
     pub forged: Option<i32>,
     /// The first of its kind for this character from this dungeon.
     pub new: bool,
@@ -46,7 +47,7 @@ pub struct Drop {
 impl Drop {
     /// Worth keeping: equipped, put in the vault, or forged into something.
     pub fn kept(&self) -> bool {
-        self.worn || self.vault || self.forged.is_some_and(|m| m > 0)
+        self.worn || self.vault || self.forged.is_some_and(|m| m != 0)
     }
 }
 
@@ -56,7 +57,9 @@ pub struct Craft {
     pub at: i64,
     /// The character's run it came after (its last run started before it).
     pub run: usize,
+    /// What it made (-1: one of `options`).
     pub made: i32,
+    pub options: Vec<i32>,
     /// Who forged it (another character may have used the drops).
     pub char_id: i32,
     /// The drops that went in: branch and drop (indices into the road's branches and their drops).
@@ -124,6 +127,47 @@ pub struct LootRoads {
     pub roads: Vec<Road>,
     /// What they were worked out from: a change works them out again.
     seen: Option<[i64; 8]>,
+}
+
+/// What went into the vault, from the holdings journal: item name -> when. A vault visit's "+n Item" (new copies
+/// there since the visit before), and a move from you into a vault chest.
+fn vaulted(journal: &[String], zone: &Zone) -> HashMap<String, Vec<i64>> {
+    let mut out: HashMap<String, Vec<i64>> = HashMap::new();
+    for line in journal {
+        let Some((time, rest)) = line.split_once("  ") else { continue };
+        let rest = rest.trim_start();
+        if !rest.starts_with("vault") {
+            continue;
+        }
+        let Some(at) = zone.parse_local(time) else { continue };
+        let text = rest.split_once(' ').map_or("", |(_, t)| t).trim_start();
+        if let Some(m) = text.strip_prefix("move: ") {
+            // "A, slot n (item a) <-> B, slot m (item b)": a goes to B, b to A
+            let Some((a, b)) = m.split_once(" <-> ") else { continue };
+            let side = |s: &str| -> Option<(String, String)> {
+                let (who, r) = s.split_once(", slot ")?;
+                let item = r.split_once(" (")?.1.strip_suffix(')')?;
+                Some((who.trim().to_string(), item.to_string()))
+            };
+            let (Some((wa, ia)), Some((wb, ib))) = (side(a), side(b)) else { continue };
+            let into_vault = |from: &str, to: &str| from == "you" && to != "you" && !to.starts_with("Gift");
+            for (item, go) in [(ia, into_vault(&wa, &wb)), (ib, into_vault(&wb, &wa))] {
+                if go && item != "empty" {
+                    out.entry(item).or_default().push(at);
+                }
+            }
+        } else if text.starts_with("vault visit") {
+            // "...: 405 copies (+30 / -4)  +1 A, +2 B, -1 C"
+            let Some((_, list)) = text.split_once(")  ") else { continue };
+            for part in list.split(", ") {
+                let Some(p) = part.trim().strip_prefix('+') else { continue };
+                if let Some((_, name)) = p.split_once(' ') {
+                    out.entry(name.to_string()).or_default().push(at);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The character's equips from the holdings journal: when, and the item's name.
@@ -195,26 +239,44 @@ pub fn forgings(collection: &Collection, data: &lg_gamedata::GameData) -> Vec<co
             let g = gone.entry(f.at).or_insert_with(|| collection::Forging {
                 at: f.at,
                 char_id: f.seen.as_ref().map_or(0, |s| s.char_id),
+                guessed: true,
                 ..Default::default()
             });
             g.used.push(id);
         }
     }
     let labels = |i: i32| data.items.item(i).map(|it| it.labels.iter().cloned().collect()).unwrap_or_default();
+    // what the collection does not watch (set tokens, essences...) went in unseen
+    let unseen = |i: i32| !data.items.item(i).is_some_and(|it| it.is_collectible());
     for (at, mut g) in gone {
         if out.iter().any(|f| (f.at - at).abs() <= SAME_FORGE_MS) {
             continue;
         }
         g.used.sort_unstable();
-        // the recipe it fits; of several the one asking the most
-        let mut fits: Vec<(&i32, &lg_gamedata::st_sets::Recipe)> =
-            data.recipes.iter().filter(|(_, r)| r.made_from(&g.used, labels)).collect();
-        fits.sort_by_key(|(id, r)| (std::cmp::Reverse(r.items.len() + r.labels.len()), **id));
-        g.made = fits.first().map(|(id, _)| vec![**id]).unwrap_or_default();
+        // the recipes it fits with nothing missing, else those it fits with only unwatched items missing; several: one
+        // of them; none: dismantled
+        let fits = |unseen: &dyn Fn(i32) -> bool| -> Vec<i32> {
+            data.recipes.iter().filter(|(_, r)| r.made_from(&g.used, labels, unseen)).map(|(id, _)| *id).collect()
+        };
+        let exact = fits(&|_| false);
+        let loose = if exact.is_empty() { fits(&unseen) } else { exact };
+        let mut loose = loose;
+        loose.sort_unstable();
+        g.made = loose;
         out.push(g);
     }
     out.sort_by_key(|f| f.at);
     out
+}
+
+/// What a forge use made: its item, -1 one of several, 0 nothing.
+fn made(f: &collection::Forging) -> i32 {
+    match f.made[..] {
+        [] => 0,
+        [m] => m,
+        [m, ..] if !f.guessed => m,
+        _ => -1,
+    }
 }
 
 /// Every character's road, the one played last first.
@@ -249,13 +311,7 @@ pub fn roads(
         d.sort_unstable();
     }
     let equips = equips(journal, zone);
-    // the vault's new copies of each item, by time
-    let mut vaulted: HashMap<i32, Vec<i64>> = HashMap::new();
-    for (id, e) in collection.all() {
-        for f in e.history.iter().flatten().filter(|f| f.source == collection::VAULT && f.at > 0) {
-            vaulted.entry(id).or_default().push(f.at);
-        }
-    }
+    let vaulted = vaulted(journal, zone);
     // each forge use takes, of every item put in, the latest drop of it before (not taken yet): (item, drop time) ->
     // the use
     let forges = forgings(collection, data);
@@ -304,8 +360,8 @@ pub fn roads(
                 let (v, current) = list[i];
                 let end = if current { i64::MAX } else { v.start + v.duration_ms.max(0) + AFTER_MS };
                 for &(at, item) in drops.get(d).into_iter().flatten().filter(|(at, _)| *at >= v.start && *at <= end) {
-                    let vault = vaulted.get(&item).is_some_and(|v| v.iter().any(|&t| t > at));
-                    let forged = forged.get(&(item, at)).map(|&k| forges[k].made.first().copied().unwrap_or(0));
+                    let vault = name(item).and_then(|n| vaulted.get(n)).is_some_and(|v| v.iter().any(|&t| t > at));
+                    let forged = forged.get(&(item, at)).map(|&k| made(&forges[k]));
                     ds.push(Drop { run: i, item, at, worn: worn(item, at), vault, forged, new: got.insert(item) });
                 }
             }
@@ -353,7 +409,8 @@ pub fn roads(
                     None => crafts.push(Craft {
                         at: f.at,
                         run: list.iter().rposition(|(v, _)| v.start <= f.at).unwrap_or(0),
-                        made: f.made.first().copied().unwrap_or(0),
+                        made: made(f),
+                        options: if made(f) == -1 { f.made.clone() } else { Vec::new() },
                         char_id: f.char_id,
                         from: vec![(bi, di)],
                         others: Vec::new(),
@@ -371,7 +428,7 @@ pub fn roads(
             }
             c.others = others;
         }
-        crafts.retain(|c| c.made > 0);
+        crafts.retain(|c| c.made != 0);
         crafts.sort_by_key(|c| c.at);
         out.push(Road {
             char_id,
@@ -556,7 +613,7 @@ mod tests {
         assert_eq!((c.made, c.run, c.from.len()), (12, 4, 2));
         // the log, once kept, wins over the recipes
         let mut col2 = col;
-        col2.forges.push(crate::collection::Forging { at: 45 * MIN + 100, char_id: 7, made: vec![99], used: vec![10, 11] });
+        col2.forges.push(crate::collection::Forging { at: 45 * MIN + 100, char_id: 7, made: vec![99], used: vec![10, 11], guessed: false });
         let r = &roads(&visits, &chars, &col2, &[], &Zone::default(), &g)[0];
         assert_eq!(r.crafts[0].made, 99);
     }

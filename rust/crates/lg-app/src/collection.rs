@@ -202,6 +202,8 @@ pub struct Forging {
     pub char_id: i32,
     pub made: Vec<i32>,
     pub used: Vec<i32>,
+    /// Not logged but told by the recipes afterwards: `made` lists what it may have made (several: one of them).
+    pub guessed: bool,
 }
 
 /// The file of [`Collection::forges`]: one "at,char,made;made,used;used" line each.
@@ -217,7 +219,9 @@ impl Forging {
         let f: Vec<&str> = line.trim().split(',').collect();
         let list = |s: &str| s.split(';').filter_map(|x| x.trim().parse().ok()).collect();
         match f[..] {
-            [at, ch, made, used] => Some(Forging { at: at.parse().ok()?, char_id: ch.parse().ok()?, made: list(made), used: list(used) }),
+            [at, ch, made, used] => {
+                Some(Forging { at: at.parse().ok()?, char_id: ch.parse().ok()?, made: list(made), used: list(used), guessed: false })
+            }
             _ => None,
         }
     }
@@ -675,10 +679,10 @@ fn parse_entries(text: &str) -> Result<Vec<(i32, Entry)>, crate::java::Thrown> {
 mod tests {
     #[test]
     fn forge_log_lines_read_back() {
-        let f = super::Forging { at: 1_700_000_000_000, char_id: 523, made: vec![5333], used: vec![2878, 3007] };
+        let f = super::Forging { at: 1_700_000_000_000, char_id: 523, made: vec![5333], used: vec![2878, 3007], guessed: false };
         assert_eq!(f.line(), "1700000000000,523,5333,2878;3007");
         assert_eq!(super::Forging::parse(&f.line()), Some(f));
-        let none = super::Forging { at: 5, char_id: 1, made: Vec::new(), used: vec![9] };
+        let none = super::Forging { at: 5, char_id: 1, made: Vec::new(), used: vec![9], guessed: false };
         assert_eq!(super::Forging::parse(&none.line()), Some(none));
         assert_eq!(super::Forging::parse("junk"), None);
     }

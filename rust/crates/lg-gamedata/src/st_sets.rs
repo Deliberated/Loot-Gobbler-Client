@@ -210,13 +210,19 @@ pub struct Recipe {
 
 impl Recipe {
     /// Whether `used` (the items put into the forge) make it, every one of them taken: the named items first, then
-    /// the labelled ones; `labels_of` gives an item's labels.
-    pub fn made_from(&self, used: &[i32], labels_of: impl Fn(i32) -> Vec<String>) -> bool {
+    /// the labelled ones; `labels_of` gives an item's labels. A named item `unseen` says was not watched (not among
+    /// `used` though it went in) may be missing; the labelled ones may not.
+    pub fn made_from(&self, used: &[i32], labels_of: impl Fn(i32) -> Vec<String>, unseen: impl Fn(i32) -> bool) -> bool {
         let mut left: Vec<i32> = used.to_vec();
         for &(id, n) in &self.items {
             for _ in 0..n {
-                let Some(i) = left.iter().position(|&u| u == id) else { return false };
-                left.remove(i);
+                match left.iter().position(|&u| u == id) {
+                    Some(i) => {
+                        left.remove(i);
+                    }
+                    None if unseen(id) => {}
+                    None => return false,
+                }
             }
         }
         for (label, n) in &self.labels {
@@ -225,7 +231,7 @@ impl Recipe {
                 left.remove(i);
             }
         }
-        left.is_empty() && !(self.items.is_empty() && self.labels.is_empty())
+        left.is_empty() && !used.is_empty()
     }
 }
 
@@ -323,9 +329,12 @@ mod token_tests {
         let d = &r[&0x14D5];
         assert_eq!(d.items, [(0xb3e, 1)]);
         let labels = |i: i32| if i == 77 { vec!["ORG_SPECTRAL_CORE".to_string()] } else { Vec::new() };
-        assert!(d.made_from(&[77, 0xb3e], labels));
-        assert!(!d.made_from(&[0xb3e], labels), "the vial missing");
-        assert!(!d.made_from(&[0xb3e, 77, 5], labels), "something more went in");
+        let seen = |_: i32| false;
+        assert!(d.made_from(&[77, 0xb3e], labels, seen));
+        assert!(!d.made_from(&[0xb3e], labels, seen), "the vial missing");
+        assert!(!d.made_from(&[0xb3e, 77, 5], labels, seen), "something more went in");
+        // the amulet not watched: the vial alone fits
+        assert!(d.made_from(&[77], labels, |i| i == 0xb3e));
     }
 
     #[test]
