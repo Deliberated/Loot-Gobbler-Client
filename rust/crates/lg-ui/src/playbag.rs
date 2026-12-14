@@ -359,6 +359,19 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
                 ui.add_space(10.0);
                 crate::loot_road::section(ui, p, app, props, icons);
             }
+            // exaltations: each class's road, a stretch for each of its characters
+            "Exaltations" => {
+                ui.add_space(18.0);
+                heading(ui, p, "Exaltations");
+                ui.add_space(4.0);
+                soft(
+                    ui,
+                    p,
+                    "Each character of a class has to get to level 20 and 8/8 first; then which exaltations the class got while you played it.",
+                );
+                ui.add_space(10.0);
+                crate::exalt_road::section(ui, p, app, props, icons);
+            }
             _ => {
                 ui.add_space(18.0);
                 muted(ui, "Under construction, content coming soon");
