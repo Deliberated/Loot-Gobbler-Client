@@ -171,7 +171,7 @@ fn pickers(
         // every character together: the latest ones' pictures overlapping
         {
             let runs: usize = roads.iter().map(|r| r.runs).sum();
-            let label = format!("All characters Â· {}", plural(runs, "run", "runs"));
+            let label = format!("All characters · {}", plural(runs, "run", "runs"));
             let faces: Vec<_> = roads
                 .iter()
                 .take(3)
@@ -214,7 +214,7 @@ fn pickers(
             let c = app.characters.get(r.char_id);
             let name = c.map_or("Character".to_string(), |c| c.class_name.clone());
             let dead = c.is_some_and(|c| !c.alive);
-            let label = format!("{name} Â· {}{}", plural(r.runs, "run", "runs"), if dead { " Â· dead" } else { "" });
+            let label = format!("{name} · {}{}", plural(r.runs, "run", "runs"), if dead { " · dead" } else { "" });
             let tex = c.and_then(|c| icons.skin(ui.ctx(), data, if c.skin > 0 { c.skin } else { c.class_type }, c.tex1, c.tex2, 22));
             let tw = ui.painter().layout_no_wrap(label.clone(), f.clone(), p.ink).size().x;
             let (rect, resp) = ui.allocate_exact_size(vec2(tw + 46.0, 30.0), Sense::click());
@@ -374,7 +374,7 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
             painter.image(t.id(), pr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             left -= s + 4.0;
         }
-        crate::jtext::draw(&painter, pos2(left, y + 1.0), Align2::RIGHT_CENTER, &format!("Ã—{}", b.runs.len()), &small, p.ink_muted);
+        crate::jtext::draw(&painter, pos2(left, y + 1.0), Align2::RIGHT_CENTER, &format!("×{}", b.runs.len()), &small, p.ink_muted);
         // the branch through its runs
         painter.line_segment([pos2(x0, y), pos2(x1, y)], Stroke::new(if b.runs.len() > 1 { 4.0 } else { 2.0 }, col));
         for &run in &b.runs {
