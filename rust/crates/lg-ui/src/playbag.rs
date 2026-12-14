@@ -394,7 +394,11 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
     let mut groups: Vec<crate::treemap::Group> = lg_gamedata::items::CATEGORIES
         .iter()
         .zip(kind_colour)
-        .map(|(n, colour)| crate::treemap::Group { name: n.to_string(), parts: Vec::new(), colour })
+        // the last kind (equippable consumables, forge materials...) as Equippables
+        .map(|(n, colour)| {
+            let name = if *n == "Other" { "Equippables".to_string() } else { n.to_string() };
+            crate::treemap::Group { name, parts: Vec::new(), colour }
+        })
         .collect();
     for (id, n) in &loot.items {
         let it = data.items.item(*id);

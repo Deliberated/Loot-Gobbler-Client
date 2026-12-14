@@ -21,6 +21,8 @@ pub struct Part {
     pub cluster: String,
 }
 
+/// The least share of the treemap a group takes, so a small one still shows its parts.
+const MIN_SHARE: f64 = 0.1;
 /// A cluster's name above its parts.
 const CLUSTER_HEAD: f32 = 17.0;
 
@@ -104,7 +106,9 @@ pub fn treemap(ui: &mut Ui, p: &Palette, id: &str, groups: &[Group], h: f32, tel
     }
     let painter = ui.painter_at(rect.expand(2.0));
     let head = widgets::small();
-    let boxes = squarify(&order.iter().map(|g| g.total()).collect::<Vec<_>>(), rect);
+    // a small group given room enough to show its parts: at least a tenth of the whole (the rest as big as they are)
+    let all: f64 = order.iter().map(|g| g.total()).sum();
+    let boxes = squarify(&order.iter().map(|g| g.total().max(all * MIN_SHARE)).collect::<Vec<_>>(), rect);
     for (gi, (g, b)) in order.iter().zip(boxes).enumerate() {
         let b = b.shrink(GAP / 2.0);
         if b.width() < 2.0 || b.height() < 2.0 {
@@ -115,16 +119,21 @@ pub fn treemap(ui: &mut Ui, p: &Palette, id: &str, groups: &[Group], h: f32, tel
         // the group's name and total above its parts, where there is room
         let has_head = b.height() > HEAD * 2.0 && b.width() > 60.0;
         if has_head {
-            let total = g.total();
-            crate::jtext::draw(&painter, pos2(b.left() + 8.0, b.top() + HEAD / 2.0 + 1.0), Align2::LEFT_CENTER, &g.name, &head, p.ink);
-            crate::jtext::draw(
-                &painter,
-                pos2(b.right() - 8.0, b.top() + HEAD / 2.0 + 1.0),
-                Align2::RIGHT_CENTER,
-                &tell(total),
-                &head,
-                p.ink_muted,
-            );
+            let total = tell(g.total());
+            let name =
+                crate::jtext::draw(&painter, pos2(b.left() + 8.0, b.top() + HEAD / 2.0 + 1.0), Align2::LEFT_CENTER, &g.name, &head, p.ink);
+            // its total beside it where both fit
+            let tw = crate::jtext::width(&painter, &total, &head);
+            if name.right() + 10.0 + tw <= b.right() - 8.0 {
+                crate::jtext::draw(
+                    &painter,
+                    pos2(b.right() - 8.0, b.top() + HEAD / 2.0 + 1.0),
+                    Align2::RIGHT_CENTER,
+                    &total,
+                    &head,
+                    p.ink_muted,
+                );
+            }
         }
         let inner =
             Rect::from_min_max(pos2(b.left() + GAP, b.top() + if has_head { HEAD } else { GAP }), pos2(b.right() - GAP, b.bottom() - GAP));
@@ -152,12 +161,11 @@ pub fn treemap(ui: &mut Ui, p: &Palette, id: &str, groups: &[Group], h: f32, tel
                 let labelled = fb.height() > CLUSTER_HEAD * 2.0 && fb.width() > 56.0;
                 if labelled {
                     let f = widgets::text(12.0);
-                    let label = format!("{cname} {}", tell(sum(parts)).split(' ').next().unwrap_or(""));
                     crate::jtext::draw(
                         &painter,
                         pos2(fb.left() + 5.0, fb.top() + CLUSTER_HEAD / 2.0),
                         Align2::LEFT_CENTER,
-                        &label,
+                        cname,
                         &f,
                         p.ink_soft,
                     );
@@ -183,12 +191,12 @@ pub fn treemap(ui: &mut Ui, p: &Palette, id: &str, groups: &[Group], h: f32, tel
                     egui::Stroke::new(1.0, colour.gamma_multiply(0.55)),
                     egui::StrokeKind::Inside,
                 );
-                if let Some(t) = &part.icon
-                    && c.width() >= ICON + 4.0
-                    && c.height() >= ICON + 4.0
-                {
+                // the icon as big as the cell lets it, in whole steps of the sprites' 8 pixels (they stay crisp)
+                let side = c.width().min(c.height()) - 4.0;
+                let size = [ICON, 24.0, 16.0, 8.0].into_iter().find(|s| *s <= side);
+                if let (Some(t), Some(size)) = (&part.icon, size) {
                     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                    painter.image(t.id(), Rect::from_center_size(c.center(), vec2(ICON, ICON)), uv, Color32::WHITE);
+                    painter.image(t.id(), Rect::from_center_size(c.center(), vec2(size, size)), uv, Color32::WHITE);
                 }
                 let within = if cname.is_empty() { g.name.clone() } else { format!("{}, {cname}", g.name) };
                 widgets::quick_tip(ui, c, ("treemap", id, gi, k), &format!("{}: {}\n{within}", part.name, tell(part.value)));
