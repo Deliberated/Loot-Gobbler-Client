@@ -1,6 +1,7 @@
-//! The loot road: for each character, the dungeons it ran in its own order, what dropped in each run, what it
-//! equipped afterwards, and why it stopped running each dungeon (the last new loot, just once, nothing new, or still
-//! at it). The Playbag's "Farming loot" viewpoint draws it.
+//! The loot road: for each character, the dungeons it ran in its own order, what dropped in each run, which of it
+//! was kept (equipped, put in the vault, or forged into something: then also what the forge made), and why it
+//! stopped running each dungeon (the last new loot, kept loot first; just once; nothing new; or still at it). The
+//! Playbag's "Farming loot" viewpoint draws it.
 
 use crate::characters::Characters;
 use crate::collection::{self, Collection};
@@ -34,8 +35,34 @@ pub struct Drop {
     pub at: i64,
     /// The character equipped it afterwards (or wears it now).
     pub worn: bool,
+    /// It went into the vault afterwards.
+    pub vault: bool,
+    /// It went into the forge: what that made (0: nothing known, as when dismantled for essence).
+    pub forged: Option<i32>,
     /// The first of its kind for this character from this dungeon.
     pub new: bool,
+}
+
+impl Drop {
+    /// Worth keeping: equipped, put in the vault, or forged into something.
+    pub fn kept(&self) -> bool {
+        self.worn || self.vault || self.forged.is_some_and(|m| m > 0)
+    }
+}
+
+/// One use of the forge on a road: what it made from the road's drops.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Craft {
+    pub at: i64,
+    /// The character's run it came after (its last run started before it).
+    pub run: usize,
+    pub made: i32,
+    /// Who forged it (another character may have used the drops).
+    pub char_id: i32,
+    /// The drops that went in: branch and drop (indices into the road's branches and their drops).
+    pub from: Vec<(usize, usize)>,
+    /// What else went in, not dropped on this road.
+    pub others: Vec<i32>,
 }
 
 /// How a branch ends.
@@ -45,7 +72,7 @@ pub enum End {
     Once,
     /// Among the character's last runs, and it lives: still farming.
     Going,
-    /// Stopped; the last new loot it brought (equipped ones first), and how many runs of it followed.
+    /// Stopped; the last new loot it brought (kept ones first), and how many runs of it followed.
     Got { item: i32, after: usize },
     /// Stopped without new loot.
     Nothing,
@@ -80,6 +107,8 @@ pub struct Road {
     pub branches: Vec<Branch>,
     /// The dungeons run once without loot, left off the branches: the run and the dungeon.
     pub singles: Vec<(usize, String)>,
+    /// What the forge made from its drops, oldest first.
+    pub crafts: Vec<Craft>,
 }
 
 impl Road {
@@ -94,7 +123,7 @@ pub struct LootRoads {
     /// The characters with any run, the one played last first.
     pub roads: Vec<Road>,
     /// What they were worked out from: a change works them out again.
-    seen: Option<[i64; 7]>,
+    seen: Option<[i64; 8]>,
 }
 
 /// The character's equips from the holdings journal: when, and the item's name.
@@ -138,6 +167,7 @@ impl LootRoads {
             drops,
             journal.len() as i64,
             chars.all().map(|c| c.samples.len() as i64 + i64::from(c.alive)).sum(),
+            collection.forges.len() as i64,
         ];
         if self.seen == Some(seen) {
             return false;
@@ -150,6 +180,41 @@ impl LootRoads {
     pub fn road(&self, char_id: i32) -> Option<&Road> {
         self.roads.iter().find(|r| r.char_id == char_id)
     }
+}
+
+/// Two forge uses this close are one (the log's and the collection's times of the same one).
+const SAME_FORGE_MS: i64 = 5_000;
+
+/// Every use of the forge known, oldest first: the logged ones, and before the log the items the collection saw
+/// forged at one moment, what they made told by the recipes (0: none fits, as when dismantled).
+pub fn forgings(collection: &Collection, data: &lg_gamedata::GameData) -> Vec<collection::Forging> {
+    let mut out: Vec<collection::Forging> = collection.forges.clone();
+    let mut gone: BTreeMap<i64, collection::Forging> = BTreeMap::new();
+    for (id, e) in collection.all() {
+        for f in e.history.iter().flatten().filter(|f| f.source == collection::FORGED && f.at > 0) {
+            let g = gone.entry(f.at).or_insert_with(|| collection::Forging {
+                at: f.at,
+                char_id: f.seen.as_ref().map_or(0, |s| s.char_id),
+                ..Default::default()
+            });
+            g.used.push(id);
+        }
+    }
+    let labels = |i: i32| data.items.item(i).map(|it| it.labels.iter().cloned().collect()).unwrap_or_default();
+    for (at, mut g) in gone {
+        if out.iter().any(|f| (f.at - at).abs() <= SAME_FORGE_MS) {
+            continue;
+        }
+        g.used.sort_unstable();
+        // the recipe it fits; of several the one asking the most
+        let mut fits: Vec<(&i32, &lg_gamedata::st_sets::Recipe)> =
+            data.recipes.iter().filter(|(_, r)| r.made_from(&g.used, labels)).collect();
+        fits.sort_by_key(|(id, r)| (std::cmp::Reverse(r.items.len() + r.labels.len()), **id));
+        g.made = fits.first().map(|(id, _)| vec![**id]).unwrap_or_default();
+        out.push(g);
+    }
+    out.sort_by_key(|f| f.at);
+    out
 }
 
 /// Every character's road, the one played last first.
@@ -184,6 +249,29 @@ pub fn roads(
         d.sort_unstable();
     }
     let equips = equips(journal, zone);
+    // the vault's new copies of each item, by time
+    let mut vaulted: HashMap<i32, Vec<i64>> = HashMap::new();
+    for (id, e) in collection.all() {
+        for f in e.history.iter().flatten().filter(|f| f.source == collection::VAULT && f.at > 0) {
+            vaulted.entry(id).or_default().push(f.at);
+        }
+    }
+    // each forge use takes, of every item put in, the latest drop of it before (not taken yet): (item, drop time) ->
+    // the use
+    let forges = forgings(collection, data);
+    let mut all_drops: HashMap<i32, Vec<i64>> = HashMap::new();
+    for d in drops.values().flatten() {
+        all_drops.entry(d.1).or_default().push(d.0);
+    }
+    let mut forged: HashMap<(i32, i64), usize> = HashMap::new();
+    for (k, f) in forges.iter().enumerate() {
+        for &item in &f.used {
+            let before = all_drops.get(&item).into_iter().flatten().filter(|&&at| at < f.at && !forged.contains_key(&(item, at))).max();
+            if let Some(&at) = before {
+                forged.insert((item, at), k);
+            }
+        }
+    }
     let name = |id: i32| data.items.item(id).map(|i| i.name.as_str());
     let mut out: Vec<Road> = Vec::new();
     for (char_id, list) in by_char {
@@ -216,7 +304,9 @@ pub fn roads(
                 let (v, current) = list[i];
                 let end = if current { i64::MAX } else { v.start + v.duration_ms.max(0) + AFTER_MS };
                 for &(at, item) in drops.get(d).into_iter().flatten().filter(|(at, _)| *at >= v.start && *at <= end) {
-                    ds.push(Drop { run: i, item, at, worn: worn(item, at), new: got.insert(item) });
+                    let vault = vaulted.get(&item).is_some_and(|v| v.iter().any(|&t| t > at));
+                    let forged = forged.get(&(item, at)).map(|&k| forges[k].made.first().copied().unwrap_or(0));
+                    ds.push(Drop { run: i, item, at, worn: worn(item, at), vault, forged, new: got.insert(item) });
                 }
             }
             let last = *rs.last().expect("a run");
@@ -226,7 +316,7 @@ pub fn roads(
                 End::Going
             } else {
                 let new = ds.iter().filter(|x| x.new);
-                match new.clone().rfind(|x| x.worn).or_else(|| new.clone().next_back()) {
+                match new.clone().rfind(|x| x.kept()).or_else(|| new.clone().next_back()) {
                     Some(x) => End::Got { item: x.item, after: rs.iter().filter(|&&r| r > x.run).count() },
                     None => End::Nothing,
                 }
@@ -251,13 +341,46 @@ pub fn roads(
         let (flat, gone): (Vec<Branch>, Vec<Branch>) = flat.into_iter().partition(|b| keep.contains(&b.dungeon));
         singles.extend(gone.into_iter().map(|b| (b.runs[0], b.dungeon)));
         singles.sort();
+        let branches = tree(flat);
+        // the forge uses its drops went into
+        let mut crafts: Vec<Craft> = Vec::new();
+        for (bi, b) in branches.iter().enumerate() {
+            for (di, d) in b.drops.iter().enumerate() {
+                let Some(&k) = forged.get(&(d.item, d.at)) else { continue };
+                let f = &forges[k];
+                match crafts.iter_mut().find(|c| c.at == f.at) {
+                    Some(c) => c.from.push((bi, di)),
+                    None => crafts.push(Craft {
+                        at: f.at,
+                        run: list.iter().rposition(|(v, _)| v.start <= f.at).unwrap_or(0),
+                        made: f.made.first().copied().unwrap_or(0),
+                        char_id: f.char_id,
+                        from: vec![(bi, di)],
+                        others: Vec::new(),
+                    }),
+                }
+            }
+        }
+        for c in &mut crafts {
+            let f = forges.iter().find(|f| f.at == c.at).expect("the use");
+            let mut others = f.used.clone();
+            for &(bi, di) in &c.from {
+                if let Some(i) = others.iter().position(|&u| u == branches[bi].drops[di].item) {
+                    others.remove(i);
+                }
+            }
+            c.others = others;
+        }
+        crafts.retain(|c| c.made > 0);
+        crafts.sort_by_key(|c| c.at);
         out.push(Road {
             char_id,
             runs: n,
             first: list.first().map_or(0, |(v, _)| v.start),
             last: list.last().map_or(0, |(v, _)| v.start),
-            branches: tree(flat),
+            branches,
             singles,
+            crafts,
         });
     }
     out.sort_by_key(|r| std::cmp::Reverse(r.last));
@@ -388,5 +511,53 @@ mod tests {
         chars.chars.get_mut(&7).expect("char").alive = false;
         let r = &roads(&visits, &chars, &col, &journal, &zone, &data())[0];
         assert_eq!(r.branches[0].end, End::Got { item: 2, after: 3 });
+    }
+
+    #[test]
+    fn forged_together_both_kept_and_the_craft_shown() {
+        let runs = [
+            ("Spectral Penitentiary", MIN),
+            ("Spectral Penitentiary", 10 * MIN),
+            ("Haunted Cemetery", 20 * MIN),
+            ("Haunted Cemetery", 30 * MIN),
+            ("Pirate Cave", 40 * MIN),
+            ("Snake Pit", 50 * MIN),
+            ("Spider Den", 60 * MIN),
+            ("Ocean Trench", 70 * MIN),
+        ];
+        let (visits, mut chars) = setup(&runs);
+        chars.chars.get_mut(&7).expect("char").alive = false;
+        let mut g = data();
+        let mut vial = lg_gamedata::items::Item::new(10);
+        vial.name = "Vial of Soul Extract".into();
+        vial.labels.insert("ORG_SPECTRAL_CORE".into());
+        g.items.insert(vial);
+        g.items.insert(lg_gamedata::items::Item { name: "Amulet of Resurrection".into(), ..lg_gamedata::items::Item::new(11) });
+        g.items.insert(lg_gamedata::items::Item { name: "Amulet of Dispersion".into(), ..lg_gamedata::items::Item::new(12) });
+        g.recipes.insert(12, lg_gamedata::st_sets::Recipe { items: vec![(11, 1)], labels: vec![("ORG_SPECTRAL_CORE".into(), 1)] });
+        let mut col = Collection::default();
+        drop(&mut col, 10, "Spectral Penitentiary", 12 * MIN);
+        drop(&mut col, 11, "Haunted Cemetery", 22 * MIN);
+        drop(&mut col, 1, "Haunted Cemetery", 32 * MIN);
+        // forged after the last run there, before the log: told by the recipe
+        let mut gone = Find::of(collection::FORGED, 0, "Forge", "", 45 * MIN, "t");
+        gone.seen = Some(crate::collection::Seen { char_id: 7, ..Default::default() });
+        col.record(10, gone.clone());
+        col.record(11, gone);
+        let r = &roads(&visits, &chars, &col, &[], &Zone::default(), &g)[0];
+        let sp = r.branches.iter().find(|b| b.dungeon == "Spectral Penitentiary").expect("sp");
+        let hc = r.branches.iter().find(|b| b.dungeon == "Haunted Cemetery").expect("hc");
+        assert_eq!(sp.drops[0].forged, Some(12));
+        assert_eq!(hc.drops[0].forged, Some(12));
+        // the kept amulet ended the Cemetery, though a bow came later
+        assert_eq!(hc.end, End::Got { item: 11, after: 1 });
+        assert_eq!(r.crafts.len(), 1);
+        let c = &r.crafts[0];
+        assert_eq!((c.made, c.run, c.from.len()), (12, 4, 2));
+        // the log, once kept, wins over the recipes
+        let mut col2 = col;
+        col2.forges.push(crate::collection::Forging { at: 45 * MIN + 100, char_id: 7, made: vec![99], used: vec![10, 11] });
+        let r = &roads(&visits, &chars, &col2, &[], &Zone::default(), &g)[0];
+        assert_eq!(r.crafts[0].made, 99);
     }
 }
