@@ -328,6 +328,22 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
     ];
     row(ui, p, 12.0, &mut (), tiles);
     ui.add_space(20.0);
+    // farming loot: each character's loot road
+    if VIEWPOINTS[viewpoint(props)] == "Farming loot" {
+        let cards: Vec<widgets::Card<'_, crate::icons::Icons>> = vec![Box::new(|ui: &mut Ui, icons: &mut crate::icons::Icons| {
+            heading(ui, p, "Loot road");
+            ui.add_space(4.0);
+            soft(
+                ui,
+                p,
+                "Which dungeons a character ran, what dropped there, and the loot that made it stop. Left to right: its own runs in order.",
+            );
+            ui.add_space(10.0);
+            crate::loot_road::section(ui, p, app, props, icons);
+        })];
+        row(ui, p, GAP, icons, cards);
+        ui.add_space(20.0);
+    }
     // every dungeon played, as a bubble as big as how often
     let bubbles: Vec<crate::bubbles::Bubble> = lg_app::playbag::visit_counts(&app.dungeon_visits, &app.characters, &filter)
         .into_iter()

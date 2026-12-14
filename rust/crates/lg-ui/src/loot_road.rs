@@ -1,0 +1,373 @@
+//! The loot road (the Playbag's "Farming loot" viewpoint): one character at a time, its dungeons as branches of a
+//! horizontal tree through its own runs, the drops above the run they came in (gold framed when equipped
+//! afterwards), and at each branch's end why it stopped.
+
+use crate::theme::{Palette, fixed};
+use crate::widgets::{self, text};
+use egui::{Align2, Color32, Rect, Sense, Stroke, Ui, pos2, vec2};
+use lg_app::App;
+use lg_app::loot_road::{Branch, End, Road};
+
+/// The setting keeping the character shown (its id).
+const CHAR_KEY: &str = "lootRoadChar";
+/// The setting keeping whether dungeons run once without loot get branches too.
+const SINGLES_KEY: &str = "lootRoadSingles";
+/// The setting keeping whether every character's chip shows (else the ones played last).
+const ALL_KEY: &str = "lootRoadAll";
+/// The characters' chips shown before "+N more".
+const CHIPS: usize = 12;
+/// The dungeon names' column.
+const NAMES_W: f32 = 230.0;
+/// Room right of the last run for the branches' end words.
+const END_W: f32 = 300.0;
+/// The least width of one run (more runs than fit: the road scrolls sideways).
+const MIN_STEP: f32 = 5.0;
+const ROW_H: f32 = 40.0;
+/// Where the character's line runs, from the top.
+const LINE_Y: f32 = 18.0;
+const ICON: f32 = 26.0;
+const PORTAL: f32 = 20.0;
+
+/// The colour of a branch, by how it ended.
+fn colour(p: &Palette, end: End) -> Color32 {
+    match end {
+        End::Got { .. } => p.gold,
+        End::Going => fixed::GREEN,
+        End::Nothing => crate::radar::mix(p.ink_muted, fixed::RED, 0.3),
+        End::Once => p.ink_muted,
+    }
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{} {}", n, if n == 1 { one } else { many })
+}
+
+/// The words at a branch's end.
+fn end_words(app: &App, end: End) -> String {
+    let name = |id: i32| app.world.data().items.item(id).map_or(format!("Item {id}"), |i| i.name.clone());
+    match end {
+        End::Got { item, after: 0 } => format!("stopped: got {}", name(item)),
+        End::Got { item, after } => format!("got {}, then {} more", name(item), plural(after, "run", "runs")),
+        End::Going => "still farming".into(),
+        End::Nothing => "stopped, nothing new".into(),
+        End::Once => "just once".into(),
+    }
+}
+
+/// The section: the character picker, the road, the legend.
+pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Properties, icons: &mut crate::icons::Icons) {
+    let roads = &app.loot_roads.roads;
+    if roads.is_empty() {
+        widgets::muted(ui, "Run some dungeons with a character to see its loot road here.");
+        return;
+    }
+    let chosen = props.get(CHAR_KEY).and_then(|v| v.parse::<i32>().ok());
+    let road = chosen.and_then(|id| app.loot_roads.road(id)).unwrap_or(&roads[0]);
+    let singles = props.get(SINGLES_KEY) == Some("true");
+    let all = props.get(ALL_KEY) == Some("true");
+    pickers(ui, p, app, icons, road.char_id, singles, all);
+    ui.add_space(10.0);
+    let n = road.runs.max(1);
+    let room = ui.available_width();
+    let step = ((room - NAMES_W - END_W) / n as f32).max(MIN_STEP);
+    let width = NAMES_W + step * n as f32 + END_W;
+    egui::ScrollArea::horizontal().id_salt(("loot-road", road.char_id)).show(ui, |ui| {
+        draw(ui, p, app, icons, road, singles, step, width.max(room));
+    });
+    ui.add_space(6.0);
+    legend(ui, p);
+}
+
+/// The characters as chips (class picture, class, runs), and the single visits' switch.
+fn pickers(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, on: i32, singles: bool, all: bool) {
+    let data = app.world.data();
+    let f = text(17.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+        let roads = &app.loot_roads.roads;
+        // the ones played last, and the one shown even if older
+        let shown: Vec<_> = roads.iter().enumerate().filter(|(i, r)| all || *i < CHIPS || r.char_id == on).map(|(_, r)| r).collect();
+        let more = roads.len() - shown.len();
+        for r in shown {
+            let c = app.characters.get(r.char_id);
+            let name = c.map_or("Character".to_string(), |c| c.class_name.clone());
+            let dead = c.is_some_and(|c| !c.alive);
+            let label = format!("{name} · {}{}", plural(r.runs, "run", "runs"), if dead { " · dead" } else { "" });
+            let tex = c.and_then(|c| icons.skin(ui.ctx(), data, if c.skin > 0 { c.skin } else { c.class_type }, c.tex1, c.tex2, 22));
+            let tw = ui.painter().layout_no_wrap(label.clone(), f.clone(), p.ink).size().x;
+            let (rect, resp) = ui.allocate_exact_size(vec2(tw + 46.0, 30.0), Sense::click());
+            let lit = r.char_id == on;
+            let hover = resp.hovered() && !lit;
+            let painter = ui.painter();
+            painter.rect_filled(
+                rect,
+                15.0,
+                if lit {
+                    p.gold
+                } else if hover {
+                    p.gold.gamma_multiply(0.15)
+                } else {
+                    p.header
+                },
+            );
+            painter.rect_stroke(rect, 15.0, Stroke::new(1.0, if lit { p.gold } else { p.line }), egui::StrokeKind::Inside);
+            if let Some(t) = &tex {
+                let r = Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), vec2(22.0, 22.0));
+                painter.image(t.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            }
+            let ink = if lit {
+                p.on_accent
+            } else if dead {
+                p.ink_muted
+            } else {
+                p.ink_soft
+            };
+            crate::jtext::draw(painter, pos2(rect.left() + 36.0, rect.center().y), Align2::LEFT_CENTER, &label, &f, ink);
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !lit {
+                crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(CHAR_KEY.into(), r.char_id.to_string()));
+            }
+        }
+        // the rest of the characters, or fewer again
+        if more > 0 || all {
+            let label = if all { "Fewer".to_string() } else { format!("+{more} more") };
+            if chip(ui, p, &label, &f) {
+                crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(ALL_KEY.into(), (!all).to_string()));
+            }
+        }
+        // the switch for the dungeons run once without loot
+        let label = if singles { "Hide single visits" } else { "Show single visits" };
+        if chip(ui, p, label, &f) {
+            crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(SINGLES_KEY.into(), (!singles).to_string()));
+        }
+    });
+}
+
+/// An outlined chip with words; true when clicked.
+fn chip(ui: &mut Ui, p: &Palette, label: &str, f: &egui::FontId) -> bool {
+    let tw = ui.painter().layout_no_wrap(label.into(), f.clone(), p.ink).size().x;
+    let (rect, resp) = ui.allocate_exact_size(vec2(tw + 24.0, 30.0), Sense::click());
+    let painter = ui.painter();
+    let hover = resp.hovered();
+    painter.rect_stroke(rect, 15.0, Stroke::new(1.0, if hover { p.gold } else { p.line }), egui::StrokeKind::Inside);
+    crate::jtext::draw(painter, rect.center(), Align2::CENTER_CENTER, label, f, if hover { p.gold_hover } else { p.ink_muted });
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// The road itself.
+#[allow(clippy::too_many_arguments)]
+fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, road: &Road, singles: bool, step: f32, width: f32) {
+    let data = app.world.data();
+    // the single visits as branches of their own, if asked
+    let extra: Vec<Branch> = if singles {
+        road.singles
+            .iter()
+            .map(|(run, d)| Branch {
+                dungeon: d.clone(),
+                parent: None,
+                depth: 0,
+                runs: vec![*run],
+                starts: Vec::new(),
+                drops: Vec::new(),
+                end: End::Once,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    // the singles go in by their run, between the roots (a root and its sub-dungeons stay together)
+    let mut rows: Vec<&Branch> = Vec::new();
+    let mut pending: Vec<&Branch> = extra.iter().collect();
+    for b in &road.branches {
+        if b.depth == 0 {
+            while pending.first().is_some_and(|s| s.runs[0] < b.runs[0]) {
+                rows.push(pending.remove(0));
+            }
+        }
+        rows.push(b);
+    }
+    rows.extend(pending);
+    let height = LINE_Y + 28.0 + rows.len() as f32 * ROW_H + 24.0;
+    let (r, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let painter = ui.painter_at(r);
+    let x = |run: usize| r.left() + NAMES_W + (run as f32 + 0.5) * step;
+    let line_y = r.top() + LINE_Y;
+    let f = text(18.0);
+    let small = text(15.0);
+    // the character's line, its runs' start dates under it at each new day
+    let last_x = x(road.runs.saturating_sub(1));
+    painter.line_segment([pos2(r.left() + NAMES_W - 6.0, line_y), pos2(last_x + 10.0, line_y)], Stroke::new(4.0, p.ink_soft));
+    let who = app.characters.get(road.char_id).map_or("Character".to_string(), |c| c.class_name.clone());
+    crate::jtext::draw(&painter, pos2(r.left() + NAMES_W - 16.0, line_y), Align2::RIGHT_CENTER, &format!("{who}'s runs"), &f, p.ink_soft);
+    for (run, d) in &road.singles {
+        let c = pos2(x(*run), line_y);
+        painter.circle_filled(c, 3.0, p.ink_muted);
+        widgets::quick_tip(ui, Rect::from_center_size(c, vec2(8.0, 12.0)), ("single", *run), &format!("{d}, run once without loot"));
+    }
+    // where each row is, for the forks
+    let mut ys: Vec<f32> = Vec::new();
+    let index_of = |b: &Branch| road.branches.iter().position(|o| std::ptr::eq(o, b));
+    let mut y_of_branch: Vec<Option<f32>> = vec![None; road.branches.len()];
+    for (k, b) in rows.iter().enumerate() {
+        let y = line_y + 28.0 + k as f32 * ROW_H + ROW_H / 2.0 + 6.0;
+        ys.push(y);
+        if let Some(i) = index_of(b) {
+            y_of_branch[i] = Some(y);
+        }
+    }
+    for (k, b) in rows.iter().enumerate() {
+        let y = ys[k];
+        let col = colour(p, b.end);
+        let x0 = x(b.runs[0]);
+        let x1 = x(*b.runs.last().expect("a run"));
+        // the fork: off the parent's branch, else a mark on the character's line and dots over to the name
+        match b.parent.and_then(|i| y_of_branch[i]) {
+            Some(py) => {
+                let fx = x0 - 14.0;
+                let pts = vec![pos2(fx, py), pos2(fx, y - 6.0), pos2(fx + 2.0, y - 1.5), pos2(fx + 6.0, y), pos2(x0, y)];
+                painter.add(egui::Shape::line(pts, Stroke::new(2.5, col)));
+            }
+            None => {
+                painter.circle_filled(pos2(x0, line_y), 4.5, col);
+                let mut dx = r.left() + NAMES_W - 6.0;
+                while dx < x0 - 8.0 {
+                    painter.circle_filled(pos2(dx, y), 0.9, p.line);
+                    dx += 7.0;
+                }
+            }
+        }
+        // the name (a sub-dungeon's marked), its portal and how often
+        let name_r = crate::jtext::draw(&painter, pos2(r.left() + NAMES_W - 16.0, y), Align2::RIGHT_CENTER, &b.dungeon, &f, p.ink);
+        let mut left = name_r.left() - 6.0;
+        // a sub-dungeon: a small elbow before its name
+        if b.depth > 0 {
+            let ex = left - 10.0;
+            painter.add(egui::Shape::line(vec![pos2(ex, y - 8.0), pos2(ex, y), pos2(ex + 8.0, y)], Stroke::new(1.5, p.ink_muted)));
+            left -= 14.0;
+        }
+        if let Some((t, k)) = crate::fame_bonuses::portal_id(data, &b.dungeon).and_then(|id| icons.portal(ui.ctx(), data, id, PORTAL)) {
+            let s = PORTAL * k;
+            let pr = Rect::from_center_size(pos2(left - s / 2.0, y), vec2(s, s));
+            painter.image(t.id(), pr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            left -= s + 4.0;
+        }
+        crate::jtext::draw(&painter, pos2(left, y + 1.0), Align2::RIGHT_CENTER, &format!("×{}", b.runs.len()), &small, p.ink_muted);
+        // the branch through its runs
+        painter.line_segment([pos2(x0, y), pos2(x1, y)], Stroke::new(if b.runs.len() > 1 { 4.0 } else { 2.0 }, col));
+        for &run in &b.runs {
+            painter.circle(pos2(x(run), y), 3.5, p.header, Stroke::new(2.0, col));
+        }
+        widgets::tip(ui, Rect::from_min_max(pos2(x0 - 4.0, y - 6.0), pos2(x1 + 4.0, y + 6.0)), ("branch", k), &branch_tip(app, b));
+        // the drops above their runs, side by side when one run brought several
+        let mut at_run: Vec<(usize, usize)> = Vec::new();
+        for d in &b.drops {
+            let nth = match at_run.iter_mut().find(|(r, _)| *r == d.run) {
+                Some((_, n)) => {
+                    *n += 1;
+                    *n - 1
+                }
+                None => {
+                    at_run.push((d.run, 1));
+                    0
+                }
+            };
+            let c = pos2(x(d.run) + nth as f32 * (ICON + 2.0), y - ICON / 2.0 - 7.0);
+            let ir = Rect::from_center_size(c, vec2(ICON, ICON));
+            let stop = matches!(b.end, End::Got { item, .. } if item == d.item) && d.new;
+            painter.rect_filled(ir.expand(1.0), 4.0, if d.worn { p.gold.gamma_multiply(0.18) } else { Color32::from_black_alpha(60) });
+            if d.worn {
+                painter.rect_stroke(ir.expand(1.0), 4.0, Stroke::new(2.0, p.gold), egui::StrokeKind::Outside);
+            }
+            if let Some(t) = icons.object(ui.ctx(), data, d.item, ICON as u32) {
+                painter.image(t.id(), ir.shrink(1.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            }
+            if stop {
+                // the flag on the loot that ended it
+                let fx = ir.right() - 1.0;
+                painter.line_segment([pos2(fx, ir.top() - 8.0), pos2(fx, ir.top() + 2.0)], Stroke::new(1.5, p.gold));
+                painter.add(egui::Shape::convex_polygon(
+                    vec![pos2(fx, ir.top() - 8.0), pos2(fx + 8.0, ir.top() - 5.5), pos2(fx, ir.top() - 3.0)],
+                    p.gold,
+                    Stroke::NONE,
+                ));
+            }
+            let mut lines = widgets::item_tip_lines(data, d.item, None, "");
+            let when = app.zone.local_date_time(d.at);
+            lines.push(vec![(
+                format!("{} run {} of {}, {}", b.dungeon, position(b, d.run), b.runs.len(), when[..when.len().min(16)].replace('T', " ")),
+                Some(p.ink_soft),
+                false,
+            )]);
+            if d.worn {
+                lines.push(vec![("Equipped afterwards".into(), Some(p.gold), false)]);
+            }
+            if !d.new {
+                lines.push(vec![("Not the first from here".into(), Some(p.ink_muted), false)]);
+            }
+            widgets::rich_tip(ui, ir, ("drop", k, d.run, d.item, d.at), &lines);
+            widgets::item_link(ui, data, ir, d.item);
+        }
+        // why it ended
+        let words = end_words(app, b.end);
+        let mut ex = x1 + 14.0;
+        if b.end == End::Going {
+            painter.add(egui::Shape::convex_polygon(
+                vec![pos2(x1 + 8.0, y - 5.0), pos2(x1 + 15.0, y), pos2(x1 + 8.0, y + 5.0)],
+                col,
+                Stroke::NONE,
+            ));
+            ex += 8.0;
+        }
+        crate::jtext::draw(&painter, pos2(ex, y), Align2::LEFT_CENTER, &words, &f, col);
+    }
+    if !singles && !road.singles.is_empty() {
+        let t = format!("+ {} run once without loot: the dots on {who}'s line", plural(road.singles.len(), "dungeon", "dungeons"));
+        crate::jtext::draw(&painter, pos2(r.left() + NAMES_W, r.bottom() - 10.0), Align2::LEFT_CENTER, &t, &small, p.ink_muted);
+    }
+}
+
+/// Which of the branch's runs `run` is (1: its first).
+fn position(b: &Branch, run: usize) -> usize {
+    b.runs.iter().position(|&r| r == run).map_or(0, |i| i + 1)
+}
+
+fn branch_tip(app: &App, b: &Branch) -> String {
+    let day = |t: i64| {
+        let s = app.zone.local_date_time(t);
+        s[..s.len().min(10)].to_string()
+    };
+    let mut t = format!("{}: {}", b.dungeon, plural(b.runs.len(), "run", "runs"));
+    if let (Some(f), Some(l)) = (b.starts.first(), b.starts.last()) {
+        t += &if day(*f) == day(*l) { format!(", {}", day(*f)) } else { format!(", {} to {}", day(*f), day(*l)) };
+    }
+    let worn = b.drops.iter().filter(|d| d.worn).count();
+    t += &format!("\n{}", plural(b.drops.len(), "drop", "drops"));
+    if worn > 0 {
+        t += &format!(", {worn} equipped afterwards");
+    }
+    t
+}
+
+fn legend(ui: &mut Ui, p: &Palette) {
+    let f = text(16.0);
+    let items = [
+        (p.gold, "farmed until the loot (flag)"),
+        (colour(p, End::Nothing), "stopped without new loot"),
+        (fixed::GREEN, "still farming"),
+        (p.ink_muted, "once"),
+    ];
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 18.0;
+        for (c, t) in items {
+            let tw = ui.painter().layout_no_wrap(t.into(), f.clone(), c).size().x;
+            let (r, _) = ui.allocate_exact_size(vec2(tw + 24.0, 20.0), Sense::hover());
+            ui.painter().line_segment([pos2(r.left(), r.center().y), pos2(r.left() + 16.0, r.center().y)], Stroke::new(3.0, c));
+            crate::jtext::draw(ui.painter(), pos2(r.left() + 22.0, r.center().y), Align2::LEFT_CENTER, t, &f, c);
+        }
+        let t = "equipped afterwards";
+        let tw = ui.painter().layout_no_wrap(t.into(), f.clone(), p.ink_soft).size().x;
+        let (r, _) = ui.allocate_exact_size(vec2(tw + 28.0, 20.0), Sense::hover());
+        let b = Rect::from_center_size(pos2(r.left() + 8.0, r.center().y), vec2(14.0, 14.0));
+        ui.painter().rect_stroke(b, 3.0, Stroke::new(2.0, p.gold), egui::StrokeKind::Outside);
+        crate::jtext::draw(ui.painter(), pos2(r.left() + 24.0, r.center().y), Align2::LEFT_CENTER, t, &f, p.ink_soft);
+    });
+}

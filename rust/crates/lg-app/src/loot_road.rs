@@ -226,7 +226,7 @@ pub fn roads(
                 End::Going
             } else {
                 let new = ds.iter().filter(|x| x.new);
-                match new.clone().rfind(|x| x.worn).or_else(|| new.last()) {
+                match new.clone().rfind(|x| x.worn).or_else(|| new.clone().next_back()) {
                     Some(x) => End::Got { item: x.item, after: rs.iter().filter(|&&r| r > x.run).count() },
                     None => End::Nothing,
                 }
@@ -235,7 +235,8 @@ pub fn roads(
             flat.push(Branch { dungeon: d.to_string(), parent: None, depth: 0, runs: rs.clone(), starts, drops: ds, end });
         }
         // run once without loot: a dot on the character's line, unless a kept sub-dungeon forks off it
-        let mut keep: HashSet<String> = flat.iter().filter(|b| b.runs.len() > 1 || !b.drops.is_empty()).map(|b| b.dungeon.clone()).collect();
+        let mut keep: HashSet<String> =
+            flat.iter().filter(|b| b.runs.len() > 1 || !b.drops.is_empty()).map(|b| b.dungeon.clone()).collect();
         loop {
             let more: Vec<String> = keep
                 .iter()
@@ -342,9 +343,11 @@ mod tests {
 
     #[test]
     fn farmed_until_loot_then_more_runs() {
-        let runs: Vec<(&str, i64)> = (0..6).map(|i| ("Ocean Trench", (i * 10 + 1) * MIN)).chain([("Lost Halls", 100 * MIN)]).chain(
-            [("The Void", 106 * MIN), ("Pirate Cave", 120 * MIN), ("Snake Pit", 130 * MIN), ("Spider Den", 140 * MIN)],
-        ).collect();
+        let runs: Vec<(&str, i64)> = (0..6)
+            .map(|i| ("Ocean Trench", (i * 10 + 1) * MIN))
+            .chain([("Lost Halls", 100 * MIN)])
+            .chain([("The Void", 106 * MIN), ("Pirate Cave", 120 * MIN), ("Snake Pit", 130 * MIN), ("Spider Den", 140 * MIN)])
+            .collect();
         let (visits, mut chars) = setup(&runs);
         chars.chars.get_mut(&7).expect("char").alive = false;
         let mut col = Collection::default();
