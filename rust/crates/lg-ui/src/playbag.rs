@@ -299,24 +299,26 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
         row(ui, p, GAP, icons, cards);
         ui.add_space(20.0);
     }
-    // every dungeon played, as a bubble as big as how often
-    let bubbles: Vec<crate::bubbles::Bubble> = lg_app::playbag::visit_counts(&app.dungeon_visits, &app.characters, &filter)
-        .into_iter()
-        .map(|(d, n)| crate::bubbles::Bubble { portal: crate::fame_bonuses::portal_id(data, &d), name: d, value: n as f64 })
-        .collect();
-    let cards: Vec<widgets::Card<'_, ()>> = vec![Box::new(|ui: &mut Ui, _: &mut ()| {
-        heading(ui, p, "Dungeons played");
-        ui.add_space(4.0);
-        soft(ui, p, "Each dungeon as big as how often you played it.");
-        ui.add_space(10.0);
-        if bubbles.is_empty() {
-            muted(ui, "Run some dungeons to see them here.");
-            return;
-        }
-        crate::bubbles::bubbles(ui, p, icons, data, "dungeons-played", &bubbles, BUBBLES_H, &|n| plural(n as i64, "run", "runs"));
-    })];
-    row(ui, p, GAP, &mut (), cards);
-    ui.add_space(20.0);
+    // most played: every dungeon played, as a bubble as big as how often
+    if VIEWPOINTS[viewpoint(props)] == "Most played" {
+        let bubbles: Vec<crate::bubbles::Bubble> = lg_app::playbag::visit_counts(&app.dungeon_visits, &app.characters, &filter)
+            .into_iter()
+            .map(|(d, n)| crate::bubbles::Bubble { portal: crate::fame_bonuses::portal_id(data, &d), name: d, value: n as f64 })
+            .collect();
+        let cards: Vec<widgets::Card<'_, ()>> = vec![Box::new(|ui: &mut Ui, _: &mut ()| {
+            heading(ui, p, "Dungeons played");
+            ui.add_space(4.0);
+            soft(ui, p, "Each dungeon as big as how often you played it.");
+            ui.add_space(10.0);
+            if bubbles.is_empty() {
+                muted(ui, "Run some dungeons to see them here.");
+                return;
+            }
+            crate::bubbles::bubbles(ui, p, icons, data, "dungeons-played", &bubbles, BUBBLES_H, &|n| plural(n as i64, "run", "runs"));
+        })];
+        row(ui, p, GAP, &mut (), cards);
+        ui.add_space(20.0);
+    }
     // the loot by kind, each item as big as how often it dropped
     // each kind in one of the app's colours: weapons red, abilities blue, armor green, rings purple, the rest gold
     let kind_colour = [fixed::RED, fixed::BLUE, fixed::GREEN, fixed::PURPLE, p.gold];
