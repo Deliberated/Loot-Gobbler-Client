@@ -342,10 +342,10 @@ fn stat_bars(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icon
             &small,
             if maxed { p.gold } else { p.ink_muted },
         );
-        // the stat then, and the pots it still needed to the most (as the game shows it: "55 | 2"); maxed: the stat alone
+        // the stat then, and the pots it still needed to the most (as the game shows it: "55 | 2"), or "maxed"
         let to_go = ((max[s] - then).max(0) + per - 1) / per;
         let maxed = maxed || to_go == 0;
-        let under = if to_go == 0 { then.to_string() } else { format!("{then} | {to_go}") };
+        let under = if to_go == 0 { format!("{then} | maxed") } else { format!("{then} | {to_go}") };
         // the pot and the count, together in the middle below the name
         let tw = painter.layout_no_wrap(under.clone(), f.clone(), p.ink).size().x;
         let left = cr.center().x - (ICON + 8.0 + tw) / 2.0;
