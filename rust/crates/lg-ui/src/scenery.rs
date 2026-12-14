@@ -113,10 +113,12 @@ pub fn sun(p: &egui::Painter, r: Rect, l: &Light) {
         let (top, bottom) = (r.top() + ROAD_TOP - 260.0, r.top() + ROAD_TOP);
         let mut mesh = egui::Mesh::default();
         let warm = GLOW_SKY.gamma_multiply(0.85 * l.glow);
-        mesh.colored_vertex(pos2(r.left(), top), Color32::TRANSPARENT);
-        mesh.colored_vertex(pos2(r.right(), top), Color32::TRANSPARENT);
-        mesh.colored_vertex(pos2(r.right(), bottom), warm);
-        mesh.colored_vertex(pos2(r.left(), bottom), warm);
+        // (the glow across all there is to see, also past `r`)
+        let (l0, r0) = (r.left().min(p.clip_rect().left()), r.right().max(p.clip_rect().right()));
+        mesh.colored_vertex(pos2(l0, top), Color32::TRANSPARENT);
+        mesh.colored_vertex(pos2(r0, top), Color32::TRANSPARENT);
+        mesh.colored_vertex(pos2(r0, bottom), warm);
+        mesh.colored_vertex(pos2(l0, bottom), warm);
         mesh.add_triangle(0, 1, 2);
         mesh.add_triangle(0, 2, 3);
         p.add(egui::Shape::mesh(mesh));

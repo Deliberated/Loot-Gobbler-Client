@@ -2199,35 +2199,26 @@ impl CaravanView {
                         let k = if has { f_scale } else { 1.0 };
                         let gy = sr.top() + scene_h - 34.0;
                         let anchor = pos2(sr.left() + start_x, gy);
-                        let left = anchor.x - start_x / k;
-                        let land = Rect::from_min_size(pos2(left, gy - (HEIGHT - 34.0)), vec2(sw / k, HEIGHT));
+                        // (one stretch of country reaching well past both ends: dragged past them, it goes on there as
+                        // the view springs back)
+                        const BEYOND: f32 = 3000.0;
+                        let left = anchor.x - start_x / k - BEYOND;
+                        let land = Rect::from_min_size(pos2(left, gy - (HEIGHT - 34.0)), vec2(sw / k + 2.0 * BEYOND, HEIGHT));
                         // ground under the road: a kerb, a pavement, a verge with bushes rolling by, down to the bottom
                         let under =
-                            Rect::from_min_size(pos2(left, gy + 34.0), vec2(sw / k, ((all.bottom() - gy) / k - 34.0).max(GROUND_ROOM)));
-                        // the country once more before and after it, where the view is past its ends
-                        let lands: Vec<f32> = [-1.0f32, 0.0, 1.0]
-                            .into_iter()
-                            .filter(|i| *i == 0.0 || (*i < 0.0 && clip.left() < sr.left()) || (*i > 0.0 && clip.right() > sr.right()))
-                            .map(|i| i * sw / k)
-                            .collect();
+                            Rect::from_min_size(pos2(left, gy + 34.0), vec2(land.width(), ((all.bottom() - gy) / k - 34.0).max(GROUND_ROOM)));
                         let all_wide = Rect::from_x_y_ranges(wide.x_range(), all.y_range());
                         scaled(&ui.painter().with_clip_rect(all_wide.intersect(clip)), k, anchor, |p| {
-                            for dx in &lands {
-                                let under = under.translate(vec2(*dx, 0.0));
-                                p.rect_filled(under, 0.0, GROUND);
-                                under_road(p, under, dist, light.night);
-                            }
+                            p.rect_filled(under, 0.0, GROUND);
+                            under_road(p, under, dist, light.night);
                         });
                         scaled(&p2, k, anchor, |p| {
-                            for dx in &lands {
-                                let land = land.translate(vec2(*dx, 0.0));
-                                crate::guild::backdrop_lit(p, land, scene.phase, dist, 1.0, false, light.sky, light.night, |p| {
-                                    if crate::scenery::on() {
-                                        crate::scenery::sun(p, land, &light);
-                                        crate::scenery::clouds(p, land, dist, &light);
-                                    }
-                                });
-                            }
+                            crate::guild::backdrop_lit(p, land, scene.phase, dist, 1.0, false, light.sky, light.night, |p| {
+                                if crate::scenery::on() {
+                                    crate::scenery::sun(p, land.shrink2(vec2(BEYOND, 0.0)), &light);
+                                    crate::scenery::clouds(p, land, dist, &light);
+                                }
+                            });
                         });
                         if !has {
                             return;
@@ -2238,11 +2229,7 @@ impl CaravanView {
                         sky(&p2, &t, ground, scene.content_width(&p2), scene.phase, light.night);
                         // the country passing by behind, in front of the stars
                         if crate::scenery::on() {
-                            scaled(&p2, k, anchor, |p| {
-                                for dx in &lands {
-                                    crate::scenery::back(p, land.translate(vec2(*dx, 0.0)), dist, &light);
-                                }
-                            });
+                            scaled(&p2, k, anchor, |p| crate::scenery::back(p, land, dist, &light));
                         }
                         // the satellite: a place of its own in the scene (three quarters along the caravan, high above
                         // the road), zoomed and dragged with it
@@ -2297,11 +2284,7 @@ impl CaravanView {
                         }
                         // the bushes in front, passing by
                         if crate::scenery::on() {
-                            scaled(&p2, k, anchor, |p| {
-                                for dx in &lands {
-                                    crate::scenery::front(p, land.translate(vec2(*dx, 0.0)), dist, &light);
-                                }
-                            });
+                            scaled(&p2, k, anchor, |p| crate::scenery::front(p, land, dist, &light));
                         }
                         // the lightning from the satellite (up in its place) into each wagon in turn, then the walkers
                         if !strikes.is_empty() {
