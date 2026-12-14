@@ -189,6 +189,12 @@ impl Entity {
         Ok(())
     }
 
+    /// The base stats as the stats sent last tell them now (each stat less its boost); None while one is missing.
+    /// Yours in [`Self::base_stats`] are only worked out when you enter a map.
+    pub fn base_stats_now(&self) -> Option<[i32; 8]> {
+        self.calculate_base_stats().ok()
+    }
+
     /// Java `calculateBaseStats`: throws (NullPointerException) while a stat is missing.
     fn calculate_base_stats(&self) -> Result<[i32; 8], Abort> {
         use stats::*;

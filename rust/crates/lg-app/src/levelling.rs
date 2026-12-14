@@ -1,5 +1,5 @@
 //! Each character's way to level 20 and 8/8 (the app's own, `levelling_log.txt`): the levels it reached, the stat
-//! pots it drank and the pots it got in trades, each at the fame the character had then.
+//! pots it drank and the ones it got (in a dungeon, or traded from a player), each at the fame the character had then.
 //!
 //! A pot drunk is told by a base stat rising while the level stays: a level-up raises stats too, so a rise in the
 //! same reading as a level-up counts as the level's. Only readings of this run of the app are compared (what changed
@@ -20,26 +20,36 @@ pub enum Kind {
     Level(i32),
     /// A base stat rose: which (an index into [`STATS`]), from, to, and how many greater pots it took.
     Stat(usize, i32, i32, i32),
-    /// Pots of a stat got in a trade: which, how many, how many of them greater.
+    /// Pots of a stat got in a trade (from [`Mark::from`], the player): which, how many, how many of them greater.
     Traded(usize, i32, i32),
+    /// Pots of a stat come into the inventory in a dungeon ([`Mark::from`]): which, how many, how many greater.
+    Got(usize, i32, i32),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mark {
     pub at: i64,
     pub char_id: i32,
     /// The character's fame then.
     pub fame: i64,
     pub kind: Kind,
+    /// Where pots got came from: the dungeon, or the player traded with ("" when not known); a level's place.
+    pub from: String,
+    /// How long the character had been played then, as far as the Gobbler watched it (0 when not known).
+    pub played: i64,
 }
 
 impl Mark {
     pub fn line(&self) -> String {
         let (at, ch, fame) = (self.at, self.char_id, self.fame);
+        // the time played rides on the kind's letter: "L:123456"
+        let p = if self.played > 0 { format!(":{}", self.played) } else { String::new() };
+        let from = self.from.replace(',', " ");
         match self.kind {
-            Kind::Level(l) => format!("{at},{ch},{fame},L,{l}"),
-            Kind::Stat(s, from, to, g) => format!("{at},{ch},{fame},S,{s},{from},{to},{g}"),
-            Kind::Traded(s, n, g) => format!("{at},{ch},{fame},T,{s},{n},{g}"),
+            Kind::Level(l) => format!("{at},{ch},{fame},L{p},{l},{from}"),
+            Kind::Stat(s, a, b, g) => format!("{at},{ch},{fame},S{p},{s},{a},{b},{g}"),
+            Kind::Traded(s, n, g) => format!("{at},{ch},{fame},T{p},{s},{n},{g},{from}"),
+            Kind::Got(s, n, g) => format!("{at},{ch},{fame},G{p},{s},{n},{g},{from}"),
         }
     }
 
@@ -48,14 +58,24 @@ impl Mark {
         let (at, char_id, fame) = (f.first()?.parse().ok()?, f.get(1)?.parse().ok()?, f.get(2)?.parse().ok()?);
         let int = |k: usize| f.get(k).and_then(|s| s.parse::<i32>().ok());
         let stat = |k: usize| f.get(k).and_then(|s| s.parse::<usize>().ok()).filter(|s| *s < STATS.len());
-        let kind = match *f.get(3)? {
+        let (letter, played) = match f.get(3)?.split_once(':') {
+            Some((l, p)) => (l, p.parse().ok()?),
+            None => (*f.get(3)?, 0),
+        };
+        let kind = match letter {
             "L" => Kind::Level(int(4)?),
             // the greater pots' count came later: none in older lines
             "S" => Kind::Stat(stat(4)?, int(5)?, int(6)?, int(7).unwrap_or(0)),
             "T" => Kind::Traded(stat(4)?, int(5)?, int(6).unwrap_or(0)),
+            "G" => Kind::Got(stat(4)?, int(5)?, int(6)?),
             _ => return None,
         };
-        Some(Mark { at, char_id, fame, kind })
+        let from = match kind {
+            Kind::Traded(..) | Kind::Got(..) => f.get(7..).map(|r| r.join(",")).unwrap_or_default(),
+            Kind::Level(_) => f.get(5..).map(|r| r.join(",")).unwrap_or_default(),
+            Kind::Stat(..) => String::new(),
+        };
+        Some(Mark { at, char_id, fame, kind, from, played })
     }
 }
 
@@ -68,6 +88,11 @@ pub fn pot(data: &GameData, item: i32) -> Option<(usize, bool)> {
     let name = i.name.trim_end_matches(" (SB)");
     let s = STATS.iter().position(|s| name.ends_with(&format!("Potion of {s}")))?;
     Some((s, name.starts_with("Greater ")))
+}
+
+/// How much one pot of a stat gives (a greater one twice that).
+pub fn per_pot(stat: usize) -> i32 {
+    if stat < 2 { 5 } else { 1 }
 }
 
 /// The pot of a stat (plain or greater), for its picture.
@@ -87,12 +112,46 @@ pub struct Levelling {
     last: HashMap<i32, (i32, [i32; 8])>,
     /// The stat pots used lately, until a rise takes them: when, which stat, greater, fame then.
     used: Vec<(i64, usize, bool, i64)>,
+    /// The stat pots each character carried at its last reading this run: per stat, plain and greater.
+    carried: HashMap<i32, [[i32; 2]; 8]>,
+    /// When each character last got items in a trade (pots come with it are the trade's, not the dungeon's).
+    trade_at: HashMap<i32, i64>,
+    /// How long each character was played as the Gobbler watched it (saved as "P" lines), and when it was last seen.
+    played: HashMap<i32, i64>,
+    last_at: HashMap<i32, i64>,
 }
+
+/// Readings further apart than this are not counted as play between them (the app or the game was closed).
+const PLAY_GAP_MS: i64 = 30_000;
+
+/// Pots come into the inventory this soon after a trade are the trade's.
+const TRADE_MS: i64 = 15_000;
 
 impl Levelling {
     pub fn load(dir: &std::path::Path) -> Levelling {
-        let marks = std::fs::read_to_string(dir.join(FILE)).map(|t| t.lines().filter_map(Mark::parse).collect()).unwrap_or_default();
-        Levelling { marks, ..Default::default() }
+        let text = std::fs::read_to_string(dir.join(FILE)).unwrap_or_default();
+        let marks: Vec<Mark> = text.lines().filter_map(Mark::parse).collect();
+        let mut played: HashMap<i32, i64> = HashMap::new();
+        for m in &marks {
+            let e = played.entry(m.char_id).or_insert(0);
+            *e = (*e).max(m.played);
+        }
+        // "ch,P,ms": a character's time played
+        for l in text.lines() {
+            let f: Vec<&str> = l.trim().split(',').collect();
+            if let [ch, "P", ms] = f[..]
+                && let (Ok(ch), Ok(ms)) = (ch.parse::<i32>(), ms.parse::<i64>())
+            {
+                let e = played.entry(ch).or_insert(0);
+                *e = (*e).max(ms);
+            }
+        }
+        Levelling { marks, played, ..Default::default() }
+    }
+
+    /// How long a character was played as the Gobbler watched it.
+    pub fn played_of(&self, char_id: i32) -> i64 {
+        self.played.get(&char_id).copied().unwrap_or(0)
     }
 
     /// An item used (yours): a stat pot is remembered, for the rise it brings to tell a greater one.
@@ -103,11 +162,23 @@ impl Levelling {
         }
     }
 
-    /// A reading of the character played: its level, base stats and fame.
-    pub fn seen(&mut self, char_id: i32, level: i32, base: [i32; 8], fame: i64, now: i64) {
+    /// A reading of the character played: its level, base stats and fame, and the place it is in (a level reached
+    /// keeps it, the stage it was reached at).
+    pub fn seen(&mut self, char_id: i32, level: i32, base: [i32; 8], fame: i64, place: &str, now: i64) {
         self.used.retain(|u| now - u.0 <= USED_MS);
         if level <= 0 {
             return;
+        }
+        if let Some(t) = self.last_at.insert(char_id, now)
+            && now > t
+            && now - t <= PLAY_GAP_MS
+        {
+            let e = self.played.entry(char_id).or_insert(0);
+            // saved about once a minute
+            if (*e + now - t) / 60_000 != *e / 60_000 {
+                self.dirty = true;
+            }
+            *e += now - t;
         }
         let first = !self.last.contains_key(&char_id);
         if first {
@@ -116,8 +187,21 @@ impl Levelling {
         if let Some((was, before)) = self.last.insert(char_id, (level, base)) {
             if level > was {
                 crate::applog::line("levelling", &format!("character {char_id}: level {was} -> {level}"));
-                self.marks.push(Mark { at: now, char_id, fame, kind: Kind::Level(level) });
+                self.marks.push(Mark { at: now, char_id, fame, kind: Kind::Level(level), from: place.to_string(), played: self.played_of(char_id) });
                 self.dirty = true;
+                // pots drunk just before: their share of the rise (the rest is the level's)
+                for (s, (&b, &n)) in before.iter().zip(base.iter()).enumerate() {
+                    let mine: Vec<_> = self.used.iter().filter(|u| u.1 == s).copied().collect();
+                    if mine.is_empty() || n <= b {
+                        continue;
+                    }
+                    let greater = mine.iter().filter(|u| u.2).count() as i32;
+                    let units = (mine.len() as i32 + greater) * per_pot(s);
+                    let to = b + units.min(n - b);
+                    crate::applog::line("levelling", &format!("character {char_id}: {} {b} -> {to} (pots, with the level-up)", STATS[s]));
+                    self.used.retain(|u| u.1 != s);
+                    self.marks.push(Mark { at: mine[0].0, char_id, fame: mine[0].3, kind: Kind::Stat(s, b, to, greater), from: String::new(), played: self.played_of(char_id) });
+                }
             } else if level == was {
                 for (s, (&b, &n)) in before.iter().zip(base.iter()).enumerate() {
                     if n > b {
@@ -126,7 +210,7 @@ impl Levelling {
                         // marked where the first of its pots was drunk, when the rise shows up later
                         let (at, fame) = self.used.iter().find(|u| u.1 == s).map_or((now, fame), |u| (u.0, u.3));
                         self.used.retain(|u| u.1 != s);
-                        self.marks.push(Mark { at, char_id, fame, kind: Kind::Stat(s, b, n, greater) });
+                        self.marks.push(Mark { at, char_id, fame, kind: Kind::Stat(s, b, n, greater), from: String::new(), played: self.played_of(char_id) });
                         self.dirty = true;
                     }
                 }
@@ -134,8 +218,34 @@ impl Levelling {
         }
     }
 
-    /// A trade went through: the items got in it.
-    pub fn traded(&mut self, data: &GameData, char_id: i32, got: &[i32], fame: i64, now: i64) {
+    /// The stat pots a character carries now (items in its inventory and backpack) and the dungeon it is in (None
+    /// in the realm's hubs, the vault...): pots come in there, not from a trade, are got in that dungeon.
+    pub fn carried(&mut self, data: &GameData, char_id: i32, items: &[i32], dungeon: Option<&str>, fame: i64, now: i64) {
+        let mut n = [[0; 2]; 8];
+        for &i in items {
+            if let Some((s, greater)) = pot(data, i) {
+                n[s][usize::from(greater)] += 1;
+            }
+        }
+        let before = self.carried.insert(char_id, n);
+        let (Some(before), Some(place)) = (before, dungeon) else { return };
+        if self.trade_at.get(&char_id).is_some_and(|t| now - t <= TRADE_MS) {
+            return;
+        }
+        for s in 0..8 {
+            let (plain, greater) = ((n[s][0] - before[s][0]).max(0), (n[s][1] - before[s][1]).max(0));
+            if plain + greater > 0 {
+                crate::applog::line("levelling", &format!("character {char_id}: got {} pots of {} in {place}", plain + greater, STATS[s]));
+                let kind = Kind::Got(s, plain + greater, greater);
+                self.marks.push(Mark { at: now, char_id, fame, kind, from: place.to_string(), played: self.played_of(char_id) });
+                self.dirty = true;
+            }
+        }
+    }
+
+    /// A trade went through: the items got in it, from whom.
+    pub fn traded(&mut self, data: &GameData, char_id: i32, got: &[i32], partner: &str, fame: i64, now: i64) {
+        self.trade_at.insert(char_id, now);
         let mut n = [(0, 0); 8];
         for &i in got {
             if let Some((s, greater)) = pot(data, i) {
@@ -144,7 +254,7 @@ impl Levelling {
             }
         }
         for (s, &(k, g)) in n.iter().enumerate().filter(|(_, k)| k.0 > 0) {
-            self.marks.push(Mark { at: now, char_id, fame, kind: Kind::Traded(s, k, g) });
+            self.marks.push(Mark { at: now, char_id, fame, kind: Kind::Traded(s, k, g), from: partner.to_string(), played: self.played_of(char_id) });
             self.dirty = true;
         }
     }
@@ -155,7 +265,13 @@ impl Levelling {
     }
 
     pub fn lines(&self, end: &str) -> String {
-        self.marks.iter().map(|m| format!("{}{end}", m.line())).collect()
+        let mut out: String = self.marks.iter().map(|m| format!("{}{end}", m.line())).collect();
+        let mut chars: Vec<(&i32, &i64)> = self.played.iter().collect();
+        chars.sort();
+        for (ch, ms) in chars {
+            out.push_str(&format!("{ch},P,{ms}{end}"));
+        }
+        out
     }
 }
 
@@ -165,10 +281,17 @@ mod tests {
 
     #[test]
     fn lines_read_back() {
-        for kind in [Kind::Level(20), Kind::Stat(2, 50, 52, 1), Kind::Traded(7, 3, 1)] {
-            let m = Mark { at: 1_700_000_000_000, char_id: 42, fame: 1234, kind };
+        for (kind, from) in [
+            (Kind::Level(20), "Pirate Cave"),
+            (Kind::Stat(2, 50, 52, 1), ""),
+            (Kind::Traded(7, 3, 1), "SomePlayer"),
+            (Kind::Got(4, 2, 1), "Lost Halls"),
+        ] {
+            let m = Mark { at: 1_700_000_000_000, char_id: 42, fame: 1234, kind, from: from.to_string(), played: 90_000 };
             assert_eq!(Mark::parse(&m.line()), Some(m));
         }
+        // a trade from before the partner's name
+        assert_eq!(Mark::parse("1,2,3,T,7,3,1").map(|m| m.from), Some(String::new()));
         assert_eq!(Mark::parse("1,2,3,S,9,1,2"), None);
         // a line from before the greater pots' count
         assert_eq!(Mark::parse("1,2,3,S,2,1,2").map(|m| m.kind), Some(Kind::Stat(2, 1, 2, 0)));
@@ -178,15 +301,15 @@ mod tests {
     fn pots_are_rises_without_a_level_up() {
         let mut l = Levelling::default();
         let mut b = [100, 100, 20, 0, 20, 20, 20, 20];
-        l.seen(1, 19, b, 10, 0);
+        l.seen(1, 19, b, 10, "", 0);
         // the level-up raises stats: no pots
         b[2] += 2;
         b[0] += 30;
-        l.seen(1, 20, b, 12, 5);
+        l.seen(1, 20, b, 12, "", 5);
         // a pot of attack and one of life
         b[2] += 1;
         b[0] += 5;
-        l.seen(1, 20, b, 15, 10);
+        l.seen(1, 20, b, 15, "", 10);
         let kinds: Vec<Kind> = l.of(1).map(|m| m.kind).collect();
         assert_eq!(kinds, vec![Kind::Level(20), Kind::Stat(0, 130, 135, 0), Kind::Stat(2, 22, 23, 0)]);
         assert!(l.of(1).all(|m| m.fame >= 12));
@@ -194,8 +317,15 @@ mod tests {
         // its rise shows up two minutes later: still the greater pot, marked where it was drunk
         l.used.push((12, 2, true, 15));
         b[2] += 2;
-        l.seen(1, 20, b, 16, 120_012);
+        l.seen(1, 20, b, 16, "", 120_012);
         assert_eq!(l.of(1).last().map(|m| (m.kind, m.fame, m.at)), Some((Kind::Stat(2, 23, 25, 1), 15, 12)));
         assert!(l.used.is_empty());
+        // a pot of dexterity drunk, then a level-up raising dexterity by 3: one is the pot's
+        l.seen(2, 3, b, 0, "", 0);
+        l.used.push((1, 5, false, 0));
+        b[5] += 3;
+        l.seen(2, 4, b, 0, "", 5);
+        let kinds: Vec<Kind> = l.of(2).map(|m| m.kind).collect();
+        assert_eq!(kinds, vec![Kind::Level(4), Kind::Stat(5, 20, 21, 0)]);
     }
 }

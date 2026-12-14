@@ -1397,6 +1397,11 @@ impl Upe {
     }
 
     /// The items the partner put in the trade (what you got, once it went through).
+    /// The player traded with last (empty when not known).
+    pub fn trade_partner(&self) -> &str {
+        &self.trade_partner
+    }
+
     pub fn their_offered(&self) -> Vec<i32> {
         self.their_trade
             .iter()

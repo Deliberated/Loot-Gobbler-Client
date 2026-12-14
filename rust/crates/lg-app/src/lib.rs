@@ -447,9 +447,22 @@ impl App {
                 self.vault_changes();
                 let look = self.characters.live(&self.world, now, &mut self.profile)?;
                 if let Some(l) = look {
-                    if let Some(base) = l.base {
+                    // the base stats as they are now (the look's are from entering the map)
+                    let now_base = me.as_ref().filter(|m| m.char_id == l.char_id).and_then(|m| m.base_stats_now());
+                    if let Some(base) = now_base.or(l.base) {
                         let fame = self.characters.get(l.char_id).map_or(0, |c| c.fame);
-                        self.levelling.seen(l.char_id, l.level, base, fame, now);
+                        let place = lg_world::map_name(self.world.map.as_ref());
+                        self.levelling.seen(l.char_id, l.level, base, fame, &place, now);
+                        if let Some(me) = me.as_ref().filter(|m| m.char_id == l.char_id) {
+                            let items: Vec<i32> = (0..12u8)
+                                .map(|i| lg_world::stats::INVENTORY_0 + i)
+                                .chain((0..16u8).map(|i| lg_world::stats::BACKPACK_0 + i))
+                                .filter_map(|t| me.value(t))
+                                .collect();
+                            let m = self.world.map.as_ref();
+                            let place = dungeon_visits::is_dungeon(self.world.data(), m).then(|| lg_world::map_name(m));
+                            self.levelling.carried(self.world.data(), l.char_id, &items, place.as_deref(), fame, now);
+                        }
                     }
                     let c = upe_ctx!(self);
                     self.upe.seen(&c, l.char_id, l.level, &l.slots, l.enchants.as_ref(), l.base, l.first);
@@ -520,7 +533,8 @@ impl App {
                     let name = self.world.display_name(me)?;
                     let cid = me.char_id;
                     let fame = self.characters.get(cid).map_or(0, |c| c.fame);
-                    self.levelling.traded(self.world.data(), cid, &self.upe.their_offered(), fame, now);
+                    let partner = self.upe.trade_partner().to_string();
+                    self.levelling.traded(self.world.data(), cid, &self.upe.their_offered(), &partner, fame, now);
                     let c = upe_ctx!(self);
                     self.upe.traded(&c, cid, name.as_deref());
                 }
