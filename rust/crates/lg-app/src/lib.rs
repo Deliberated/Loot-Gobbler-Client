@@ -533,7 +533,7 @@ impl App {
                     let name = self.world.display_name(me)?;
                     let cid = me.char_id;
                     let fame = self.characters.get(cid).map_or(0, |c| c.fame);
-                    let partner = self.upe.trade_partner().to_string();
+                    let partner = levelling::with_look(&self.world, self.upe.trade_partner());
                     self.levelling.traded(self.world.data(), cid, &self.upe.their_offered(), &partner, fame, now);
                     let c = upe_ctx!(self);
                     self.upe.traded(&c, cid, name.as_deref());

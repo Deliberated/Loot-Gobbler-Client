@@ -39,22 +39,21 @@ pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::
         widgets::muted(ui, "Play a character to see it here.");
         return;
     }
-    // a new character in focus is picked: while the pick saved is still the one from before it came into focus (another
-    // picked afterwards stays until the focus changes again)
+    // a new character in focus is picked, until another chip is clicked (then that one stays until the focus changes)
     let focus = crate::focus::focused_char(app, props).map(|c| c.char_id);
     let seen_id = egui::Id::unique("levelling-focus-seen");
     let saved = props.get(CHAR_KEY).and_then(|v| v.parse::<i32>().ok());
-    let (seen, stale): (Option<i32>, Option<i32>) = ui.data(|d| d.get_temp(seen_id)).unwrap_or((None, None));
-    let stale = if ui.data(|d| d.get_temp::<(Option<i32>, Option<i32>)>(seen_id)).is_none() || seen != focus {
-        ui.data_mut(|d| d.insert_temp(seen_id, (focus, saved)));
+    let (seen, clicked): (Option<Option<i32>>, bool) = ui.data(|d| d.get_temp(seen_id)).unwrap_or((None, false));
+    let clicked = if seen != Some(focus) {
+        ui.data_mut(|d| d.insert_temp(seen_id, (Some(focus), false)));
         if let Some(id) = focus {
             crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(CHAR_KEY.into(), id.to_string()));
         }
-        saved
+        false
     } else {
-        stale
+        clicked
     };
-    let picked = if focus.is_some() && saved == stale { focus } else { saved };
+    let picked = if focus.is_some() && !clicked { focus } else { saved };
     let on = picked
         .filter(|id| chars.iter().any(|c| c.char_id == *id))
         .or(Some(app.characters.current_char_id).filter(|id| chars.iter().any(|c| c.char_id == *id)))
@@ -75,6 +74,7 @@ pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::
             living = Some(c.alive);
             if crate::loot_road::char_chip(ui, p, icons, data, Some(c), &format!("{} fame", thousands(c.fame)), c.char_id == on, &f) {
                 crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(CHAR_KEY.into(), c.char_id.to_string()));
+                ui.data_mut(|d| d.insert_temp(seen_id, (Some(focus), true)));
             }
         }
         if chars.len() > CHIPS && (more > 0 || all) {
@@ -285,38 +285,31 @@ fn progress(
             _ => got.push((m.at, axis.value(m), traded, m.from.as_str(), vec![(s, n, g)])),
         }
     }
-    // each its sign (the dungeon's portal, the player's initial), its name after it where the next leaves room
-    let xs: Vec<f32> = got.iter().map(|e| x_of(axis.share(e.1))).collect();
+    // each its sign: the dungeon's portal, the character of the player traded with
     let mut ends = [f32::NEG_INFINITY; 2];
     for (k, (when, v, traded, from, pots)) in got.iter().enumerate() {
-        let x = xs[k];
-        let name = if from.trim().is_empty() { (if *traded { "a trade" } else { "a dungeon" }).to_string() } else { from.to_string() };
-        let galley = painter.layout_no_wrap(name.clone(), small.clone(), p.ink);
-        let next = xs.get(k + 1).copied().unwrap_or(right + 200.0);
-        let named = next - x > 12.0 + galley.size().x + 10.0;
-        let w = if named { 12.0 + galley.size().x } else { 8.0 };
-        let row = lane(&mut ends, x, w);
-        let y = bar_y - 24.0 - row as f32 * 22.0;
+        let x = x_of(axis.share(*v));
+        let (who, look) = if *traded { lg_app::levelling::partner(from) } else { (*from, None) };
+        let name = if who.trim().is_empty() { (if *traded { "another player" } else { "a dungeon" }).to_string() } else { who.to_string() };
+        let row = lane(&mut ends, x, 10.0);
+        let y = bar_y - 26.0 - row as f32 * 24.0;
         let fade = if *v <= at { Color32::WHITE } else { Color32::from_white_alpha(90) };
         let pid = if *traded { None } else { crate::fame_bonuses::portal_id(data, from) };
-        match pid.and_then(|id| icons.portal(ui.ctx(), data, id, 18.0)) {
-            Some((t, kk)) => {
-                let pr = Rect::from_center_size(pos2(x, y), vec2(18.0 * kk, 18.0 * kk));
-                painter.image(t.id(), pr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), fade);
-            }
-            None => {
-                let ring = if *traded { p.ink_soft } else { p.gold };
-                painter.circle(pos2(x, y), 8.0, p.header, Stroke::new(1.5, ring.gamma_multiply(fade.a() as f32 / 255.0)));
-                let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-                crate::jtext::draw(&painter, pos2(x, y), Align2::CENTER_CENTER, &initial, &small, ring);
-            }
+        let face = look.and_then(|[class, skin, t1, t2]| icons.skin(ui.ctx(), data, if skin > 0 { skin } else { class }, t1, t2, 22));
+        if let Some((t, kk)) = pid.and_then(|id| icons.portal(ui.ctx(), data, id, 20.0)) {
+            let pr = Rect::from_center_size(pos2(x, y), vec2(20.0 * kk, 20.0 * kk));
+            painter.image(t.id(), pr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), fade);
+        } else if let Some(t) = face {
+            let pr = Rect::from_center_size(pos2(x, y), vec2(22.0, 22.0));
+            painter.image(t.id(), pr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), fade);
+        } else {
+            // not known: a ring with the first letter
+            let ring = if *traded { p.ink_soft } else { p.gold };
+            painter.circle(pos2(x, y), 8.0, p.header, Stroke::new(1.5, ring.gamma_multiply(fade.a() as f32 / 255.0)));
+            let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+            crate::jtext::draw(&painter, pos2(x, y), Align2::CENTER_CENTER, &initial, &small, ring);
         }
-        let mut hit = Rect::from_center_size(pos2(x, y), vec2(18.0, 18.0));
-        if named {
-            let size = galley.size();
-            painter.galley(pos2(x + 12.0, y - size.y / 2.0), galley, p.ink.gamma_multiply(fade.a() as f32 / 255.0));
-            hit = hit.union(Rect::from_min_size(pos2(x + 12.0, y - size.y / 2.0), size));
-        }
+        let hit = Rect::from_center_size(pos2(x, y), vec2(22.0, 22.0));
         let list: Vec<String> = pots
             .iter()
             .map(|&(s, n, g)| {
@@ -340,22 +333,20 @@ fn progress(
         }
         for (k, &(place, first, last, v, _)) in stages.iter().enumerate().filter(|(_, st)| !st.0.trim().is_empty()) {
             let x = x_of(axis.share(v));
-            let levels = if first == last { format!("{first}") } else { format!("{first}–{last}") };
-            let galley = painter.layout_no_wrap(format!("{place} {levels}"), small.clone(), p.ink);
+            let row = lane(&mut ends, x, 10.0);
+            let y = bar_y - 26.0 - row as f32 * 24.0;
             let pid = crate::fame_bonuses::portal_id(data, place);
-            let lead = if pid.is_some() { 18.0 } else { 0.0 };
-            let row = lane(&mut ends, x, lead + galley.size().x);
-            let y = bar_y - 24.0 - row as f32 * 22.0;
-            let mut cx = x - 9.0;
-            if let Some((t, kk)) = pid.and_then(|id| icons.portal(ui.ctx(), data, id, 16.0)) {
-                let pr = Rect::from_center_size(pos2(cx + 8.0, y), vec2(16.0 * kk, 16.0 * kk));
-                painter.image(t.id(), pr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-                cx += lead;
+            match pid.and_then(|id| icons.portal(ui.ctx(), data, id, 20.0)) {
+                Some((t, kk)) => {
+                    let pr = Rect::from_center_size(pos2(x, y), vec2(20.0 * kk, 20.0 * kk));
+                    painter.image(t.id(), pr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                }
+                None => {
+                    painter.circle(pos2(x, y), 4.0, p.gold, Stroke::NONE);
+                }
             }
-            let size = galley.size();
-            painter.galley(pos2(cx, y - size.y / 2.0), galley, p.ink);
             let tip = if first == last { format!("Level {first} reached in {place}") } else { format!("Levels {first} to {last} reached in {place}") };
-            widgets::quick_tip(ui, Rect::from_min_max(pos2(x - 9.0, y - 9.0), pos2(cx + size.x, y + 9.0)), ("levelling-stage", k), &tip);
+            widgets::quick_tip(ui, Rect::from_center_size(pos2(x, y), vec2(22.0, 22.0)), ("levelling-stage", k), &tip);
         }
         // the level-ups on the bar, each given room for its number
         for (k, m) in marks.iter().enumerate() {

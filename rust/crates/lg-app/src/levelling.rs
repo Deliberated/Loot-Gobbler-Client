@@ -90,6 +90,29 @@ pub fn pot(data: &GameData, item: i32) -> Option<(usize, bool)> {
     Some((s, name.starts_with("Greater ")))
 }
 
+/// A player's name with their look as seen now, for drawing them: "name|class|skin|tex1|tex2" (the name alone when
+/// they are not in sight).
+pub fn with_look(w: &lg_world::World, name: &str) -> String {
+    let data = w.data();
+    let found = w.entities.values().find(|e| {
+        e.is_player && !name.trim().is_empty() && w.display_name(e).ok().flatten().is_some_and(|n| n.eq_ignore_ascii_case(name))
+    });
+    let Some(e) = found else { return name.to_string() };
+    let int = |t: u8| e.value(t).unwrap_or(0);
+    let texture = |v: i32| if v == 0 || (v as u32 >> 24) != 0 { v } else { data.dye_texture(v) };
+    let skin = int(lg_world::stats::SKIN_ID);
+    let skin = if data.items.transform_skins.contains(&skin) { 0 } else { skin };
+    format!("{name}|{}|{skin}|{}|{}", e.object_type, texture(int(lg_world::stats::TEX1)), texture(int(lg_world::stats::TEX2)))
+}
+
+/// A trade partner as saved ([`with_look`]): the name and, when seen, class, skin, tex1, tex2.
+pub fn partner(from: &str) -> (&str, Option<[i32; 4]>) {
+    let mut f = from.split('|');
+    let name = f.next().unwrap_or("");
+    let v: Vec<i32> = f.filter_map(|x| x.parse().ok()).collect();
+    (name, (v.len() == 4).then(|| [v[0], v[1], v[2], v[3]]))
+}
+
 /// How much one pot of a stat gives (a greater one twice that).
 pub fn per_pot(stat: usize) -> i32 {
     if stat < 2 { 5 } else { 1 }
