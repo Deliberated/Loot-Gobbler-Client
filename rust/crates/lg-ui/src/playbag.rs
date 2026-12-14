@@ -280,45 +280,53 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
     let filter = lg_app::collection::LootFilter { seasonal: None, from: 0, to: 0 };
     heading(ui, p, "Your player from the viewpoint of...");
     ui.add_space(8.0);
-    viewpoints(ui, p, props);
-    ui.add_space(12.0);
     let loot = lg_app::playbag::loot(&app.collection, &filter);
-    // farming loot: each character's loot road
-    if VIEWPOINTS[viewpoint(props)] == "Farming loot" {
-        let cards: Vec<widgets::Card<'_, crate::icons::Icons>> = vec![Box::new(|ui: &mut Ui, icons: &mut crate::icons::Icons| {
-            heading(ui, p, "Loot road");
-            ui.add_space(4.0);
-            soft(
-                ui,
-                p,
-                "Which dungeons were run, what dropped there, and the loot that made them stop: every character together, or one. Left to right: the runs in order. A dungeon gets a branch when some of its loot was kept (equipped, put in the vault, or forged).",
-            );
-            ui.add_space(10.0);
-            crate::loot_road::section(ui, p, app, props, icons);
-        })];
-        row(ui, p, GAP, icons, cards);
-        ui.add_space(20.0);
-    }
-    // most played: every dungeon played, as a bubble as big as how often
-    if VIEWPOINTS[viewpoint(props)] == "Most played" {
-        let bubbles: Vec<crate::bubbles::Bubble> = lg_app::playbag::visit_counts(&app.dungeon_visits, &app.characters, &filter)
+    // the pill and what the viewpoint picked shows, in one card: the pill its top
+    let view = VIEWPOINTS[viewpoint(props)];
+    let bubbles: Vec<crate::bubbles::Bubble> = if view == "Most played" {
+        lg_app::playbag::visit_counts(&app.dungeon_visits, &app.characters, &filter)
             .into_iter()
             .map(|(d, n)| crate::bubbles::Bubble { portal: crate::fame_bonuses::portal_id(data, &d), name: d, value: n as f64 })
-            .collect();
-        let cards: Vec<widgets::Card<'_, ()>> = vec![Box::new(|ui: &mut Ui, _: &mut ()| {
-            heading(ui, p, "Dungeons played");
-            ui.add_space(4.0);
-            soft(ui, p, "Each dungeon as big as how often you played it.");
-            ui.add_space(10.0);
-            if bubbles.is_empty() {
-                muted(ui, "Run some dungeons to see them here.");
-                return;
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let cards: Vec<widgets::Card<'_, crate::icons::Icons>> = vec![Box::new(|ui: &mut Ui, icons: &mut crate::icons::Icons| {
+        viewpoints(ui, p, props);
+        match view {
+            // most played: every dungeon played, as a bubble as big as how often
+            "Most played" => {
+                ui.add_space(18.0);
+                heading(ui, p, "Dungeons played");
+                ui.add_space(4.0);
+                soft(ui, p, "Each dungeon as big as how often you played it.");
+                ui.add_space(10.0);
+                if bubbles.is_empty() {
+                    muted(ui, "Run some dungeons to see them here.");
+                } else {
+                    crate::bubbles::bubbles(ui, p, icons, data, "dungeons-played", &bubbles, BUBBLES_H, &|n| {
+                        plural(n as i64, "run", "runs")
+                    });
+                }
             }
-            crate::bubbles::bubbles(ui, p, icons, data, "dungeons-played", &bubbles, BUBBLES_H, &|n| plural(n as i64, "run", "runs"));
-        })];
-        row(ui, p, GAP, &mut (), cards);
-        ui.add_space(20.0);
-    }
+            // farming loot: each character's loot road
+            "Farming loot" => {
+                ui.add_space(18.0);
+                heading(ui, p, "Loot road");
+                ui.add_space(4.0);
+                soft(
+                    ui,
+                    p,
+                    "Which dungeons were run, what dropped there, and the loot that made them stop: every character together, or one. Left to right: the runs in order. A dungeon gets a branch when some of its loot was kept (equipped, put in the vault, or forged).",
+                );
+                ui.add_space(10.0);
+                crate::loot_road::section(ui, p, app, props, icons);
+            }
+            _ => {}
+        }
+    })];
+    row(ui, p, GAP, icons, cards);
+    ui.add_space(20.0);
     // the loot by kind, each item as big as how often it dropped
     // each kind in one of the app's colours: weapons red, abilities blue, armor green, rings purple, the rest gold
     let kind_colour = [fixed::RED, fixed::BLUE, fixed::GREEN, fixed::PURPLE, p.gold];
