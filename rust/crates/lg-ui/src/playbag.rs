@@ -322,7 +322,10 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
                 ui.add_space(10.0);
                 crate::loot_road::section(ui, p, app, props, icons);
             }
-            _ => {}
+            _ => {
+                ui.add_space(18.0);
+                muted(ui, "Under construction, content coming soon");
+            }
         }
     })];
     row(ui, p, GAP, icons, cards);
