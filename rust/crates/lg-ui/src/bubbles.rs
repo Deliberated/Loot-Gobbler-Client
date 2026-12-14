@@ -4,13 +4,13 @@
 //! more the nearer (fully at its edge, no more over it); hovering one tells its name and value.
 
 use crate::theme::Palette;
-use egui::{Color32, Pos2, Rect, Sense, TextureHandle, Ui, pos2, vec2};
+use egui::{Color32, Pos2, Rect, Sense, Ui, pos2, vec2};
 
 pub struct Bubble {
     pub name: String,
     pub value: f64,
-    /// Its picture, and how much of the picture's room it should fill.
-    pub icon: Option<(TextureHandle, f32)>,
+    /// Its picture: a portal's object id (made at the size it is drawn, so its pixels and outline stay even).
+    pub portal: Option<i32>,
 }
 
 /// The gap kept between two bubbles (in the packing's own units, before scaling).
@@ -124,7 +124,17 @@ fn pack(radii: &[f32]) -> Vec<Pos2> {
 }
 
 /// Draws the chart `h` high; `tell` says a value (e.g. "12 runs").
-pub fn bubbles(ui: &mut Ui, p: &Palette, id: &str, parts: &[Bubble], h: f32, tell: &dyn Fn(f64) -> String) {
+#[allow(clippy::too_many_arguments)]
+pub fn bubbles(
+    ui: &mut Ui,
+    p: &Palette,
+    icons: &mut crate::icons::Icons,
+    data: &lg_gamedata::GameData,
+    id: &str,
+    parts: &[Bubble],
+    h: f32,
+    tell: &dyn Fn(f64) -> String,
+) {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
     let mut order: Vec<usize> = (0..parts.len()).filter(|i| parts[*i].value > 0.0).collect();
     order.sort_by(|a, b| parts[*b].value.total_cmp(&parts[*a].value));
@@ -195,10 +205,17 @@ pub fn bubbles(ui: &mut Ui, p: &Palette, id: &str, parts: &[Bubble], h: f32, tel
         let size = (r * 1.1).min(48.0 * (1.0 + SWELL * t));
         let show_value = r >= 34.0;
         let icon_c = if show_value { c - vec2(0.0, 8.0) } else { c };
+        // in steps of 4 px (a new picture each step while swelling), on the screen's pixels: every pixel the same size
+        let size = (size / 4.0).round() * 4.0;
         if size >= 12.0
-            && let Some((tex, s)) = &parts[i].icon
+            && let Some(pid) = parts[i].portal
+            && let Some((tex, _)) = icons.portal(ui.ctx(), data, pid, size)
         {
-            painter.image(tex.id(), Rect::from_center_size(icon_c, vec2(size, size) * *s), uv, Color32::WHITE);
+            let ppp = ui.ctx().pixels_per_point();
+            let [tw, th] = tex.size();
+            let room = vec2(tw as f32, th as f32) / ppp;
+            let min = ((icon_c - room / 2.0) * ppp).round() / ppp;
+            painter.image(tex.id(), Rect::from_min_size(min, room), uv, Color32::WHITE);
         }
         if show_value {
             let f = egui::FontId::proportional(12.0);

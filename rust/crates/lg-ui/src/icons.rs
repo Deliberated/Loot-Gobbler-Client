@@ -184,20 +184,45 @@ impl Icons {
         Some(tex)
     }
 
-    /// The pixels of [`Self::fitted`].
-    pub fn fitted_image(&mut self, data: &GameData, id: i32, from: u32, size: u32) -> Option<Image> {
-        let src = outlined(&self.sprites.object(data, id)?, from);
-        let (x0, y0, w, h) = opaque_bounds(&src, 30)?;
-        let scale = f64::from(size) / f64::from(w.max(h));
-        let (dw, dh) = (((f64::from(w) * scale).round() as u32).clamp(1, size), ((f64::from(h) * scale).round() as u32).clamp(1, size));
-        let small = resize(&src, x0, y0, w, h, dw, dh);
+    /// The pixels of [`Self::fitted`]: the sprite cut to its visible pixels, scaled (crisp) to fit inside the
+    /// outline, by a whole number where that keeps most of the room (every pixel the same size), then outlined in
+    /// black at one thickness all round (made at the end, so it is not scaled with the picture and comes out even).
+    pub fn fitted_image(&mut self, data: &GameData, id: i32, _from: u32, size: u32) -> Option<Image> {
+        let raw = self.sprites.object(data, id)?;
+        let (x0, y0, w, h) = opaque_bounds(&raw, 30)?;
+        // the outline: 1 px, thicker on big pictures
+        let line = (size / 48).max(1);
+        let room = size.saturating_sub(2 * line).max(1);
+        let fit = f64::from(room) / f64::from(w.max(h));
+        let whole = fit.floor();
+        let scale = if whole >= 1.0 && whole >= fit * 0.8 { whole } else { fit };
+        let (dw, dh) = (((f64::from(w) * scale).round() as u32).clamp(1, room), ((f64::from(h) * scale).round() as u32).clamp(1, room));
+        let small = resize(&raw, x0, y0, w, h, dw, dh);
         let mut out = Image { w: size, h: size, rgba: vec![0; (size * size * 4) as usize] };
         let (ox, oy) = ((size - dw) / 2, (size - dh) / 2);
         for y in 0..dh {
             for x in 0..dw {
                 let s = ((y * dw + x) * 4) as usize;
-                let d = (((oy + y) * size + ox + x) * 4) as usize;
-                out.rgba[d..d + 4].copy_from_slice(&small.rgba[s..s + 4]);
+                if small.rgba[s + 3] >= 30 {
+                    let d = (((oy + y) * size + ox + x) * 4) as usize;
+                    out.rgba[d..d + 4].copy_from_slice(&small.rgba[s..s + 4]);
+                    out.rgba[d + 3] = 255;
+                }
+            }
+        }
+        // the outline, ring by ring: every clear pixel beside one already drawn
+        for _ in 0..line {
+            let solid: Vec<bool> = out.rgba.chunks(4).map(|px| px[3] > 0).collect();
+            let at = |x: i64, y: i64| {
+                x >= 0 && y >= 0 && x < i64::from(size) && y < i64::from(size) && solid[(y * i64::from(size) + x) as usize]
+            };
+            for y in 0..i64::from(size) {
+                for x in 0..i64::from(size) {
+                    if !at(x, y) && (at(x + 1, y) || at(x - 1, y) || at(x, y + 1) || at(x, y - 1)) {
+                        let d = ((y * i64::from(size) + x) * 4) as usize;
+                        out.rgba[d..d + 4].copy_from_slice(&[0, 0, 0, 255]);
+                    }
+                }
             }
         }
         Some(out)

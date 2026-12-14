@@ -302,11 +302,7 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
     // every dungeon played, as a bubble as big as how often
     let bubbles: Vec<crate::bubbles::Bubble> = lg_app::playbag::visit_counts(&app.dungeon_visits, &app.characters, &filter)
         .into_iter()
-        .map(|(d, n)| crate::bubbles::Bubble {
-            icon: crate::fame_bonuses::portal_id(data, &d).and_then(|id| icons.portal(ui.ctx(), data, id, 48.0)),
-            name: d,
-            value: n as f64,
-        })
+        .map(|(d, n)| crate::bubbles::Bubble { portal: crate::fame_bonuses::portal_id(data, &d), name: d, value: n as f64 })
         .collect();
     let cards: Vec<widgets::Card<'_, ()>> = vec![Box::new(|ui: &mut Ui, _: &mut ()| {
         heading(ui, p, "Dungeons played");
@@ -317,7 +313,7 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
             muted(ui, "Run some dungeons to see them here.");
             return;
         }
-        crate::bubbles::bubbles(ui, p, "dungeons-played", &bubbles, BUBBLES_H, &|n| plural(n as i64, "run", "runs"));
+        crate::bubbles::bubbles(ui, p, icons, data, "dungeons-played", &bubbles, BUBBLES_H, &|n| plural(n as i64, "run", "runs"));
     })];
     row(ui, p, GAP, &mut (), cards);
     ui.add_space(20.0);
