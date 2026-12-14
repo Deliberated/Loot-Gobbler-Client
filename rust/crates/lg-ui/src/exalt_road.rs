@@ -1,6 +1,6 @@
 //! The Playbag's "Exaltations" viewpoint: one class's exaltations as one line over the time played with it, rising
 //! only with each exaltation gained. Each character of the class is a stretch of it; where it is known, the way a new
-//! character has to go first (level 20 and 8/8) is shaded, the line flat there.
+//! character has to go first (level 20 and 8/8) is shaded, the line flat there; a dead one's face wears a halo.
 //!
 //! The exaltations come from the dungeon visits (the game reports the progress in them) and from the levelling log
 //! (written while a character of the class is played); a class's stat reaches each of its 5 exaltations only once,
@@ -245,15 +245,6 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
                 crate::jtext::draw(&painter, cpos, Align2::CENTER_CENTER, label, &text(11.0), p.gold);
                 let tip = if label == "20" { "Level 20" } else { "8/8" };
                 widgets::quick_tip(ui, Rect::from_center_size(cpos, vec2(24.0, 24.0)), ("exalt-step", c.char_id, label), tip);
-            }
-        }
-        // a death: a dashed line down where it ended
-        if !c.alive {
-            let x = x_at(*last);
-            let mut y = top;
-            while y < bottom {
-                painter.line_segment([pos2(x, y), pos2(x, (y + 5.0).min(bottom))], Stroke::new(1.0, p.ink_muted));
-                y += 9.0;
             }
         }
         // the character below, at its start, where there is room
