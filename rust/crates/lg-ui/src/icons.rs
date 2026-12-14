@@ -720,6 +720,22 @@ impl Icons {
         Some((t, k))
     }
 
+    /// A portal's picture for drawing at sizes that keep changing (a bubble swelling): one big crisp picture, scaled
+    /// smoothly (blended between its own smaller copies), with how much of the room it fills.
+    pub fn portal_smooth(&mut self, ctx: &egui::Context, data: &GameData, id: i32) -> Option<(TextureHandle, f32)> {
+        const BIG: u32 = 128;
+        let k = self.portal_boost(data, id);
+        let key = format!("fit-smooth-{id}");
+        if let Some(t) = self.skins.get(&key) {
+            return Some((t.clone(), k));
+        }
+        let out = self.fitted_image(data, id, 64, BIG)?;
+        let options = TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..TextureOptions::LINEAR };
+        let tex = ctx.load_texture(key.clone(), ColorImage::from_rgba_unmultiplied([BIG as usize, BIG as usize], &out.rgba), options);
+        self.skins.insert(key, tex.clone());
+        Some((tex, k))
+    }
+
     /// [`Self::portal`] drawn into its room.
     pub fn draw_portal(
         &mut self,

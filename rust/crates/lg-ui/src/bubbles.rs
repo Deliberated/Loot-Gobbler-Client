@@ -165,6 +165,8 @@ pub fn bubbles(
     let n = order.len();
     let home: Vec<Pos2> = (0..n).map(|k| place(at[k])).collect();
     let mut swell = vec![0.0f32; n];
+    // whether its swell has come to rest (then its picture is drawn crisp at its size; while moving, smoothly scaled)
+    let mut settled = vec![true; n];
     let mut grown = vec![0.0f32; n];
     for (k, &i) in order.iter().enumerate() {
         let (c, r) = (home[k], radii[k] * scale);
@@ -175,6 +177,7 @@ pub fn bubbles(
         });
         let t = ui.ctx().animate_value_with_time(egui::Id::unique("bubble").with((id, i)), near, EASE_S);
         swell[k] = t;
+        settled[k] = (t - near).abs() < 0.002;
         // grown: a share bigger, the small ones at least big enough to read and hit
         grown[k] = r + t * ((r * (1.0 + SWELL)).max(MIN_OPEN_R) - r);
     }
@@ -205,17 +208,22 @@ pub fn bubbles(
         let size = (r * 1.1).min(48.0 * (1.0 + SWELL * t));
         let show_value = r >= 34.0;
         let icon_c = if show_value { c - vec2(0.0, 8.0) } else { c };
-        // in steps of 4 px (a new picture each step while swelling), on the screen's pixels: every pixel the same size
-        let size = (size / 4.0).round() * 4.0;
         if size >= 12.0
             && let Some(pid) = parts[i].portal
-            && let Some((tex, _)) = icons.portal(ui.ctx(), data, pid, size)
         {
-            let ppp = ui.ctx().pixels_per_point();
-            let [tw, th] = tex.size();
-            let room = vec2(tw as f32, th as f32) / ppp;
-            let min = ((icon_c - room / 2.0) * ppp).round() / ppp;
-            painter.image(tex.id(), Rect::from_min_size(min, room), uv, Color32::WHITE);
+            if settled[k] {
+                // at rest: made at its size, on the screen's pixels (every pixel the same size, the outline even)
+                if let Some((tex, _)) = icons.portal(ui.ctx(), data, pid, size.round()) {
+                    let ppp = ui.ctx().pixels_per_point();
+                    let [tw, th] = tex.size();
+                    let room = vec2(tw as f32, th as f32) / ppp;
+                    let min = ((icon_c - room / 2.0) * ppp).round() / ppp;
+                    painter.image(tex.id(), Rect::from_min_size(min, room), uv, Color32::WHITE);
+                }
+            } else if let Some((tex, s)) = icons.portal_smooth(ui.ctx(), data, pid) {
+                // growing or shrinking: the big picture scaled smoothly
+                painter.image(tex.id(), Rect::from_center_size(icon_c, vec2(size, size) * s), uv, Color32::WHITE);
+            }
         }
         if show_value {
             let f = egui::FontId::proportional(12.0);
