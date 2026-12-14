@@ -65,7 +65,7 @@ impl Holo {
         self.brought.take()
     }
 
-    pub(super) fn from_view(&self) -> Option<Vec2> {
+    pub(super) fn clicked_at(&self) -> Option<Vec2> {
         self.from
     }
 

@@ -1214,11 +1214,7 @@ impl Connection {
                 self.guild.seasons = match j.get("seasons") {
                     Some(Json::Array(a)) => a
                         .iter()
-                        .map(|x| crate::guild::KnownSeason {
-                            id: long(x.get("id")),
-                            name: text(x.get("name")),
-                            end: long(x.get("end")),
-                        })
+                        .map(|x| crate::guild::KnownSeason { id: long(x.get("id")), name: text(x.get("name")), end: long(x.get("end")) })
                         .filter(|x| x.id > 0 && x.end > 0)
                         .collect(),
                     _ => Vec::new(),

@@ -2081,7 +2081,8 @@ impl CaravanView {
                     };
                     let scene_h = if has { HEIGHT.max((tallest * f_scale).ceil() + 34.0 + 20.0 + SKY_ROOM) } else { HEIGHT };
                     // (while the season changes: as wide as the caravan shown whole, so the scene fills the view)
-                    let drawn_w = swap_view.map_or_else(|| scene.content_width(&painter), |v| v.0.max(scene.content_width(&painter))) * f_scale;
+                    let drawn_w =
+                        swap_view.map_or_else(|| scene.content_width(&painter), |v| v.0.max(scene.content_width(&painter))) * f_scale;
                     let content_w = if has { 400f32.max(STREET + drawn_w.ceil() + STREET) } else { 400.0 };
                     let scene_h = scene_h.max(vp_h - 18.0 - GROUND_ROOM);
                     let frame = Rect::from_min_size(pos2(x, y), vec2(w, vp_h + 4.0));
@@ -2155,7 +2156,7 @@ impl CaravanView {
                         // across: from where it was clicked to the middle; up and down: down to the road at the
                         // bottom (unless that leaves the satellite too high: then it at a bit over half way)
                         let on = vec2(start_x + (sx - PAD) * f_scale, scene_h - 34.0 - sh * f_scale);
-                        let from = h.from_view().unwrap_or(vec2(view_w / 2.0, on.y));
+                        let from = h.clicked_at().unwrap_or(vec2(view_w / 2.0, on.y));
                         let x = on.x - (from.x + (view_w / 2.0 - from.x) * g);
                         let bottom = (scene_h + GROUND_ROOM - vp_h).min(on.y - vp_h * 0.55);
                         let y = (on.y - from.y) + (bottom - (on.y - from.y)) * g;
@@ -2205,8 +2206,10 @@ impl CaravanView {
                         let left = anchor.x - start_x / k - BEYOND;
                         let land = Rect::from_min_size(pos2(left, gy - (HEIGHT - 34.0)), vec2(sw / k + 2.0 * BEYOND, HEIGHT));
                         // ground under the road: a kerb, a pavement, a verge with bushes rolling by, down to the bottom
-                        let under =
-                            Rect::from_min_size(pos2(left, gy + 34.0), vec2(land.width(), ((all.bottom() - gy) / k - 34.0).max(GROUND_ROOM)));
+                        let under = Rect::from_min_size(
+                            pos2(left, gy + 34.0),
+                            vec2(land.width(), ((all.bottom() - gy) / k - 34.0).max(GROUND_ROOM)),
+                        );
                         let all_wide = Rect::from_x_y_ranges(wide.x_range(), all.y_range());
                         scaled(&ui.painter().with_clip_rect(all_wide.intersect(clip)), k, anchor, |p| {
                             p.rect_filled(under, 0.0, GROUND);
