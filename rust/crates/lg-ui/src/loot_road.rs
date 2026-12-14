@@ -453,37 +453,82 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
         crate::jtext::draw(&painter, pos2(r.left() + NAMES_W - 16.0, y), Align2::RIGHT_CENTER, "Forged", &small, p.gold);
     }
     {
-        let mut taken: Vec<(usize, f32)> = Vec::new();
+        // each as an equation: what went in (each with its dungeon's portal) + ... = what it made, its result under the
+        // last of its drops; side by side where several come close
+        const SIGN: f32 = 18.0;
+        let mut taken: Vec<(usize, f32, f32)> = Vec::new();
+        let name = |id: i32| data.items.item(id).map_or(format!("Item {id}"), |i| i.name.clone());
         for (k, c) in road.crafts.iter().enumerate() {
             let after = anchors[k];
             let y = ys[after] + ROW_H;
-            // side by side when several come close
-            // right under its ingredients (the forge's time only when none is on the road)
-            let mut cx = c.from.iter().filter_map(|f| drop_at.get(f)).map(|dr| dr.center().x).fold(f32::NAN, f32::max);
-            if cx.is_nan() {
-                cx = x(c.run);
+            // what went in: the road's drops (with their dungeon and picture there), then any other
+            let mut parts: Vec<(i32, Option<&str>, Option<Rect>)> = c
+                .from
+                .iter()
+                .map(|&(bi, di)| {
+                    (road.branches[bi].drops[di].item, Some(road.branches[bi].dungeon.as_str()), drop_at.get(&(bi, di)).copied())
+                })
+                .collect();
+            parts.extend(c.others.iter().map(|&i| (i, None, None)));
+            let width = parts.len() as f32 * ICON + parts.len() as f32 * SIGN + ICON;
+            let mut rx = c.from.iter().filter_map(|f| drop_at.get(f)).map(|dr| dr.center().x).fold(f32::NAN, f32::max);
+            if rx.is_nan() {
+                rx = x(c.run);
             }
-            cx += ICON / 2.0;
-            while taken.iter().any(|&(a, t)| a == after && (t - cx).abs() < ICON + 4.0) {
-                cx += ICON + 4.0;
+            let mut left = (rx + ICON / 2.0 - width).max(r.left() + NAMES_W);
+            while let Some(&(_, _, right)) = taken.iter().find(|&&(a, l, rr)| a == after && left < rr + 8.0 && left + width > l - 8.0) {
+                left = right + 12.0;
             }
-            taken.push((after, cx));
-            let ir = Rect::from_center_size(pos2(cx, y), vec2(ICON, ICON));
-            for from in &c.from {
-                if let Some(dr) = drop_at.get(from) {
+            taken.push((after, left, left + width));
+            let mut at_x = left;
+            for (j, &(item, dungeon, from)) in parts.iter().enumerate() {
+                let pr = Rect::from_min_size(pos2(at_x, y - ICON / 2.0), vec2(ICON, ICON));
+                // a line from its drop on the road
+                if let Some(dr) = from {
                     let a = dr.center_bottom() + vec2(0.0, 2.0);
-                    let b = ir.center_top() - vec2(0.0, 2.0);
+                    let b = pr.center_top() - vec2(0.0, 2.0);
                     let mid = (a.y + b.y) / 2.0;
-                    let curve = egui::epaint::CubicBezierShape::from_points_stroke(
+                    painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
                         [a, pos2(a.x, mid), pos2(b.x, mid), b],
                         false,
                         Color32::TRANSPARENT,
-                        Stroke::new(1.5, p.gold.gamma_multiply(0.7)),
-                    );
-                    painter.add(curve);
+                        Stroke::new(1.5, p.gold.gamma_multiply(0.5)),
+                    ));
                 }
+                painter.rect_filled(pr.expand(1.0), 4.0, p.header);
+                if let Some(t) = icons.object(ui.ctx(), data, item, ICON as u32) {
+                    let tint = if dungeon.is_some() { Color32::WHITE } else { Color32::from_white_alpha(150) };
+                    painter.image(t.id(), pr.shrink(1.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
+                }
+                // the dungeon it came from, small in the corner
+                let pid = dungeon.and_then(|d| crate::fame_bonuses::portal_id(data, d));
+                if let Some((t, kk)) = pid.and_then(|id| icons.portal(ui.ctx(), data, id, 14.0)) {
+                    let c0 = pr.left_bottom() + vec2(1.0, -1.0);
+                    painter.circle(c0, 9.0, p.header, Stroke::new(1.0, p.line));
+                    painter.image(
+                        t.id(),
+                        Rect::from_center_size(c0, vec2(14.0, 14.0) * kk),
+                        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                }
+                let mut tip = widgets::item_tip_lines(data, item, None, "");
+                tip.push(vec![(
+                    match dungeon {
+                        Some(d) => format!("Dropped in {d}"),
+                        None => "Not from this road (from the vault, or not watched)".to_string(),
+                    },
+                    Some(p.ink_soft),
+                    false,
+                )]);
+                widgets::rich_tip(ui, pr, ("craft-in", k, j), &tip);
+                at_x += ICON;
+                let sign = if j + 1 == parts.len() { "=" } else { "+" };
+                crate::jtext::draw(&painter, pos2(at_x + SIGN / 2.0, y), Align2::CENTER_CENTER, sign, &f, p.gold);
+                at_x += SIGN;
             }
-            painter.rect_filled(ir.expand(1.0), 4.0, p.gold.gamma_multiply(0.18));
+            let ir = Rect::from_min_size(pos2(at_x, y - ICON / 2.0), vec2(ICON, ICON));
+            painter.rect_filled(ir.expand(1.0), 4.0, Color32::from_rgb(0x4A, 0x3A, 0x18));
             painter.rect_stroke(ir.expand(1.0), 4.0, Stroke::new(2.0, p.gold), egui::StrokeKind::Outside);
             // one of several: the first, faded, with a question mark
             let shown = if c.made > 0 { c.made } else { c.options.first().copied().unwrap_or(0) };
@@ -494,13 +539,23 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
             if c.made < 0 {
                 badge(&painter, p, ir, "?");
             }
-            let name = |id: i32| data.items.item(id).map_or(format!("Item {id}"), |i| i.name.clone());
             let mut lines = if c.made > 0 {
                 widgets::item_tip_lines(data, c.made, None, "")
             } else {
                 vec![
                     vec![("Made one of these:".to_string(), Some(p.gold), false)],
-                    vec![(c.options.iter().map(|&i| name(i)).collect::<Vec<_>>().join(", "), Some(p.ink_soft), false)],
+                    vec![(
+                        {
+                            // the same item can be made by several recipes (and a shiny one): each name once
+                            let mut names: Vec<String> = c.options.iter().map(|&i| name(i)).collect();
+                            names.dedup();
+                            names.sort();
+                            names.dedup();
+                            names.join(", ")
+                        },
+                        Some(p.ink_soft),
+                        false,
+                    )],
                     vec![("(which one is known for what you forge from now on)".to_string(), Some(p.ink_muted), false)],
                 ]
             };
