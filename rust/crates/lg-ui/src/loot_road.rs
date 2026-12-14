@@ -1,6 +1,7 @@
-//! The loot road (the Playbag's "Farming loot" viewpoint): one character at a time, its dungeons as branches of a
-//! horizontal tree through its own runs, the drops above the run they came in (gold framed when equipped
-//! afterwards), and at each branch's end why it stopped.
+//! The loot road (the Playbag's "Farming loot" viewpoint): one character at a time, or all of them together (as far
+//! as the focus lets them in), its dungeons whose loot was kept as branches of a horizontal tree through its runs,
+//! every drop above the run it came in (kept ones framed, with where they went), and at each branch's end why it
+//! stopped.
 
 use crate::theme::{Palette, fixed};
 use crate::widgets::{self, text};
@@ -8,9 +9,11 @@ use egui::{Align2, Color32, Rect, Sense, Stroke, Ui, pos2, vec2};
 use lg_app::App;
 use lg_app::loot_road::{Branch, End, Road};
 
-/// The setting keeping the character shown (its id).
+/// The setting keeping the character shown (its id, or `ALL`).
 const CHAR_KEY: &str = "lootRoadChar";
-/// The setting keeping whether dungeons run once without loot get branches too.
+/// Every character together.
+const ALL: &str = "all";
+/// The setting keeping whether the dungeons with nothing kept get branches too.
 const SINGLES_KEY: &str = "lootRoadSingles";
 /// The setting keeping whether every character's chip shows (else the ones played last).
 const ALL_KEY: &str = "lootRoadAll";
@@ -61,11 +64,26 @@ pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::
         widgets::muted(ui, "Run some dungeons with a character to see its loot road here.");
         return;
     }
-    let chosen = props.get(CHAR_KEY).and_then(|v| v.parse::<i32>().ok());
-    let road = chosen.and_then(|id| app.loot_roads.road(id)).unwrap_or(&roads[0]);
+    let scope = Scope::of(app, props);
+    let mine: Vec<&Road> = roads.iter().filter(|r| scope.chars.as_ref().is_none_or(|c| c.contains(&r.char_id))).collect();
+    // every character together unless one is picked (and still among those the focus lets in)
+    let chosen = props.get(CHAR_KEY).and_then(|v| v.parse::<i32>().ok()).and_then(|id| mine.iter().copied().find(|r| r.char_id == id));
+    let merged;
+    let road: &Road = match chosen {
+        Some(r) => r,
+        None => {
+            merged = app.merged_loot_road(&scope.key, &|v, c| scope.keeps(v, c));
+            &merged
+        }
+    };
     let singles = props.get(SINGLES_KEY) == Some("true");
     let all = props.get(ALL_KEY) == Some("true");
-    pickers(ui, p, app, icons, road.char_id, singles, all);
+    pickers(ui, p, app, icons, &mine, chosen.map(|r| r.char_id), singles, all);
+    if road.runs == 0 {
+        ui.add_space(10.0);
+        widgets::muted(ui, "No dungeons run in the focus.");
+        return;
+    }
     ui.add_space(10.0);
     let n = road.runs.max(1);
     let room = ui.available_width();
@@ -78,15 +96,119 @@ pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::
     legend(ui, p);
 }
 
-/// The characters as chips (class picture, class, runs), and the single visits' switch.
-fn pickers(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, on: i32, singles: bool, all: bool) {
+/// What the focus lets into the road of every character together: a character's runs, a period's, or those with a
+/// player; else all.
+struct Scope {
+    /// Names it, for the road's cache.
+    key: String,
+    /// The characters it lets in (None: all).
+    chars: Option<std::collections::HashSet<i32>>,
+    char_id: Option<i32>,
+    period: Option<crate::focus::Period>,
+    /// The runs with the player in focus (by their start).
+    with: Option<std::collections::HashSet<i64>>,
+}
+
+impl Scope {
+    fn of(app: &App, props: &lg_app::properties::Properties) -> Scope {
+        let mut s = Scope { key: String::new(), chars: None, char_id: None, period: None, with: None };
+        if let Some(c) = crate::focus::focused_char(app, props) {
+            s.key = format!("char:{}", c.char_id);
+            s.char_id = Some(c.char_id);
+        } else if let Some(per) = crate::focus::focused_period(props) {
+            s.key = format!("period:{}", per.text());
+            s.period = Some(per);
+        } else if let Some(m) = crate::focus::focused_mate(props) {
+            let key = m.to_lowercase();
+            s.key = format!("mate:{key}");
+            s.with = Some(
+                app.dps_history
+                    .runs
+                    .iter()
+                    .filter(|r| r.bosses.iter().flat_map(|b| &b.players).any(|pl| !pl.me && pl.name.to_lowercase() == key))
+                    .map(|r| r.start)
+                    .collect(),
+            );
+        } else {
+            return s;
+        }
+        // the characters with any run let in
+        let vs = &app.dungeon_visits;
+        let ids = vs
+            .visits
+            .iter()
+            .filter(|v| !v.hidden)
+            .chain(vs.current.as_ref())
+            .filter_map(|v| v.character(&app.characters).filter(|&c| s.keeps(v, c)));
+        s.chars = Some(ids.collect());
+        s
+    }
+
+    fn keeps(&self, v: &lg_app::dungeon_visits::Visit, char_id: i32) -> bool {
+        self.char_id.is_none_or(|c| c == char_id)
+            && self.period.is_none_or(|p| p.holds(v.start))
+            && self.with.as_ref().is_none_or(|w| w.contains(&v.run_start))
+    }
+}
+
+/// Every character together, then the characters as chips (class picture, class, runs), and the switch for the
+/// dungeons with nothing kept.
+#[allow(clippy::too_many_arguments)]
+fn pickers(
+    ui: &mut Ui,
+    p: &Palette,
+    app: &App,
+    icons: &mut crate::icons::Icons,
+    roads: &[&Road],
+    on: Option<i32>,
+    singles: bool,
+    all: bool,
+) {
     let data = app.world.data();
     let f = text(17.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-        let roads = &app.loot_roads.roads;
+        // every character together: the latest ones' pictures overlapping
+        {
+            let runs: usize = roads.iter().map(|r| r.runs).sum();
+            let label = format!("All characters · {}", plural(runs, "run", "runs"));
+            let faces: Vec<_> = roads
+                .iter()
+                .take(3)
+                .filter_map(|r| app.characters.get(r.char_id))
+                .filter_map(|c| icons.skin(ui.ctx(), data, if c.skin > 0 { c.skin } else { c.class_type }, c.tex1, c.tex2, 22))
+                .collect();
+            let fw = 22.0 + 12.0 * faces.len().saturating_sub(1) as f32;
+            let tw = ui.painter().layout_no_wrap(label.clone(), f.clone(), p.ink).size().x;
+            let (rect, resp) = ui.allocate_exact_size(vec2(tw + fw + 26.0, 30.0), Sense::click());
+            let lit = on.is_none();
+            let hover = resp.hovered() && !lit;
+            let painter = ui.painter();
+            painter.rect_filled(
+                rect,
+                15.0,
+                if lit {
+                    p.gold
+                } else if hover {
+                    p.gold.gamma_multiply(0.15)
+                } else {
+                    p.header
+                },
+            );
+            painter.rect_stroke(rect, 15.0, Stroke::new(1.0, if lit { p.gold } else { p.line }), egui::StrokeKind::Inside);
+            for (i, t) in faces.iter().enumerate().rev() {
+                let r = Rect::from_min_size(pos2(rect.left() + 9.0 + 12.0 * i as f32, rect.center().y - 11.0), vec2(22.0, 22.0));
+                painter.image(t.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            }
+            let ink = if lit { p.on_accent } else { p.ink_soft };
+            crate::jtext::draw(painter, pos2(rect.left() + fw + 14.0, rect.center().y), Align2::LEFT_CENTER, &label, &f, ink);
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !lit {
+                crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(CHAR_KEY.into(), ALL.into()));
+            }
+        }
         // the ones played last, and the one shown even if older
-        let shown: Vec<_> = roads.iter().enumerate().filter(|(i, r)| all || *i < CHIPS || r.char_id == on).map(|(_, r)| r).collect();
+        let shown: Vec<&Road> =
+            roads.iter().enumerate().filter(|(i, r)| all || *i < CHIPS || Some(r.char_id) == on).map(|(_, r)| *r).collect();
         let more = roads.len() - shown.len();
         for r in shown {
             let c = app.characters.get(r.char_id);
@@ -96,7 +218,7 @@ fn pickers(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons,
             let tex = c.and_then(|c| icons.skin(ui.ctx(), data, if c.skin > 0 { c.skin } else { c.class_type }, c.tex1, c.tex2, 22));
             let tw = ui.painter().layout_no_wrap(label.clone(), f.clone(), p.ink).size().x;
             let (rect, resp) = ui.allocate_exact_size(vec2(tw + 46.0, 30.0), Sense::click());
-            let lit = r.char_id == on;
+            let lit = Some(r.char_id) == on;
             let hover = resp.hovered() && !lit;
             let painter = ui.painter();
             painter.rect_filled(
@@ -134,8 +256,8 @@ fn pickers(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons,
                 crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(ALL_KEY.into(), (!all).to_string()));
             }
         }
-        // the switch for the dungeons run once without loot
-        let label = if singles { "Hide single visits" } else { "Show single visits" };
+        // the switch for the dungeons with nothing kept
+        let label = if singles { "Hide dungeons with nothing kept" } else { "Show dungeons with nothing kept" };
         if chip(ui, p, label, &f) {
             crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(SINGLES_KEY.into(), (!singles).to_string()));
         }
@@ -157,26 +279,11 @@ fn chip(ui: &mut Ui, p: &Palette, label: &str, f: &egui::FontId) -> bool {
 #[allow(clippy::too_many_arguments)]
 fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, road: &Road, singles: bool, step: f32, width: f32) {
     let data = app.world.data();
-    // the single visits as branches of their own, if asked
-    let extra: Vec<Branch> = if singles {
-        road.singles
-            .iter()
-            .map(|(run, d)| Branch {
-                dungeon: d.clone(),
-                parent: None,
-                depth: 0,
-                runs: vec![*run],
-                starts: Vec::new(),
-                drops: Vec::new(),
-                end: End::Once,
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    // the singles go in by their run, between the roots (a root and its sub-dungeons stay together)
+    // the dungeons with nothing kept as branches too, if asked
+    let extra: Vec<&Branch> = if singles { road.others.iter().collect() } else { Vec::new() };
+    // those go in by their first run, between the roots (a root and its sub-dungeons stay together)
     let mut rows: Vec<&Branch> = Vec::new();
-    let mut pending: Vec<&Branch> = extra.iter().collect();
+    let mut pending: Vec<&Branch> = extra;
     for b in &road.branches {
         if b.depth == 0 {
             while pending.first().is_some_and(|s| s.runs[0] < b.runs[0]) {
@@ -201,12 +308,20 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
     // the character's line, its runs' start dates under it at each new day
     let last_x = x(road.runs.saturating_sub(1));
     painter.line_segment([pos2(r.left() + NAMES_W - 6.0, line_y), pos2(last_x + 10.0, line_y)], Stroke::new(4.0, p.ink_soft));
-    let who = app.characters.get(road.char_id).map_or("Character".to_string(), |c| c.class_name.clone());
-    crate::jtext::draw(&painter, pos2(r.left() + NAMES_W - 16.0, line_y), Align2::RIGHT_CENTER, &format!("{who}'s runs"), &f, p.ink_soft);
-    for (run, d) in &road.singles {
-        let c = pos2(x(*run), line_y);
-        painter.circle_filled(c, 3.0, p.ink_muted);
-        widgets::quick_tip(ui, Rect::from_center_size(c, vec2(8.0, 12.0)), ("single", *run), &format!("{d}, run once without loot"));
+    let who = match road.char_id {
+        0 => "Your".to_string(),
+        id => format!("{}'s", app.characters.get(id).map_or("Character".to_string(), |c| c.class_name.clone())),
+    };
+    crate::jtext::draw(&painter, pos2(r.left() + NAMES_W - 16.0, line_y), Align2::RIGHT_CENTER, &format!("{who} runs"), &f, p.ink_soft);
+    if !singles {
+        for b in &road.others {
+            let tip = format!("{}, {}: nothing of its loot kept", b.dungeon, plural(b.runs.len(), "run", "runs"));
+            for &run in &b.runs {
+                let c = pos2(x(run), line_y);
+                painter.circle_filled(c, 3.0, p.ink_muted);
+                widgets::quick_tip(ui, Rect::from_center_size(c, vec2(8.0, 12.0)), ("other", run), &tip);
+            }
+        }
     }
     // where each row is, for the forks
     let mut ys: Vec<f32> = Vec::new();
@@ -313,6 +428,11 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
                 Some(p.ink_soft),
                 false,
             )]);
+            if road.char_id == 0
+                && let Some(c) = app.characters.get(d.by)
+            {
+                lines.push(vec![(format!("Run by your {}", c.class_name), Some(p.ink_soft), false)]);
+            }
             for k in keep_words(app, d) {
                 lines.push(vec![(k, Some(p.gold), false)]);
             }
@@ -410,8 +530,8 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
             }
         }
     }
-    if !singles && !road.singles.is_empty() {
-        let t = format!("+ {} run once without loot: the dots on {who}'s line", plural(road.singles.len(), "dungeon", "dungeons"));
+    if !singles && !road.others.is_empty() {
+        let t = format!("+ {} with nothing kept: the dots on the runs' line", plural(road.others.len(), "dungeon", "dungeons"));
         crate::jtext::draw(&painter, pos2(r.left() + NAMES_W, r.bottom() - 10.0), Align2::LEFT_CENTER, &t, &small, p.ink_muted);
     }
 }

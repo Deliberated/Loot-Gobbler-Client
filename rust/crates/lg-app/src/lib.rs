@@ -183,6 +183,22 @@ impl App {
         self.loot_roads.refresh(&self.dungeon_visits, &self.characters, &self.collection, &self.holdings.journal, &self.zone, data);
     }
 
+    /// One loot road of the runs `keep` lets through (the dungeon visit, whose it is), of every character together;
+    /// `key` names what `keep` lets through, for the cache.
+    pub fn merged_loot_road(&self, key: &str, keep: &dyn Fn(&dungeon_visits::Visit, i32) -> bool) -> std::sync::Arc<loot_road::Road> {
+        self.loot_roads.merged_cached(key, || {
+            loot_road::merged(
+                &self.dungeon_visits,
+                &self.characters,
+                &self.collection,
+                &self.holdings.journal,
+                &self.zone,
+                self.world.data(),
+                keep,
+            )
+        })
+    }
+
     /// The app started at `now` (ms since 1970; 0 for a replay, whose clock only starts with its packets).
     pub fn new(world: World, now: i64) -> App {
         App::importing(world, now, None)

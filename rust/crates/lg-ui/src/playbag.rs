@@ -291,7 +291,7 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
             soft(
                 ui,
                 p,
-                "Which dungeons a character ran, what dropped there, and the loot that made it stop. Left to right: its own runs in order.",
+                "Which dungeons were run, what dropped there, and the loot that made them stop: every character together, or one. Left to right: the runs in order. A dungeon gets a branch when some of its loot was kept (equipped, put in the vault, or forged).",
             );
             ui.add_space(10.0);
             crate::loot_road::section(ui, p, app, props, icons);
