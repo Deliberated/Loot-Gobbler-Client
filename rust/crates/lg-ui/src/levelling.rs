@@ -345,26 +345,45 @@ fn progress(
         g.chunks(ROWS).map(|c| c.iter().map(entry).fold(0.0, f32::max)).collect()
     };
     let width = |g: &Vec<Drunk>| -> f32 { columns(g).iter().sum() };
-    loop {
-        let hit = groups.windows(2).position(|w| w[1].0 - 9.0 < w[0].0 - 9.0 + width(&w[0].1) + 4.0);
-        let Some(i) = hit else { break };
-        let (_, next) = groups.remove(i + 1);
+    // laid out centred under where they were drunk, each moved right of the one before when they meet; one moved too
+    // far from its place (or past the room right of the bar) merged into the one before (counts added up), its
+    // place then the middle of both
+    let mut span: Vec<(f32, f32)> = groups.iter().map(|g| (g.0, g.0)).collect();
+    let limit = r.right() - 8.0;
+    let starts = loop {
+        let mut starts = Vec::new();
+        let mut end = f32::NEG_INFINITY;
+        let mut bad = None;
+        for (i, (x, g)) in groups.iter().enumerate() {
+            let total = width(g);
+            let want = x - total / 2.0 + 2.0;
+            let start = want.max(end + 8.0);
+            if i > 0 && (start - want > 30.0 || start + total > limit) {
+                bad = Some(i);
+                break;
+            }
+            starts.push(start.min(limit - total));
+            end = start + total - 4.0;
+        }
+        let Some(i) = bad else { break starts };
+        let (_, next) = groups.remove(i);
+        let (_, hi) = span.remove(i);
+        span[i - 1].1 = hi;
+        groups[i - 1].0 = (span[i - 1].0 + hi) / 2.0;
         for d in next {
-            match groups[i].1.iter_mut().find(|e| e.stat == d.stat && e.greater == d.greater) {
+            match groups[i - 1].1.iter_mut().find(|e| e.stat == d.stat && e.greater == d.greater) {
                 Some(e) => {
                     e.n += d.n;
                     e.past &= d.past;
                     e.tips.extend(d.tips);
                 }
-                None => groups[i].1.push(d),
+                None => groups[i - 1].1.push(d),
             }
         }
-    }
-    let mut end = f32::NEG_INFINITY;
-    for (k, (x, group)) in groups.iter().enumerate() {
+    };
+    for (k, (_, group)) in groups.iter().enumerate() {
         let cols = columns(group);
-        // not past the room right of the bar
-        let start = (x - 9.0).max(end + 8.0).min(r.right() - 8.0 - cols.iter().sum::<f32>());
+        let start = starts[k];
         let mut cx = start;
         for (j, d) in group.iter().enumerate() {
             let (col, row) = (j / ROWS, j % ROWS);
@@ -382,7 +401,6 @@ fn progress(
             let hit = Rect::from_min_max(ir.min, pos2(ir.right() + 1.0 + lw, ir.max.y));
             widgets::quick_tip(ui, hit, ("levelling-pot", k, j), &d.tips.join("\n\n"));
         }
-        end = start + cols.iter().sum::<f32>() - 4.0;
     }
     // where pots were got, above the bar: the dungeon (its portal) or the player traded with, then the pots got there
     let mut got: Vec<(i64, i64, bool, &str, Vec<(usize, i32, i32)>)> = Vec::new();
