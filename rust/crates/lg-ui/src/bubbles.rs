@@ -78,7 +78,9 @@ fn tones(p: &Palette) -> [Color32; 5] {
 
 /// Circles of the radii given (the biggest first), packed: each placed where it touches two placed ones (or the first
 /// one) nearest the middle without overlapping any. Their centres, around (0, 0).
-fn pack(radii: &[f32]) -> Vec<Pos2> {
+fn pack(radii: &[f32], wide: f32) -> Vec<Pos2> {
+    // how far from the middle, as an ellipse `wide` times as wide as high: the pack grows into an oval
+    let reach = |c: Pos2| (c.x * c.x + (c.y * wide) * (c.y * wide)).sqrt();
     let mut at: Vec<Pos2> = Vec::with_capacity(radii.len());
     for (i, &r) in radii.iter().enumerate() {
         if i == 0 {
@@ -92,7 +94,7 @@ fn pack(radii: &[f32]) -> Vec<Pos2> {
         let free = |c: Pos2| (0..i).all(|k| c.distance(at[k]) >= radii[k] + r + GAP - 1e-4);
         let mut best: Option<Pos2> = None;
         let mut consider = |c: Pos2| {
-            if free(c) && best.is_none_or(|b| c.to_vec2().length() < b.to_vec2().length()) {
+            if free(c) && best.is_none_or(|b| reach(c) < reach(b)) {
                 best = Some(c);
             }
         };
@@ -144,7 +146,8 @@ pub fn bubbles(
     // area as the value: the radius its square root (the biggest 1)
     let top = parts[order[0]].value;
     let radii: Vec<f32> = order.iter().map(|i| (parts[*i].value / top).sqrt() as f32).collect();
-    let at = pack(&radii);
+    // an oval as wide as the room is (a circle in a square room, at most three times as wide as high)
+    let at = pack(&radii, (rect.width() / h * 0.8).clamp(1.0, 3.0));
     // the pack scaled to fit, centred
     let (mut lo, mut hi) = (pos2(f32::MAX, f32::MAX), pos2(f32::MIN, f32::MIN));
     for (c, r) in at.iter().zip(&radii) {
@@ -253,7 +256,7 @@ mod tests {
     fn packed_circles_never_overlap() {
         let radii: Vec<f32> =
             [100.0f32, 60.0, 40.0, 33.0, 20.0, 18.0, 12.0, 9.0, 5.0, 4.0, 2.0, 1.0].iter().map(|v| (v / 100.0).sqrt()).collect();
-        let at = pack(&radii);
+        let at = pack(&radii, 1.0);
         for a in 0..at.len() {
             for b in a + 1..at.len() {
                 assert!(at[a].distance(at[b]) >= radii[a] + radii[b] + GAP - 1e-3, "{a} and {b} overlap");

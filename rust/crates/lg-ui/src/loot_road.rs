@@ -546,9 +546,12 @@ fn draw_drop(
     if mist && d.worn.is_some() {
         widgets::golden_mist(painter, ir.center(), ir.width() * 0.9);
     }
-    painter.rect_filled(ir.expand(1.0), 4.0, if kept { Color32::from_rgb(0x4A, 0x3A, 0x18) } else { p.header });
-    if kept {
-        painter.rect_stroke(ir.expand(1.0), 4.0, Stroke::new(2.0, p.gold), egui::StrokeKind::Outside);
+    // equipped: the mist alone; else a tile, gold framed when kept
+    if d.worn.is_none() {
+        painter.rect_filled(ir.expand(1.0), 4.0, if kept { Color32::from_rgb(0x4A, 0x3A, 0x18) } else { p.header });
+        if kept {
+            painter.rect_stroke(ir.expand(1.0), 4.0, Stroke::new(2.0, p.gold), egui::StrokeKind::Outside);
+        }
     }
     if let Some(t) = icons.object(ui.ctx(), app.world.data(), d.item, ir.width() as u32) {
         painter.image(t.id(), ir.shrink(1.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
@@ -607,7 +610,7 @@ fn drop_stack_panel(
     const CELL: f32 = 42.0;
     const BIG: f32 = 32.0;
     // as the fame graph's: centred over the stack (kept inside what is seen), in up to three rows (as wide as fits),
-    // the last row centred, its bottom a little over the stack
+    // the last row centred, a little above the stack
     let n = entries.len();
     let bounds = ui.clip_rect();
     let fit = (((bounds.width() - 16.0) / CELL).floor() as usize).max(1);
@@ -615,7 +618,8 @@ fn drop_stack_panel(
     let rows = n.div_ceil(cols);
     let (w, h) = (cols as f32 * CELL + 12.0, rows as f32 * CELL + 10.0);
     let cx = ir.center().x.clamp(bounds.left() + w / 2.0, (bounds.right() - w / 2.0).max(bounds.left() + w / 2.0));
-    let bottom = ir.top() + 4.0;
+    // clear of the stack and its corner marks
+    let bottom = ir.top() - 14.0;
     let panel = Rect::from_min_max(pos2(cx - w / 2.0, bottom - h), pos2(cx + w / 2.0, bottom));
     let cell_of = |k: usize| {
         let row = k / cols;
