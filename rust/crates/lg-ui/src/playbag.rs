@@ -281,8 +281,17 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
     heading(ui, p, "Your player from the viewpoint of...");
     ui.add_space(8.0);
     let loot = lg_app::playbag::loot(&app.collection, &filter);
-    // the pill and what the viewpoint picked shows, in one card: the pill its top
-    let view = VIEWPOINTS[viewpoint(props)];
+    // the pill and what the viewpoint picked shows, in one card: the pill its top. Another picked: what was shown fades
+    // out, then the new one in, the card growing or shrinking to it meanwhile
+    let vid = egui::Id::unique("playbag-viewpoint-shown");
+    let target = viewpoint(props);
+    let mut shown: usize = ui.data(|d| d.get_temp(vid)).unwrap_or(target);
+    let fade = ui.ctx().animate_value_with_time(vid.with("fade"), if shown == target { 1.0 } else { 0.0 }, 0.15);
+    if shown != target && fade <= 0.0 {
+        shown = target;
+    }
+    ui.data_mut(|d| d.insert_temp(vid, shown));
+    let view = VIEWPOINTS[shown];
     let bubbles: Vec<crate::bubbles::Bubble> = if view == "Most played" {
         lg_app::playbag::visit_counts(&app.dungeon_visits, &app.characters, &filter)
             .into_iter()
@@ -291,8 +300,27 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
     } else {
         Vec::new()
     };
-    let cards: Vec<widgets::Card<'_, crate::icons::Icons>> = vec![Box::new(|ui: &mut Ui, icons: &mut crate::icons::Icons| {
-        viewpoints(ui, p, props);
+    let cards: Vec<widgets::Card<'_, crate::icons::Icons>> = vec![Box::new(|card: &mut Ui, icons: &mut crate::icons::Icons| {
+        viewpoints(card, p, props);
+        let ui = &mut *card;
+        // the content: faded as it goes, cut to the card's height while that follows the content's (last frame's)
+        let top = ui.cursor().min;
+        let w = ui.available_width();
+        let hid = vid.with("height");
+        let last: Option<f32> = ui.data(|d| d.get_temp(hid));
+        let held = last.map(|t| ui.ctx().animate_value_with_time(hid.with("anim"), t, 0.25));
+        let mut c = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(egui::Rect::from_min_size(top, vec2(w, f32::INFINITY)))
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        c.spacing_mut().item_spacing = vec2(0.0, 0.0);
+        c.multiply_opacity(fade);
+        if let Some(h) = held {
+            let cut = egui::Rect::from_min_max(top - vec2(16.0, 10.0), pos2(top.x + w + 16.0, top.y + h));
+            c.set_clip_rect(c.clip_rect().intersect(cut));
+        }
+        let ui = &mut c;
         match view {
             // most played: every dungeon played, as a bubble as big as how often
             "Most played" => {
@@ -327,6 +355,14 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
                 muted(ui, "Under construction, content coming soon");
             }
         }
+        let content_h = c.min_rect().height();
+        let outer = c.ctx().clone();
+        let h = held.unwrap_or_else(|| outer.animate_value_with_time(hid.with("anim"), content_h, 0.25));
+        outer.data_mut(|d| d.insert_temp(hid, content_h));
+        if (h - content_h).abs() > 0.5 || fade < 1.0 {
+            outer.request_repaint();
+        }
+        card.allocate_exact_size(vec2(w, h), Sense::hover());
     })];
     row(ui, p, GAP, icons, cards);
     ui.add_space(20.0);
