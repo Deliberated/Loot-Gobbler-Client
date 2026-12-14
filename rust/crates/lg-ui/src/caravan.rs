@@ -129,9 +129,11 @@ struct Swap {
 /// the one before, at random, so they overlap.
 const SWAP_LEAD: f64 = 1.1;
 const SWAP_BACK: f64 = 0.9;
+/// The view settled (zoomed out to both caravans whole) for this long before the first strike.
+const SWAP_SETTLE: f64 = 0.4;
 fn strike_at(at: f64, k: usize) -> f64 {
     let mut rnd = lg_app::java::JavaRandom::new((at * 1000.0) as i64 ^ (k as i64).wrapping_mul(7919));
-    k as f64 * 0.2 + f64::from(rnd.next_int(250)) / 1000.0
+    SWAP_SETTLE + k as f64 * 0.38 + f64::from(rnd.next_int(300)) / 1000.0
 }
 
 /// A date as "Dec 1, 2026" (UTC).
@@ -1803,7 +1805,11 @@ impl CaravanView {
             let off_start = self.road.map_or(egui::Vec2::ZERO, |r| r.0);
             self.swap = Some(Swap { from: 0, to: (held_swap / 100_000) as usize, at, zoom_before: wanted, back: None, f_start, off_start });
         }
-        let need_eras = holo_on_now && (self.holo.is_some() || self.era != 0 || self.swap.is_some() || HOLO_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) != u32::MAX);
+        let need_eras = holo_on_now
+            && (self.holo.is_some()
+                || self.era != 0
+                || self.swap.is_some()
+                || HOLO_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) != u32::MAX);
         if need_eras {
             let key = (
                 guild.version,
@@ -2333,7 +2339,7 @@ impl CaravanView {
                     }
                     if let Some(h) = holo.as_mut()
                         && let Some((at, u)) = sat_screen
-                        && !h.show(ui, icons, data, weights, era_list, era_now, vp, p.gold, scene.phase, at, u)
+                        && !h.show(ui, icons, data, weights, era_list, era_now, vp, p.gold, scene.phase, at, u, me)
                     {
                         holo = None;
                     }

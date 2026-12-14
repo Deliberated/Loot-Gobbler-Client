@@ -269,6 +269,7 @@ impl Holo {
         phase: f64,
         sat: Pos2,
         u: f32,
+        me: i64,
     ) -> bool {
         let now = ui.input(|i| i.time);
         let at = self.at(now);
@@ -360,7 +361,8 @@ impl Holo {
             let on = i == k;
             let d = Rect::from_center_size(pos2(x, y + 4.0 * s), vec2(8.0, 8.0) * s);
             if on {
-                hp.rect_filled(d, 0.0, HOLO);
+                hp.rect_filled(d.expand(3.0 * s), 0.0, HOLO.gamma_multiply(0.25));
+                hp.rect_filled(d.expand(1.0 * s), 0.0, HOLO);
             } else {
                 hp.rect_stroke(d, 0.0, Stroke::new(1.5, HOLO_DIM), StrokeKind::Inside);
             }
@@ -370,7 +372,7 @@ impl Holo {
         let (rx, ry, body) = (175.0 * s, 32.0 * s, 62.0 * s);
         let top = pos2(cx, frame.bottom() - body - ry * 2.3 - 12.0 * s);
         // the hologram over the desk: the season's caravan
-        let pic = Rect::from_min_max(pos2(cx - 330.0 * s, head_bottom + 8.0 * s), pos2(cx + 330.0 * s, top.y - ry - 56.0 * s));
+        let pic = Rect::from_min_max(pos2(cx - 380.0 * s, head_bottom + 6.0 * s), pos2(cx + 380.0 * s, top.y - ry - 40.0 * s));
         // the players: two behind the desk (before it), two at its front corners (after it)
         let fig = 84.0 * s;
         let crew: Vec<&CaravanMember> = sm.iter().filter(|m| m.character.is_some()).take(4).collect();
@@ -416,6 +418,7 @@ impl Holo {
         // the caravan, small, shining: switched to just now, it flickers in
         let switching = (now - self.switched) < 0.3;
         hp.rect_filled(pic, 0.0, HOLO.gamma_multiply(0.06 * flick));
+        let mut you: Option<Rect> = None;
         if !riders.is_empty() && !(switching && (now * 30.0) as i64 % 2 == 0) {
             let scene = Scene {
                 data,
@@ -462,6 +465,7 @@ impl Holo {
                 scene.wagon(ui, icons, &cp, &t, scene.riders[i], i, xx, ground, plate_w, &mut hits);
                 xx += WAGON_W;
             }
+            you = hits.members.iter().find(|(_, id)| *id == me).map(|(r, _)| *r);
         }
         // the hologram's light over it: a blue wash, scan lines, a brighter line sweeping down
         hp.rect_filled(pic, 0.0, HOLO_DIM.gamma_multiply(0.14 * flick));
@@ -473,6 +477,25 @@ impl Holo {
         let sweep = pic.top() + ((now * 0.35).fract() as f32) * pic.height();
         hp.rect_filled(Rect::from_min_size(pos2(pic.left(), sweep), vec2(pic.width(), 3.0)), 0.0, HOLO.gamma_multiply(0.18));
         brackets(&hp, pic, 14.0 * s, HOLO_DIM);
+        // your own wagon: a gold light up its column, a line under it, YOU over it
+        if let Some(r) = you {
+            let cp = hp.with_clip_rect(pic.intersect(hp.clip_rect()));
+            let pulse = 0.8 + 0.2 * ((now * 3.0).sin() as f32);
+            let col = Rect::from_min_max(pos2(r.left() - 3.0, pic.top() + 22.0 * s), pos2(r.right() + 3.0, r.bottom() + 3.0));
+            cp.rect_filled(col, 0.0, gold.gamma_multiply(0.38 * pulse * flick));
+            // a line under it, below the wheels
+            let line = Rect::from_min_max(pos2(col.left(), col.bottom()), pos2(col.right(), col.bottom() + 2.0));
+            cp.rect_filled(line.expand(1.5), 0.0, gold.gamma_multiply(0.35 * flick));
+            cp.rect_filled(line, 0.0, gold.gamma_multiply(flick));
+            jtext::draw(
+                &cp,
+                pos2(col.center().x, pic.top() + 6.0 * s),
+                Align2::CENTER_TOP,
+                "YOU",
+                &text((14.0 * s).max(12.0)),
+                gold.gamma_multiply(flick),
+            );
+        }
         // the arrows: the latest seasons at the left, older ones to the right
         let ah = vec2(30.0, 50.0) * s;
         let newer = Rect::from_center_size(pos2(pic.left() - 48.0 * s, pic.center().y), ah);
@@ -513,7 +536,11 @@ impl Holo {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             hp.rect_stroke(pic, 0.0, Stroke::new(2.0, HOLO), StrokeKind::Outside);
         }
-        let tip = if k == era_now { "Click: back to the road (this caravan is on it)" } else { "Click: bring this season's caravan down onto the road" };
+        let tip = if k == era_now {
+            "Click: back to the road (this caravan is on it)"
+        } else {
+            "Click: bring this season's caravan down onto the road"
+        };
         if pr.on_hover_text(tip).clicked() {
             if k != era_now {
                 self.brought = Some(k);
