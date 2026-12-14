@@ -24,6 +24,8 @@ pub enum Kind {
     Traded(usize, i32, i32),
     /// Pots of a stat come into the inventory in a dungeon ([`Mark::from`]): which, how many, how many greater.
     Got(usize, i32, i32),
+    /// An exaltation gained by the character's class while it was played: which stat, its exaltations now (1 to 5).
+    Exalt(usize, i32),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +52,7 @@ impl Mark {
             Kind::Stat(s, a, b, g) => format!("{at},{ch},{fame},S{p},{s},{a},{b},{g}"),
             Kind::Traded(s, n, g) => format!("{at},{ch},{fame},T{p},{s},{n},{g},{from}"),
             Kind::Got(s, n, g) => format!("{at},{ch},{fame},G{p},{s},{n},{g},{from}"),
+            Kind::Exalt(s, l) => format!("{at},{ch},{fame},X{p},{s},{l},{from}"),
         }
     }
 
@@ -68,11 +71,13 @@ impl Mark {
             "S" => Kind::Stat(stat(4)?, int(5)?, int(6)?, int(7).unwrap_or(0)),
             "T" => Kind::Traded(stat(4)?, int(5)?, int(6).unwrap_or(0)),
             "G" => Kind::Got(stat(4)?, int(5)?, int(6)?),
+            "X" => Kind::Exalt(stat(4)?, int(5)?),
             _ => return None,
         };
         let from = match kind {
             Kind::Traded(..) | Kind::Got(..) => f.get(7..).map(|r| r.join(",")).unwrap_or_default(),
             Kind::Level(_) => f.get(5..).map(|r| r.join(",")).unwrap_or_default(),
+            Kind::Exalt(..) => f.get(6..).map(|r| r.join(",")).unwrap_or_default(),
             Kind::Stat(..) => String::new(),
         };
         Some(Mark { at, char_id, fame, kind, from, played })
@@ -266,6 +271,22 @@ impl Levelling {
         }
     }
 
+    /// The exaltation progress of the class of the character played went up (the game's order: dexterity, speed,
+    /// vitality, wisdom, defense, attack, mana, life): each exaltation gained a mark, with the dungeon it was in.
+    pub fn exalted(&mut self, char_id: i32, before: &[i32], after: &[i32], place: &str, fame: i64, now: i64) {
+        /// The game's order as indexes into [`STATS`].
+        const GAME: [usize; 8] = [5, 4, 6, 7, 3, 2, 1, 0];
+        for (i, (&b, &a)) in before.iter().zip(after).enumerate().take(8) {
+            let (was, now_level) = (crate::exalt_store::level(b), crate::exalt_store::level(a));
+            for l in was + 1..=now_level {
+                crate::applog::line("levelling", &format!("character {char_id}: {} exaltation {l} in {place}", STATS[GAME[i]]));
+                let played = self.played_of(char_id);
+                self.marks.push(Mark { at: now, char_id, fame, kind: Kind::Exalt(GAME[i], l), from: place.to_string(), played });
+                self.dirty = true;
+            }
+        }
+    }
+
     /// A trade went through: the items got in it, from whom.
     pub fn traded(&mut self, data: &GameData, char_id: i32, got: &[i32], partner: &str, fame: i64, now: i64) {
         self.trade_at.insert(char_id, now);
@@ -309,6 +330,7 @@ mod tests {
             (Kind::Stat(2, 50, 52, 1), ""),
             (Kind::Traded(7, 3, 1), "SomePlayer"),
             (Kind::Got(4, 2, 1), "Lost Halls"),
+            (Kind::Exalt(2, 3), "The Shatters"),
         ] {
             let m = Mark { at: 1_700_000_000_000, char_id: 42, fame: 1234, kind, from: from.to_string(), played: 90_000 };
             assert_eq!(Mark::parse(&m.line()), Some(m));

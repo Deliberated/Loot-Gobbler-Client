@@ -754,6 +754,12 @@ impl App {
             return;
         }
         self.dungeon_visits.exalt_progress(cls, &before, &update, now);
+        // the exaltations gained, to the character of the class played now
+        if let Some(me) = self.world.me().filter(|m| m.object_type == cls && m.char_id > 0) {
+            let (id, place) = (me.char_id, lg_world::map_name(self.world.map.as_ref()));
+            let fame = self.characters.get(id).map_or(0, |c| c.fame);
+            self.levelling.exalted(id, &before, &update, &place, fame, now);
+        }
         self.realm_exalts.insert(cls, Some(update.clone()));
         self.exalts.update(&[(cls, update)], now);
         self.profile.track_exalts(&self.exalts.changes, now);
