@@ -53,7 +53,9 @@ pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::
             classes.push((*k, 0));
         }
     }
-    classes.retain(|(k, _)| total(app, *k) > 0 || app.characters.all().any(|c| c.class_type == *k && app.levelling.of(c.char_id).next().is_some()));
+    classes.retain(|(k, _)| {
+        total(app, *k) > 0 || app.characters.all().any(|c| c.class_type == *k && app.levelling.of(c.char_id).next().is_some())
+    });
     classes.sort_by_key(|(k, last)| (std::cmp::Reverse(*last), std::cmp::Reverse(total(app, *k))));
     if classes.is_empty() {
         widgets::muted(ui, "No exaltations yet: play an 8/8 character to see its class here.");
@@ -300,7 +302,8 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     for (k, (pt, s)) in tops.iter().enumerate() {
         let who = s.char_id.and_then(|id| app.characters.get(id)).map(|c| format!(", {} at {} fame", c.class_name, thousands(c.fame)));
         let place = if s.place.trim().is_empty() { String::new() } else { format!("\nin {}", s.place) };
-        let tip = format!("{} exaltation {} of 5{place}{}\n{}", STATS[s.stat], s.level, who.unwrap_or_default(), app.zone.local_date_time(s.t));
+        let tip =
+            format!("{} exaltation {} of 5{place}{}\n{}", STATS[s.stat], s.level, who.unwrap_or_default(), app.zone.local_date_time(s.t));
         let ir = Rect::from_center_size(*pt + vec2(0.0, -11.0), vec2(14.0, 14.0));
         if pt.x - last_x >= 9.0 {
             if let Some(t) = lg_app::levelling::pot_item(data, s.stat, false).and_then(|id| icons.object(ui.ctx(), data, id, 14)) {

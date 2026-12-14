@@ -99,9 +99,10 @@ pub fn pot(data: &GameData, item: i32) -> Option<(usize, bool)> {
 /// they are not in sight).
 pub fn with_look(w: &lg_world::World, name: &str) -> String {
     let data = w.data();
-    let found = w.entities.values().find(|e| {
-        e.is_player && !name.trim().is_empty() && w.display_name(e).ok().flatten().is_some_and(|n| n.eq_ignore_ascii_case(name))
-    });
+    let found = w
+        .entities
+        .values()
+        .find(|e| e.is_player && !name.trim().is_empty() && w.display_name(e).ok().flatten().is_some_and(|n| n.eq_ignore_ascii_case(name)));
     let Some(e) = found else { return name.to_string() };
     let int = |t: u8| e.value(t).unwrap_or(0);
     let texture = |v: i32| if v == 0 || (v as u32 >> 24) != 0 { v } else { data.dye_texture(v) };
@@ -219,7 +220,14 @@ impl Levelling {
         if let Some((was, before)) = self.last.insert(char_id, (level, base)) {
             if level > was {
                 crate::applog::line("levelling", &format!("character {char_id}: level {was} -> {level}"));
-                self.marks.push(Mark { at: now, char_id, fame, kind: Kind::Level(level), from: place.to_string(), played: self.played_of(char_id) });
+                self.marks.push(Mark {
+                    at: now,
+                    char_id,
+                    fame,
+                    kind: Kind::Level(level),
+                    from: place.to_string(),
+                    played: self.played_of(char_id),
+                });
                 self.dirty = true;
                 // pots drunk just before: their share of the rise (the rest is the level's)
                 for (s, (&b, &n)) in before.iter().zip(base.iter()).enumerate() {
@@ -232,7 +240,14 @@ impl Levelling {
                     let to = b + units.min(n - b);
                     crate::applog::line("levelling", &format!("character {char_id}: {} {b} -> {to} (pots, with the level-up)", STATS[s]));
                     self.used.retain(|u| u.1 != s);
-                    self.marks.push(Mark { at: mine[0].0, char_id, fame: mine[0].3, kind: Kind::Stat(s, b, to, greater), from: String::new(), played: self.played_of(char_id) });
+                    self.marks.push(Mark {
+                        at: mine[0].0,
+                        char_id,
+                        fame: mine[0].3,
+                        kind: Kind::Stat(s, b, to, greater),
+                        from: String::new(),
+                        played: self.played_of(char_id),
+                    });
                 }
             } else if level == was {
                 for (s, (&b, &n)) in before.iter().zip(base.iter()).enumerate() {
@@ -242,7 +257,14 @@ impl Levelling {
                         // marked where the first of its pots was drunk, when the rise shows up later
                         let (at, fame) = self.used.iter().find(|u| u.1 == s).map_or((now, fame), |u| (u.0, u.3));
                         self.used.retain(|u| u.1 != s);
-                        self.marks.push(Mark { at, char_id, fame, kind: Kind::Stat(s, b, n, greater), from: String::new(), played: self.played_of(char_id) });
+                        self.marks.push(Mark {
+                            at,
+                            char_id,
+                            fame,
+                            kind: Kind::Stat(s, b, n, greater),
+                            from: String::new(),
+                            played: self.played_of(char_id),
+                        });
                         self.dirty = true;
                     }
                 }
@@ -300,7 +322,14 @@ impl Levelling {
             }
         }
         for (s, &(k, g)) in n.iter().enumerate().filter(|(_, k)| k.0 > 0) {
-            self.marks.push(Mark { at: now, char_id, fame, kind: Kind::Traded(s, k, g), from: partner.to_string(), played: self.played_of(char_id) });
+            self.marks.push(Mark {
+                at: now,
+                char_id,
+                fame,
+                kind: Kind::Traded(s, k, g),
+                from: partner.to_string(),
+                played: self.played_of(char_id),
+            });
             self.dirty = true;
         }
     }

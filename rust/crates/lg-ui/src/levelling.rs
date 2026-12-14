@@ -165,11 +165,7 @@ impl Axis {
 
     /// Whether a mark belongs on it: on the way to 20 what came before 20, on the fame what came from 20 to 8/8.
     fn holds(&self, m: &lg_app::levelling::Mark) -> bool {
-        self.on_levels(m)
-            || (self.split < 1.0
-                && m.fame >= self.fame_from
-                && m.fame <= self.fame_to
-                && !matches!(m.kind, Kind::Level(_)))
+        self.on_levels(m) || (self.split < 1.0 && m.fame >= self.fame_from && m.fame <= self.fame_to && !matches!(m.kind, Kind::Level(_)))
     }
 
     /// Where a mark is along it.
@@ -227,7 +223,8 @@ fn draw_sign(
     let pid = g.place.as_deref().and_then(|pl| crate::fame_bonuses::portal_id(data, pl));
     if let Some((t, kk)) = pid.and_then(|id| icons.portal(ctx, data, id, 20.0)) {
         painter.image(t.id(), Rect::from_center_size(c, vec2(20.0 * kk, 20.0 * kk)), full, tint);
-    } else if let Some(t) = g.look.and_then(|[class, skin, t1, t2]| icons.skin(ctx, data, if skin > 0 { skin } else { class }, t1, t2, 22)) {
+    } else if let Some(t) = g.look.and_then(|[class, skin, t1, t2]| icons.skin(ctx, data, if skin > 0 { skin } else { class }, t1, t2, 22))
+    {
         painter.image(t.id(), Rect::from_center_size(c, vec2(22.0, 22.0)), full, tint);
     } else {
         let ring = if g.place.is_none() { p.ink_soft } else { p.gold };
@@ -239,13 +236,7 @@ fn draw_sign(
 
 /// The character's bar: its level-ups (below 20) on it, the pots drunk below it and where pots were got (a dungeon, a
 /// player traded with) above it; a slider along it (at now unless moved). The point it stands at along the bar, for the stats below.
-fn progress(
-    ui: &mut Ui,
-    p: &Palette,
-    app: &App,
-    icons: &mut crate::icons::Icons,
-    c: &lg_app::characters::Char,
-) -> i64 {
+fn progress(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c: &lg_app::characters::Char) -> i64 {
     let data = app.world.data();
     let all: Vec<&lg_app::levelling::Mark> = app.levelling.of(c.char_id).collect();
     let axis = Axis::of(app, c, &all);
@@ -341,9 +332,7 @@ fn progress(
     // a group as a grid: up to 3 pots one under the other, as many columns as it takes, each as wide as its widest
     const ROWS: usize = 3;
     let entry = |d: &Drunk| 18.0 + 1.0 + painter.layout_no_wrap(format!("×{}", d.n), small.clone(), p.ink_soft).size().x + 4.0;
-    let columns = |g: &Vec<Drunk>| -> Vec<f32> {
-        g.chunks(ROWS).map(|c| c.iter().map(entry).fold(0.0, f32::max)).collect()
-    };
+    let columns = |g: &Vec<Drunk>| -> Vec<f32> { g.chunks(ROWS).map(|c| c.iter().map(entry).fold(0.0, f32::max)).collect() };
     let width = |g: &Vec<Drunk>| -> f32 { columns(g).iter().sum() };
     // laid out centred under where they were drunk, each moved right of the one before when they meet; one moved too
     // far from its place (or past the room right of the bar) merged into the one before (counts added up), its
@@ -424,7 +413,13 @@ fn progress(
         let list: Vec<String> = pots
             .iter()
             .map(|&(s, n, g)| {
-                let kind = if g == n { "greater " } else if g > 0 { "(some greater) " } else { "" };
+                let kind = if g == n {
+                    "greater "
+                } else if g > 0 {
+                    "(some greater) "
+                } else {
+                    ""
+                };
                 format!("{n} {kind}{} of {}", if n == 1 { "pot" } else { "pots" }, STATS[s])
             })
             .collect();
@@ -445,12 +440,24 @@ fn progress(
         }
     }
     for &(place, first, last, v) in stages.iter().filter(|st| !st.0.trim().is_empty()) {
-        let tip = if first == last { format!("Level {first} reached in {place}") } else { format!("Levels {first} to {last} reached in {place}") };
-        signs.push(Sign { x: x_of(axis.share(v)), past: v <= at, place: Some(place.to_string()), look: None, name: place.to_string(), tip });
+        let tip = if first == last {
+            format!("Level {first} reached in {place}")
+        } else {
+            format!("Levels {first} to {last} reached in {place}")
+        };
+        signs.push(Sign {
+            x: x_of(axis.share(v)),
+            past: v <= at,
+            place: Some(place.to_string()),
+            look: None,
+            name: place.to_string(),
+            tip,
+        });
     }
     signs.sort_by(|a, b| a.x.total_cmp(&b.x));
     for upper in [false, true] {
-        let row: Vec<&Sign> = signs.iter().filter(|g| g.place.as_deref().and_then(|pl| data.difficulty.get(pl)).is_some_and(|d| *d > 6.0) == upper).collect();
+        let row: Vec<&Sign> =
+            signs.iter().filter(|g| g.place.as_deref().and_then(|pl| data.difficulty.get(pl)).is_some_and(|d| *d > 6.0) == upper).collect();
         // signs too close together piled up: the first drawn, how many on it, all in its tooltip
         let mut piles: Vec<Vec<&Sign>> = Vec::new();
         for g in row {
@@ -466,7 +473,17 @@ fn progress(
             let c = pos2(g.x, y);
             // more than one: copies peeking out behind
             for back in (1..pile.len().min(3)).rev() {
-                draw_sign(&painter, ui.ctx(), p, icons, data, pile[back], c + vec2(3.0 * back as f32, -3.0 * back as f32), Color32::from_white_alpha(140), &small);
+                draw_sign(
+                    &painter,
+                    ui.ctx(),
+                    p,
+                    icons,
+                    data,
+                    pile[back],
+                    c + vec2(3.0 * back as f32, -3.0 * back as f32),
+                    Color32::from_white_alpha(140),
+                    &small,
+                );
             }
             draw_sign(&painter, ui.ctx(), p, icons, data, g, c, fade, &small);
             if pile.len() > 1 {
