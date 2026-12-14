@@ -212,13 +212,6 @@ impl Shell {
         let bar = ui.interact(menu, ui.scope_id().with("title-bar"), Sense::click_and_drag());
         // the title bar is clickable (double click) but drags the window: no hand over it
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(crate::widgets::NO_HAND), bar.id));
-        // opened without the system making it the active window (as when another program starts it) it asks to be
-        // the active one on its first frame
-        let first =
-            ui.ctx().data_mut(|d| !std::mem::replace(d.get_temp_mut_or_default::<bool>(egui::Id::unique("lg-title-focused-once")), true));
-        if first {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
-        }
         // the system moves it from the press on (as the overlays): waiting for the drag to start missed it on a window
         // just opened or not active; the system then keeps the release, so a double click is counted from the presses
         let pressed = bar.hovered() && ui.input(|i| i.pointer.primary_pressed());
@@ -230,6 +223,9 @@ impl Shell {
             double |= last.is_some_and(|t| now - t < 0.4);
             ui.ctx().data_mut(|d| d.insert_temp(last_id, if double { f64::MIN } else { now }));
             if !double {
+                // a window opened behind another (its own process's active one, but not the system's) doesn't move:
+                // the press makes it the system's first, as a click lets it
+                bring_forward();
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
             }
         }
@@ -1440,3 +1436,21 @@ fn popped(under: &egui::Painter, painter: &egui::Painter, icon: Option<egui::Tex
         }
     }
 }
+
+/// The window made the system's active one, when only its own process thought it was (opened behind another
+/// program's): the system's move of it starts only then. Asked on a press, as the system allows it then.
+#[cfg(windows)]
+fn bring_forward() {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
+    // SAFETY: plain calls on this thread's own window handle
+    unsafe {
+        let own = GetActiveWindow();
+        if !own.is_null() && GetForegroundWindow() != own {
+            SetForegroundWindow(own);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn bring_forward() {}
