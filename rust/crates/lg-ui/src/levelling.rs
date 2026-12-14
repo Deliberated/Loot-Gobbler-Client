@@ -67,11 +67,99 @@ pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::
     });
     let Some(c) = app.characters.get(on) else { return };
     ui.add_space(14.0);
+    level_road(ui, p, app, c);
+    ui.add_space(14.0);
     stats_row(ui, p, app, icons, c);
     ui.add_space(10.0);
     road(ui, p, app, icons, c);
     ui.add_space(6.0);
     legend(ui, p);
+}
+
+/// "1h 05m", "12 min", "40 s".
+fn duration(ms: i64) -> String {
+    let s = ms.max(0) / 1000;
+    match s {
+        s if s >= 3600 => format!("{}h {:02}m", s / 3600, s % 3600 / 60),
+        s if s >= 60 => format!("{} min", s / 60),
+        s => format!("{s} s"),
+    }
+}
+
+/// The way from level 1 to 20 along the time played: a stop at each level reached, the gaps as long as the play
+/// between them (each stop given room for its number).
+fn level_road(ui: &mut Ui, p: &Palette, app: &App, c: &lg_app::characters::Char) {
+    let levels: Vec<&lg_app::levelling::Mark> =
+        app.levelling.of(c.char_id).filter(|m| matches!(m.kind, Kind::Level(l) if l <= 20)).collect();
+    let f = text(16.0);
+    let small = text(14.0);
+    let w = ui.available_width();
+    let (r, _) = ui.allocate_exact_size(vec2(w, 84.0), Sense::hover());
+    let painter = ui.painter();
+    crate::jtext::draw(painter, pos2(r.left(), r.top() + 10.0), Align2::LEFT_CENTER, "Levelling up", &f, p.ink);
+    if levels.is_empty() {
+        let why = if c.level >= 20 {
+            "Level 20 was reached before the Gobbler wrote level-ups down: a new character shows each level here."
+        } else {
+            "The Gobbler writes each level-up down from now on, while you play this character."
+        };
+        crate::jtext::draw(painter, pos2(r.left(), r.top() + 46.0), Align2::LEFT_CENTER, why, &small, p.ink_muted);
+        return;
+    }
+    // the time played up to a moment (the breaks between plays left out)
+    let sessions = lg_app::characters::Characters::sessions(c, 0);
+    let played = |t: i64| -> i64 { sessions.iter().map(|s| (t.min(s.end) - s.start).max(0)).sum() };
+    // level 1: the character's first reading, if before the first level-up recorded
+    let first_at = c.samples.first().map(|s| s.t).filter(|t| *t < levels[0].at);
+    let mut stops: Vec<(i32, i64, i64)> = Vec::new(); // level, time played, fame
+    if let (Some(t), Kind::Level(l)) = (first_at, levels[0].kind)
+        && l == 2
+    {
+        stops.push((1, played(t), 0));
+    }
+    for m in &levels {
+        if let Kind::Level(l) = m.kind {
+            stops.push((l, played(m.at), m.fame));
+        }
+    }
+    let (left, right) = (r.left() + 30.0, r.right() - 280.0);
+    let line_y = r.top() + 46.0;
+    let t0 = stops[0].1;
+    let span = (stops.last().map_or(0, |s| s.1) - t0).max(1) as f32;
+    // by time played, each stop at least this far from the one before, then the whole fitted in
+    const GAP: f32 = 30.0;
+    let mut xs: Vec<f32> = Vec::new();
+    for s in &stops {
+        let x = (s.1 - t0) as f32 / span * (right - left);
+        xs.push(xs.last().map_or(x, |&prev| x.max(prev + GAP)));
+    }
+    let wide = xs.last().copied().unwrap_or(0.0).max(1.0);
+    let xs: Vec<f32> = xs.iter().map(|x| left + x / wide.max(right - left) * (right - left)).collect();
+    let end = *xs.last().unwrap_or(&left);
+    painter.line_segment([pos2(left, line_y), pos2(end, line_y)], Stroke::new(3.0, p.gold.gamma_multiply(0.7)));
+    let reached = stops.last().map_or(0, |s| s.0);
+    for (k, (&(l, t, fame), &x)) in stops.iter().zip(xs.iter()).enumerate() {
+        let twenty = l >= 20;
+        let rad = if twenty { 13.0 } else { 10.0 };
+        painter.circle(pos2(x, line_y), rad, if twenty { p.gold } else { p.header }, Stroke::new(1.5, p.gold));
+        crate::jtext::draw(
+            painter,
+            pos2(x, line_y),
+            Align2::CENTER_CENTER,
+            &l.to_string(),
+            &small,
+            if twenty { p.on_accent } else { p.gold },
+        );
+        let tip = format!("Level {l} after {} played, at {} fame", duration(t - t0), thousands(fame));
+        widgets::quick_tip(ui, Rect::from_center_size(pos2(x, line_y), vec2(rad * 2.0, rad * 2.0)), ("level-stop", k), &tip);
+    }
+    let total = stops.last().map_or(0, |s| s.1) - t0;
+    let said = if reached >= 20 {
+        format!("level 20 in {} played", duration(total))
+    } else {
+        format!("level {reached} so far, {} played", duration(total))
+    };
+    crate::jtext::draw(painter, pos2(end + 20.0, line_y), Align2::LEFT_CENTER, &said, &f, p.gold);
 }
 
 /// The 8 stats as they are now: maxed in gold, else how many pots are left.

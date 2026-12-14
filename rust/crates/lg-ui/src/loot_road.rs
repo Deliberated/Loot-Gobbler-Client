@@ -75,8 +75,10 @@ pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::
     // the characters by how many dungeons they ran, the most first (the latest played first among equals)
     let mut mine: Vec<&Road> = roads.iter().filter(|r| scope.chars.as_ref().is_none_or(|c| c.contains(&r.char_id))).collect();
     mine.sort_by_key(|r| std::cmp::Reverse(r.runs));
-    // every character together unless one is picked (and still among those the focus lets in)
-    let chosen = props.get(CHAR_KEY).and_then(|v| v.parse::<i32>().ok()).and_then(|id| mine.iter().copied().find(|r| r.char_id == id));
+    // a character in focus: only its road; else every character together unless one is picked (and still among
+    // those the focus lets in)
+    let picked = scope.char_id.or_else(|| props.get(CHAR_KEY).and_then(|v| v.parse::<i32>().ok()));
+    let chosen = picked.and_then(|id| mine.iter().copied().find(|r| r.char_id == id));
     let merged;
     let road: &Road = match chosen {
         Some(r) => r,
@@ -87,7 +89,7 @@ pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::
     };
     let singles = props.get(SINGLES_KEY) == Some("true");
     let all = props.get(ALL_KEY) == Some("true");
-    pickers(ui, p, app, icons, &mine, chosen.map(|r| r.char_id), singles, all);
+    pickers(ui, p, app, icons, &mine, chosen.map(|r| r.char_id), singles, all, scope.char_id.is_none());
     if road.runs == 0 {
         ui.add_space(10.0);
         widgets::muted(ui, "No dungeons run in the focus.");
@@ -170,13 +172,14 @@ fn pickers(
     on: Option<i32>,
     singles: bool,
     all: bool,
+    together: bool,
 ) {
     let data = app.world.data();
     let f = text(19.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-        // every character together: the latest ones' pictures overlapping
-        {
+        // every character together: the latest ones' pictures overlapping (not with a character in focus)
+        if together {
             let runs: usize = roads.iter().map(|r| r.runs).sum();
             let label = format!("All characters - {}", plural(runs, "run", "runs"));
             let faces: Vec<_> = roads
@@ -225,7 +228,8 @@ fn pickers(
             }
         }
         // the rest of the characters, or fewer again
-        if more > 0 || all {
+        // only when there are more than the chips shown at first
+        if roads.len() > CHIPS && (more > 0 || all) {
             let label = if all { "Fewer".to_string() } else { format!("+{more} more") };
             if chip(ui, p, &label, &f) {
                 crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(ALL_KEY.into(), (!all).to_string()));
