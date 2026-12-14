@@ -29,6 +29,7 @@ pub mod info;
 pub mod inventory;
 pub mod item_history;
 pub mod jtext;
+pub mod levelling;
 pub mod line_chart;
 pub mod loot_road;
 pub mod mode_badge;

@@ -219,44 +219,8 @@ fn pickers(
         let more = roads.len() - shown.len();
         for r in shown {
             let c = app.characters.get(r.char_id);
-            let name = c.map_or("Character".to_string(), |c| c.class_name.clone());
-            let dead = c.is_some_and(|c| !c.alive);
-            let label = format!("{name} - {}", plural(r.runs, "run", "runs"));
-            let tex =
-                c.and_then(|c| icons.skin(ui.ctx(), data, if c.skin > 0 { c.skin } else { c.class_type }, c.tex1, c.tex2, FACE as u32));
-            let tw = ui.painter().layout_no_wrap(label.clone(), f.clone(), p.ink).size().x;
-            let (rect, resp) = ui.allocate_exact_size(vec2(tw + FACE + 34.0, CHIP_H), Sense::click());
             let lit = Some(r.char_id) == on;
-            let hover = resp.hovered() && !lit;
-            let painter = ui.painter();
-            painter.rect_filled(
-                rect,
-                CHIP_H / 2.0,
-                if lit {
-                    p.gold
-                } else if hover {
-                    p.gold.gamma_multiply(0.15)
-                } else {
-                    p.header
-                },
-            );
-            painter.rect_stroke(rect, CHIP_H / 2.0, Stroke::new(1.0, if lit { p.gold } else { p.line }), egui::StrokeKind::Inside);
-            if let Some(t) = &tex {
-                let r = Rect::from_center_size(pos2(rect.left() + 12.0 + FACE / 2.0, rect.center().y + 2.0), vec2(FACE, FACE));
-                if dead {
-                    crate::playbag::halo(painter, r, 0.6);
-                }
-                painter.image(t.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-            }
-            let ink = if lit {
-                p.on_accent
-            } else if dead {
-                p.ink_muted
-            } else {
-                p.ink_soft
-            };
-            crate::jtext::draw(painter, pos2(rect.left() + FACE + 20.0, rect.center().y), Align2::LEFT_CENTER, &label, &f, ink);
-            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !lit {
+            if char_chip(ui, p, icons, data, c, &plural(r.runs, "run", "runs"), lit, &f) {
                 crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(CHAR_KEY.into(), r.char_id.to_string()));
             }
         }
@@ -276,7 +240,55 @@ fn pickers(
 }
 
 /// An outlined chip with words; true when clicked.
-fn chip(ui: &mut Ui, p: &Palette, label: &str, f: &egui::FontId) -> bool {
+/// A character's chip: its picture (a halo when dead), class and `what` ("Druid - 12 runs"), gold when `lit`. True
+/// when clicked while not lit.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn char_chip(
+    ui: &mut Ui,
+    p: &Palette,
+    icons: &mut crate::icons::Icons,
+    data: &lg_gamedata::GameData,
+    c: Option<&lg_app::characters::Char>,
+    what: &str,
+    lit: bool,
+    f: &egui::FontId,
+) -> bool {
+    let name = c.map_or("Character".to_string(), |c| c.class_name.clone());
+    let dead = c.is_some_and(|c| !c.alive);
+    let label = format!("{name} - {what}");
+    let tex = c.and_then(|c| icons.skin(ui.ctx(), data, if c.skin > 0 { c.skin } else { c.class_type }, c.tex1, c.tex2, FACE as u32));
+    let tw = ui.painter().layout_no_wrap(label.clone(), f.clone(), p.ink).size().x;
+    let (rect, resp) = ui.allocate_exact_size(vec2(tw + FACE + 34.0, CHIP_H), Sense::click());
+    let hover = resp.hovered() && !lit;
+    let painter = ui.painter();
+    let ground = if lit {
+        p.gold
+    } else if hover {
+        p.gold.gamma_multiply(0.15)
+    } else {
+        p.header
+    };
+    painter.rect_filled(rect, CHIP_H / 2.0, ground);
+    painter.rect_stroke(rect, CHIP_H / 2.0, Stroke::new(1.0, if lit { p.gold } else { p.line }), egui::StrokeKind::Inside);
+    if let Some(t) = &tex {
+        let r = Rect::from_center_size(pos2(rect.left() + 12.0 + FACE / 2.0, rect.center().y + 2.0), vec2(FACE, FACE));
+        if dead {
+            crate::playbag::halo(painter, r, 0.6);
+        }
+        painter.image(t.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    }
+    let ink = if lit {
+        p.on_accent
+    } else if dead {
+        p.ink_muted
+    } else {
+        p.ink_soft
+    };
+    crate::jtext::draw(painter, pos2(rect.left() + FACE + 20.0, rect.center().y), Align2::LEFT_CENTER, &label, f, ink);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !lit
+}
+
+pub(crate) fn chip(ui: &mut Ui, p: &Palette, label: &str, f: &egui::FontId) -> bool {
     let tw = ui.painter().layout_no_wrap(label.into(), f.clone(), p.ink).size().x;
     let (rect, resp) = ui.allocate_exact_size(vec2(tw + 28.0, CHIP_H), Sense::click());
     let painter = ui.painter();

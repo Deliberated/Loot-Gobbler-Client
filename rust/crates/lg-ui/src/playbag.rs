@@ -337,6 +337,19 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
                     });
                 }
             }
+            // levelling and 8/8: a character's fame as a road, with level 20 and its stat pots on it
+            "Levelling and 8/8" => {
+                ui.add_space(18.0);
+                heading(ui, p, "Levelling and 8/8");
+                ui.add_space(4.0);
+                soft(
+                    ui,
+                    p,
+                    "Your way along your fame: where you reached level 20, which stat pots you drank and the ones you got in trades.",
+                );
+                ui.add_space(10.0);
+                crate::levelling::section(ui, p, app, props, icons);
+            }
             // farming loot: each character's loot road
             "Farming loot" => {
                 ui.add_space(18.0);
@@ -693,13 +706,20 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
 }
 
 /// The viewpoints the page can look at you from, one at a time.
-const VIEWPOINTS: [&str; 5] = ["Most played", "Levelling progress", "Getting 8/8", "Farming loot", "Exaltations"];
-/// The setting keeping which is on: its number (unset: the first).
-const VIEWPOINTS_KEY: &str = "playbagViews";
+const VIEWPOINTS: [&str; 4] = ["Most played", "Levelling and 8/8", "Farming loot", "Exaltations"];
+/// The setting keeping which is on: its name (unset: the first).
+const VIEWPOINTS_KEY: &str = "playbagViewpoint";
+/// The one before: the number of the one on, in the list as it was then.
+const OLD_VIEWPOINTS_KEY: &str = "playbagViews";
+const OLD_VIEWPOINTS: [&str; 5] = ["Most played", "Levelling and 8/8", "Levelling and 8/8", "Farming loot", "Exaltations"];
 
 /// Which viewpoint is on.
 fn viewpoint(props: &lg_app::properties::Properties) -> usize {
-    props.get(VIEWPOINTS_KEY).and_then(|v| v.split(',').next()?.trim().parse::<usize>().ok()).filter(|i| *i < VIEWPOINTS.len()).unwrap_or(0)
+    let name = props.get(VIEWPOINTS_KEY).map(str::to_string).or_else(|| {
+        let old = props.get(OLD_VIEWPOINTS_KEY)?.split(',').next()?.trim().parse::<usize>().ok()?;
+        OLD_VIEWPOINTS.get(old).map(|s| s.to_string())
+    });
+    name.and_then(|n| VIEWPOINTS.iter().position(|v| *v == n)).unwrap_or(0)
 }
 
 /// The viewpoints as one wide pill, a selector: one section on at a time, its gold gliding over to the one clicked
@@ -771,7 +791,7 @@ fn viewpoints(ui: &mut Ui, p: &Palette, props: &lg_app::properties::Properties) 
     painter.rect_stroke(r, round, egui::Stroke::new(1.5, p.gold.gamma_multiply(0.6)), egui::StrokeKind::Inside);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     if let Some(i) = chosen {
-        crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(VIEWPOINTS_KEY.into(), i.to_string()));
+        crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(VIEWPOINTS_KEY.into(), VIEWPOINTS[i].to_string()));
     }
 }
 

@@ -1396,6 +1396,16 @@ impl Upe {
         self.their_trade_ench = theirs_ench;
     }
 
+    /// The items the partner put in the trade (what you got, once it went through).
+    pub fn their_offered(&self) -> Vec<i32> {
+        self.their_trade
+            .iter()
+            .enumerate()
+            .filter(|(i, it)| **it > 0 && self.their_offer.get(*i).copied().unwrap_or(false))
+            .map(|(_, it)| *it)
+            .collect()
+    }
+
     /// Java `tradeOffers`.
     pub fn trade_offers(&mut self, mine: &[bool], theirs: &[bool]) {
         self.my_offer = mine.to_vec();

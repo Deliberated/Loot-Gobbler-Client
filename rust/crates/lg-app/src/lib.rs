@@ -26,6 +26,7 @@ pub mod holdings;
 pub mod item_cooldowns;
 pub mod item_use;
 pub mod java;
+pub mod levelling;
 pub mod loadout;
 pub mod localtime;
 pub mod login;
@@ -115,6 +116,8 @@ pub struct App {
     pub playbag: playbag::Playbag,
     /// Each character's dungeons and the loot that ended them (see `loot_road`), worked out from the records.
     pub loot_roads: loot_road::LootRoads,
+    /// Each character's levels and stat pots on the way to 8/8 (see `levelling`).
+    pub levelling: levelling::Levelling,
     pub cooldowns: item_cooldowns::ItemCooldowns,
     pub vitals: item_cooldowns::Vitals,
     pub pets: pet_store::PetStore,
@@ -269,6 +272,7 @@ impl App {
             saddlebag_log: java_data.map(saddlebag_log::SaddlebagLog::load).unwrap_or_default(),
             playbag: java_data.map(playbag::Playbag::load).unwrap_or_default(),
             loot_roads: loot_road::LootRoads::default(),
+            levelling: java_data.map(levelling::Levelling::load).unwrap_or_default(),
             cooldowns: item_cooldowns::ItemCooldowns::new(),
             vitals: item_cooldowns::Vitals::default(),
             pets: java_data.map(pet_store::PetStore::import).unwrap_or_default(),
@@ -434,6 +438,10 @@ impl App {
                 self.vault_changes();
                 let look = self.characters.live(&self.world, now, &mut self.profile)?;
                 if let Some(l) = look {
+                    if let Some(base) = l.base {
+                        let fame = self.characters.get(l.char_id).map_or(0, |c| c.fame);
+                        self.levelling.seen(l.char_id, l.level, base, fame, now);
+                    }
                     let c = upe_ctx!(self);
                     self.upe.seen(&c, l.char_id, l.level, &l.slots, l.enchants.as_ref(), l.base, l.first);
                 }
@@ -500,6 +508,8 @@ impl App {
                 {
                     let name = self.world.display_name(me)?;
                     let cid = me.char_id;
+                    let fame = self.characters.get(cid).map_or(0, |c| c.fame);
+                    self.levelling.traded(self.world.data(), cid, &self.upe.their_offered(), fame, now);
                     let c = upe_ctx!(self);
                     self.upe.traded(&c, cid, name.as_deref());
                 }

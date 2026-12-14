@@ -182,6 +182,9 @@ impl App {
             let lines: String = self.collection.forges.iter().map(|f| format!("{}{LINE_END}", f.line())).collect();
             write(crate::collection::FORGES_FILE, lines)?;
         }
+        if std::mem::take(&mut self.levelling.dirty) {
+            write(crate::levelling::FILE, self.levelling.lines(LINE_END))?;
+        }
         if std::mem::take(&mut self.amulet_saves.dirty) {
             write("amulet_saves.json", amulet(&self.amulet_saves))?;
         }
