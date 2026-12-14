@@ -290,24 +290,27 @@ fn progress(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons
     at
 }
 
-/// The 8 stats as cards in two rows of four: each its pot and name, filling up as its pots are drunk (up to the
-/// slider), with how many of how many.
+/// The 8 stats as cards in two columns (attack and defense, speed and dexterity, vitality and wisdom, life and mana
+/// at the bottom): each its name on top and its pot with how many of how many below, filling up as its pots are
+/// drunk (up to the slider).
 fn stat_bars(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c: &lg_app::characters::Char, at: i64) {
     let data = app.world.data();
     let Some(max) = data.class(c.class_type).map(|k| k.max_stats) else { return };
     let marks: Vec<&lg_app::levelling::Mark> = app.levelling.of(c.char_id).collect();
     let axis = Axis::of(c, &marks);
     let base = c.base_stats.clone().unwrap_or_default();
-    let f = text(16.0);
-    let small = text(14.0);
-    const CARD_H: f32 = 54.0;
+    let f = text(20.0);
+    let small = text(17.0);
+    const CARD_H: f32 = 62.0;
     const GAP: f32 = 10.0;
-    let w = ui.available_width();
-    let card_w = ((w - 3.0 * GAP) / 4.0).floor();
-    let (r, _) = ui.allocate_exact_size(vec2(w, CARD_H * 2.0 + GAP), Sense::hover());
+    /// The stats, in the order the cards go: left to right, top to bottom.
+    const ORDER: [usize; 8] = [2, 3, 4, 5, 6, 7, 0, 1];
+    let w = ui.available_width().min(760.0);
+    let card_w = ((w - GAP) / 2.0).floor();
+    let (r, _) = ui.allocate_exact_size(vec2(w, CARD_H * 4.0 + GAP * 3.0), Sense::hover());
     let painter = ui.painter();
-    for s in 0..8 {
-        let (col, row) = ((s % 4) as f32, (s / 4) as f32);
+    for (k, &s) in ORDER.iter().enumerate() {
+        let (col, row) = ((k % 2) as f32, (k / 2) as f32);
         let cr = Rect::from_min_size(pos2(r.left() + col * (card_w + GAP), r.top() + row * (CARD_H + GAP)), vec2(card_w, CARD_H));
         // where it started (before the first pot recorded, else as it is now) and where it stood at the slider
         let ups: Vec<(i64, i32, i32)> = marks
@@ -331,18 +334,28 @@ fn stat_bars(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icon
             painter.rect_filled(part, 10.0, p.gold.gamma_multiply(if maxed { 0.22 } else { 0.16 }));
         }
         painter.rect_stroke(cr, 10.0, Stroke::new(1.0, if maxed { p.gold } else { p.line }), egui::StrokeKind::Inside);
-        let ir = Rect::from_center_size(pos2(cr.left() + 10.0 + ICON / 2.0, cr.center().y), vec2(ICON, ICON));
-        if let Some(t) = lg_app::levelling::pot_item(data, s, false).and_then(|id| icons.object(ui.ctx(), data, id, ICON as u32)) {
-            painter.image(t.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-        }
-        let x = ir.right() + 10.0;
-        crate::jtext::draw(painter, pos2(x, cr.center().y - 9.0), Align2::LEFT_CENTER, STATS[s], &f, if maxed { p.gold } else { p.ink });
+        crate::jtext::draw(
+            painter,
+            pos2(cr.center().x, cr.top() + 15.0),
+            Align2::CENTER_CENTER,
+            STATS[s],
+            &small,
+            if maxed { p.gold } else { p.ink_muted },
+        );
         let under = match (need, maxed) {
             (0, _) => "maxed".to_string(),
             (_, true) => format!("{drunk}/{need}, maxed"),
             _ => format!("{drunk}/{need}"),
         };
-        crate::jtext::draw(painter, pos2(x, cr.center().y + 10.0), Align2::LEFT_CENTER, &under, &small, p.ink_muted);
+        // the pot and the count, together in the middle below the name
+        let tw = painter.layout_no_wrap(under.clone(), f.clone(), p.ink).size().x;
+        let left = cr.center().x - (ICON + 8.0 + tw) / 2.0;
+        let y = cr.top() + 41.0;
+        let ir = Rect::from_center_size(pos2(left + ICON / 2.0, y), vec2(ICON, ICON));
+        if let Some(t) = lg_app::levelling::pot_item(data, s, false).and_then(|id| icons.object(ui.ctx(), data, id, ICON as u32)) {
+            painter.image(t.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        }
+        crate::jtext::draw(painter, pos2(ir.right() + 8.0, y), Align2::LEFT_CENTER, &under, &f, if maxed { p.gold } else { p.ink });
         let tip = format!("{}: {then} of {} at this point; {drunk} of the {need} pots from {start} to the most", STATS[s], max[s]);
         widgets::quick_tip(ui, cr, ("levelling-stat", s), &tip);
     }
