@@ -184,18 +184,17 @@ impl Icons {
         Some(tex)
     }
 
-    /// The pixels of [`Self::fitted`]: the sprite cut to its visible pixels, scaled (crisp) to fit inside the
-    /// outline, by a whole number where that keeps most of the room (every pixel the same size), then outlined in
-    /// black at one thickness all round (made at the end, so it is not scaled with the picture and comes out even).
+    /// The pixels of [`Self::fitted`]: the sprite cut to its visible pixels, scaled (crisp) to fill the room inside
+    /// the outline (at every size the same share of it, so a picture growing through sizes does not jump), then
+    /// outlined in black at one thickness all round (made at the end, so it is not scaled with the picture and comes
+    /// out even).
     pub fn fitted_image(&mut self, data: &GameData, id: i32, _from: u32, size: u32) -> Option<Image> {
         let raw = self.sprites.object(data, id)?;
         let (x0, y0, w, h) = opaque_bounds(&raw, 30)?;
         // the outline: 1 px, thicker on big pictures
         let line = (size / 48).max(1);
         let room = size.saturating_sub(2 * line).max(1);
-        let fit = f64::from(room) / f64::from(w.max(h));
-        let whole = fit.floor();
-        let scale = if whole >= 1.0 && whole >= fit * 0.8 { whole } else { fit };
+        let scale = f64::from(room) / f64::from(w.max(h));
         let (dw, dh) = (((f64::from(w) * scale).round() as u32).clamp(1, room), ((f64::from(h) * scale).round() as u32).clamp(1, room));
         let small = resize(&raw, x0, y0, w, h, dw, dh);
         let mut out = Image { w: size, h: size, rgba: vec![0; (size * size * 4) as usize] };

@@ -204,8 +204,8 @@ pub fn bubbles(
             painter.circle_filled(c + vec2(0.0, 2.0 * t), r, Color32::from_black_alpha((60.0 * t) as u8));
         }
         painter.circle_filled(c, r, fill);
-        // the picture, as big as fits (at most 48, growing with the bubble); the value under it in the bigger ones
-        let size = (r * 1.1).min(48.0 * (1.0 + SWELL * t));
+        // the picture, as big as fits (at most 64, growing with the bubble); the value under it in the bigger ones
+        let size = (r * 1.1).min(64.0 * (1.0 + SWELL * t));
         let show_value = r >= 34.0;
         let icon_c = if show_value { c - vec2(0.0, 8.0) } else { c };
         if size >= 12.0

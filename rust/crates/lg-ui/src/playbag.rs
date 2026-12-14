@@ -17,7 +17,7 @@ const HARDEST: usize = 6;
 const RADAR_H: f32 = 340.0;
 const TREEMAP_H: f32 = 300.0;
 /// The dungeons played as bubbles.
-const BUBBLES_H: f32 = 420.0;
+const BUBBLES_H: f32 = 620.0;
 /// The guild's dungeons per day: how many days, and the chart's height.
 const DAILY_DAYS: usize = 30;
 const DAILY_H: f32 = 320.0;
