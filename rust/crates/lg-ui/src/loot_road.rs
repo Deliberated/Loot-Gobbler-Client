@@ -411,7 +411,7 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
                     widgets::golden_mist(&painter, ir.center() - vec2(2.0, 2.0), ICON * 0.9);
                 }
                 for (n, &di) in list.iter().filter(|&&di| di != front).take(2).enumerate().collect::<Vec<_>>().into_iter().rev() {
-                    let br = ir.translate(-vec2(4.0, 4.0) * (n + 1) as f32);
+                    let br = ir.translate(-vec2(3.0, 3.0) * (n + 1) as f32);
                     painter.rect_filled(br.expand(1.0), 4.0, p.header);
                     painter.rect_stroke(br.expand(1.0), 4.0, Stroke::new(1.0, p.line), egui::StrokeKind::Outside);
                     if let Some(t) = icons.object(ui.ctx(), data, b.drops[di].item, ICON as u32) {
@@ -604,13 +604,25 @@ fn drop_stack_panel(
     salt: impl std::hash::Hash + std::fmt::Debug,
     entries: &[(&lg_app::loot_road::Drop, bool, Vec<Vec<(String, Option<Color32>, bool)>>)],
 ) {
-    const CELL: f32 = 44.0;
+    const CELL: f32 = 42.0;
     const BIG: f32 = 32.0;
-    const PER_ROW: usize = 8;
-    let cols = entries.len().min(PER_ROW);
-    let rows = entries.len().div_ceil(PER_ROW);
-    let (w, h) = (cols as f32 * CELL + 16.0, rows as f32 * CELL + 16.0);
-    let panel = Rect::from_min_size(pos2(ir.center().x - 20.0, ir.top() - 8.0 - h), vec2(w, h));
+    // as the fame graph's: centred over the stack (kept inside what is seen), in up to three rows (as wide as fits),
+    // the last row centred, its bottom a little over the stack
+    let n = entries.len();
+    let bounds = ui.clip_rect();
+    let fit = (((bounds.width() - 16.0) / CELL).floor() as usize).max(1);
+    let cols = n.min(fit).max(n.div_ceil(3)).min(fit);
+    let rows = n.div_ceil(cols);
+    let (w, h) = (cols as f32 * CELL + 12.0, rows as f32 * CELL + 10.0);
+    let cx = ir.center().x.clamp(bounds.left() + w / 2.0, (bounds.right() - w / 2.0).max(bounds.left() + w / 2.0));
+    let bottom = ir.top() + 4.0;
+    let panel = Rect::from_min_max(pos2(cx - w / 2.0, bottom - h), pos2(cx + w / 2.0, bottom));
+    let cell_of = |k: usize| {
+        let row = k / cols;
+        let in_row = if (row + 1) * cols > n { n - row * cols } else { cols };
+        let left = panel.center().x - in_row as f32 * CELL / 2.0;
+        Rect::from_min_size(pos2(left + (k % cols) as f32 * CELL, panel.top() + 5.0 + row as f32 * CELL), vec2(CELL, CELL))
+    };
     let hover = ui.input(|i| i.pointer.hover_pos());
     let id = ui.scope_id().with(salt);
     let was_open: bool = ui.data(|m| m.get_temp(id)).unwrap_or(false);
@@ -636,15 +648,17 @@ fn drop_stack_panel(
         );
         painter.rect(grown, 6.0, p.header, Stroke::new(1.0, p.gold.gamma_multiply(0.6)), egui::StrokeKind::Inside);
         for (k, (d, stop, lines)) in entries.iter().enumerate() {
-            let (c, rw) = ((k % PER_ROW) as f32, (k / PER_ROW) as f32);
-            let cell = Rect::from_min_size(pos2(area.left() + 8.0 + c * CELL, area.top() + 8.0 + rw * CELL), vec2(CELL, CELL));
-            let cell = Rect::from_center_size(cell.center() + (from - cell.center()) * (1.0 - e) * 0.6, cell.size());
-            let size = BIG * (0.6 + 0.4 * e);
+            let home = cell_of(k);
+            // from near the stack out to its cell
+            let cell = Rect::from_center_size(home.center() + (from - home.center()) * (1.0 - e) * 0.6, home.size());
+            let under = t > 0.99 && hover.is_some_and(|q| home.contains(q));
+            let mag = aui.ctx().animate_value_with_time(id.with(("mag", k)), if under { 1.15 } else { 1.0 }, 0.08);
+            let size = BIG * (0.6 + 0.4 * e) * mag;
             let pic = Rect::from_center_size(cell.center(), vec2(size, size));
             draw_drop(aui, &painter, p, app, icons, pic, d, *stop, true);
             if t > 0.99 {
-                widgets::rich_tip(aui, cell, ("loot-stack-drop", k, d.item, d.at), lines);
-                widgets::item_link(aui, app.world.data(), cell, d.item);
+                widgets::rich_tip(aui, home, ("loot-stack-drop", k, d.item, d.at), lines);
+                widgets::item_link(aui, app.world.data(), home, d.item);
             }
         }
     });
