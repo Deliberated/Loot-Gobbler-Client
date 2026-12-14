@@ -109,6 +109,7 @@ impl App {
         let dir = &self.players.folder(dir);
         // the playbag follows the visits (and the runs judging them)
         self.playbag.refresh(&self.dungeon_visits, &self.dps_history, &self.characters, self.world.data());
+        self.refresh_loot_roads();
         if self.players.other() {
             std::fs::create_dir_all(dir)?;
         } else {

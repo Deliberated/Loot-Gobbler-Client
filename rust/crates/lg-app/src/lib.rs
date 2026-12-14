@@ -27,6 +27,7 @@ pub mod item_cooldowns;
 pub mod item_use;
 pub mod java;
 pub mod loadout;
+pub mod loot_road;
 pub mod localtime;
 pub mod login;
 pub mod loot_events;
@@ -112,6 +113,8 @@ pub struct App {
     pub saddlebag_log: saddlebag_log::SaddlebagLog,
     /// What the app understands of the player from their dungeons (see `playbag`).
     pub playbag: playbag::Playbag,
+    /// Each character's dungeons and the loot that ended them (see `loot_road`), worked out from the records.
+    pub loot_roads: loot_road::LootRoads,
     pub cooldowns: item_cooldowns::ItemCooldowns,
     pub vitals: item_cooldowns::Vitals,
     pub pets: pet_store::PetStore,
@@ -174,6 +177,12 @@ fn hour_time(t: &str) -> String {
 }
 
 impl App {
+    /// The loot roads as the records have them now (worked out again only when those changed).
+    pub fn refresh_loot_roads(&mut self) {
+        let data = self.world.data();
+        self.loot_roads.refresh(&self.dungeon_visits, &self.characters, &self.collection, &self.holdings.journal, &self.zone, data);
+    }
+
     /// The app started at `now` (ms since 1970; 0 for a replay, whose clock only starts with its packets).
     pub fn new(world: World, now: i64) -> App {
         App::importing(world, now, None)
@@ -243,6 +252,7 @@ impl App {
             resources: java_data.map(resources::Resources::load).unwrap_or_default(),
             saddlebag_log: java_data.map(saddlebag_log::SaddlebagLog::load).unwrap_or_default(),
             playbag: java_data.map(playbag::Playbag::load).unwrap_or_default(),
+            loot_roads: loot_road::LootRoads::default(),
             cooldowns: item_cooldowns::ItemCooldowns::new(),
             vitals: item_cooldowns::Vitals::default(),
             pets: java_data.map(pet_store::PetStore::import).unwrap_or_default(),
@@ -270,6 +280,7 @@ impl App {
         }
         // the playbag as the visits have it now
         app.playbag.refresh(&app.dungeon_visits, &app.dps_history, &app.characters, app.world.data());
+        app.refresh_loot_roads();
         // TomatoData.bootload: Tomato's dungeon statistics
         if let Some(ds) = java_data.and_then(|d| lg_world::loot::DungeonStats::import(&d.join("dungeon.stats"))) {
             app.world.dungeon_stats = ds;
