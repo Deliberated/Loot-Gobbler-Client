@@ -1,18 +1,20 @@
-//! The Playbag's "Exaltations" viewpoint: one class's road to its exaltations. Each character of the class adds a
-//! stretch to it: first its way to level 20 and 8/8 (what a class has to do again with every new character), then
-//! along its fame the exaltations the class gained while it was played.
+//! The Playbag's "Exaltations" viewpoint: one class's exaltations as one line over the time played with it, rising
+//! only with each exaltation gained. Each character of the class is a stretch of it; where it is known, the way a new
+//! character has to go first (level 20 and 8/8) is shaded, the line flat there.
+//!
+//! The exaltations come from the dungeon visits (the game reports the progress in them) and from the levelling log
+//! (written while a character of the class is played); a class's stat reaches each of its 5 exaltations only once,
+//! so the two never count one twice. What the class had before either is where the line starts.
 
 use crate::theme::Palette;
 use crate::widgets::{self, text};
 use egui::{Align2, Color32, Rect, Sense, Stroke, Ui, pos2, vec2};
 use lg_app::App;
 use lg_app::characters::Char;
-use lg_app::levelling::{Kind, Mark, STATS};
+use lg_app::levelling::{GAME_ORDER, Kind, STATS};
 
 /// The setting keeping the class shown (its type; unset: the class played last).
 const CLASS_KEY: &str = "exaltClass";
-/// The share of a character's stretch its way to 20 and 8/8 takes; the rest is its exaltations.
-const PREP: f32 = 0.35;
 
 fn thousands(n: i64) -> String {
     let s = n.abs().to_string();
@@ -26,37 +28,35 @@ fn thousands(n: i64) -> String {
     if n < 0 { format!("-{out}") } else { out }
 }
 
-/// Whether the Gobbler tracked a character for the levelling (and so the exaltations).
-fn tracked(app: &App, c: &Char) -> bool {
-    app.levelling.of(c.char_id).next().is_some() || app.levelling.played_of(c.char_id) > 0
-}
-
 /// Whether a character has all 8 stats at its class's most.
 fn eight(app: &App, c: &Char) -> bool {
     let base = c.base_stats.clone().unwrap_or_default();
     app.world.data().class(c.class_type).is_some_and(|k| base.len() >= 8 && (0..8).all(|s| base[s] >= k.max_stats[s]))
 }
 
-/// How many of the 8 stats are at their most.
-fn maxed(app: &App, c: &Char) -> usize {
-    let base = c.base_stats.clone().unwrap_or_default();
-    app.world.data().class(c.class_type).map_or(0, |k| (0..8.min(base.len())).filter(|&s| base[s] >= k.max_stats[s]).count())
+fn total(app: &App, class: i32) -> i32 {
+    lg_app::exalt_store::total(app.exalts.progress(class).map(Vec::as_slice))
 }
 
 pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Properties, icons: &mut crate::icons::Icons) {
     let data = app.world.data();
-    // the classes with a character tracked, the one played last first
-    let mut classes: Vec<(i32, &Char)> = Vec::new();
-    for c in app.characters.all().filter(|c| c.level > 0 && tracked(app, c)) {
+    // the classes with exaltations or a character played, the one played last first
+    let mut classes: Vec<(i32, i64)> = Vec::new();
+    for c in app.characters.all().filter(|c| c.level > 0) {
         match classes.iter_mut().find(|(k, _)| *k == c.class_type) {
-            Some((_, latest)) if c.last_played > latest.last_played => *latest = c,
-            Some(_) => {}
-            None => classes.push((c.class_type, c)),
+            Some((_, last)) => *last = (*last).max(c.last_played),
+            None => classes.push((c.class_type, c.last_played)),
         }
     }
-    classes.sort_by_key(|(_, c)| std::cmp::Reverse(c.last_played));
+    for k in app.exalts.progress.keys() {
+        if !classes.iter().any(|(c, _)| c == k) {
+            classes.push((*k, 0));
+        }
+    }
+    classes.retain(|(k, _)| total(app, *k) > 0 || app.characters.all().any(|c| c.class_type == *k && app.levelling.of(c.char_id).next().is_some()));
+    classes.sort_by_key(|(k, last)| (std::cmp::Reverse(*last), std::cmp::Reverse(total(app, *k))));
     if classes.is_empty() {
-        widgets::muted(ui, "Play a character to see its class here.");
+        widgets::muted(ui, "No exaltations yet: play an 8/8 character to see its class here.");
         return;
     }
     let saved = props.get(CLASS_KEY).and_then(|v| v.parse::<i32>().ok());
@@ -64,144 +64,260 @@ pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::
     let f = text(19.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-        for (k, c) in &classes {
-            let total = lg_app::exalt_store::total(app.exalts.progress(*k).map(Vec::as_slice));
-            // the class's own face, not a character's skin and dyes (and never as dead)
-            let face = Char { skin: 0, tex1: 0, tex2: 0, alive: true, ..(*c).clone() };
-            if crate::loot_road::char_chip(ui, p, icons, data, Some(&face), &format!("{total} of 40 exalts"), *k == on, &f) {
+        for (k, _) in &classes {
+            // the class's own face, not a character's skin and dyes
+            let name = data.class(*k).map_or("Character".to_string(), |c| c.name.clone());
+            let face = Char { class_type: *k, class_name: name, alive: true, ..Default::default() };
+            if crate::loot_road::char_chip(ui, p, icons, data, Some(&face), &format!("{} of 40 exalts", total(app, *k)), *k == on, &f) {
                 crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(CLASS_KEY.into(), k.to_string()));
             }
         }
     });
     ui.add_space(14.0);
-    road(ui, p, app, icons, on);
+    graph(ui, p, app, icons, on);
 }
 
-/// A sign above the bar: an exaltation (its stat's pot, its level), where along it.
-struct Sign {
-    x: f32,
+/// An exaltation gained: when, which stat (into [`STATS`]), its level (1 to 5), by which character, where.
+struct Step {
+    t: i64,
     stat: usize,
     level: i32,
-    tip: String,
+    char_id: Option<i32>,
+    place: String,
 }
 
-fn road(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, class: i32) {
-    let data = app.world.data();
-    // the class's characters, the oldest first: each a stretch of the bar
-    let mut chars: Vec<&Char> = app.characters.all().filter(|c| c.class_type == class && c.level > 0 && tracked(app, c)).collect();
-    chars.sort_by_key(|c| c.char_id);
-    let small = text(14.0);
-    let f = text(16.0);
-    let w = ui.available_width();
-    let (r, _) = ui.allocate_exact_size(vec2(w, 140.0), Sense::hover());
-    let painter = ui.painter().clone();
-    let (left, right) = (r.left() + 20.0, r.right() - 200.0);
-    let bar_y = r.top() + 80.0;
-    let gap = 10.0;
-    let each = ((right - left) - gap * (chars.len().saturating_sub(1)) as f32) / chars.len().max(1) as f32;
-    let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-    let mut signs: Vec<Sign> = Vec::new();
-    let mut any = false;
-    for (k, c) in chars.iter().enumerate() {
-        let x0 = left + k as f32 * (each + gap);
-        let x1 = x0 + each;
-        let xp = x0 + each * PREP;
-        let marks: Vec<&Mark> = app.levelling.of(c.char_id).collect();
-        // its way to 20 (the first half of it) and 8/8 (the second), filled as far as it got
-        let twenty = c.level >= 20;
-        let done = eight(app, c);
-        let prep_fill = if done {
-            1.0
-        } else if twenty {
-            0.5 + 0.5 * maxed(app, c) as f32 / 8.0
-        } else {
-            0.5 * c.level as f32 / 20.0
-        };
-        let track = Rect::from_min_max(pos2(x0, bar_y - 5.0), pos2(x1, bar_y + 5.0));
-        painter.rect_filled(track, 5.0, p.header);
-        let prep = Rect::from_min_max(track.min, pos2(x0 + (xp - x0) * prep_fill, track.max.y));
-        painter.rect_filled(prep, 5.0, p.gold.gamma_multiply(0.45));
-        // then its exaltations along its fame, from where it became 8/8 (or where it was first watched) to now
-        let from = if done {
-            marks.iter().filter(|m| matches!(m.kind, Kind::Stat(..))).map(|m| m.fame).max().or(marks.iter().map(|m| m.fame).min()).unwrap_or(0)
-        } else {
-            c.fame
-        };
-        let to = marks.iter().map(|m| m.fame).chain([c.fame]).max().unwrap_or(0).max(from);
-        let x_of = |fame: i64| xp + (x1 - xp) * ((fame - from) as f32 / (to - from).max(1) as f32).clamp(0.0, 1.0);
-        if done {
-            painter.rect_filled(Rect::from_min_max(pos2(xp, track.min.y), track.max), 5.0, p.gold.gamma_multiply(0.85));
+/// The class's dungeon visits: when (start, end) and by which character; worked out once per class and number of
+/// visits (telling a visit's character goes through every character's fame readings).
+fn visits(ui: &Ui, app: &App, class: i32) -> std::sync::Arc<Vec<(usize, i64, i64, Option<i32>)>> {
+    let id = egui::Id::unique("exalt-visits").with((class, app.dungeon_visits.visits.len(), app.characters.all().count()));
+    if let Some(v) = ui.data(|d| d.get_temp::<std::sync::Arc<Vec<(usize, i64, i64, Option<i32>)>>>(id)) {
+        return v;
+    }
+    let v: Vec<(usize, i64, i64, Option<i32>)> = app
+        .dungeon_visits
+        .visits
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| v.look.as_ref().is_some_and(|l| l.class_type == class) || v.exalts.iter().any(|e| e.class_type == class))
+        .map(|(i, v)| (i, v.start, v.start + v.duration_ms.max(1), v.character(&app.characters)))
+        .collect();
+    let v = std::sync::Arc::new(v);
+    ui.data_mut(|d| d.insert_temp(id, v.clone()));
+    v
+}
+
+/// A class's exaltations recorded, oldest first.
+fn steps(app: &App, class: i32, visits: &[(usize, i64, i64, Option<i32>)]) -> Vec<Step> {
+    let mut out: Vec<Step> = Vec::new();
+    for &(i, _, end, owner) in visits {
+        let v = &app.dungeon_visits.visits[i];
+        for e in v.exalts.iter().filter(|e| e.class_type == class) {
+            let Some(&stat) = usize::try_from(e.stat).ok().and_then(|s| GAME_ORDER.get(s)) else { continue };
+            let (from, to) = (lg_app::exalt_store::level(e.before), lg_app::exalt_store::level(e.after));
+            for level in from + 1..=to {
+                out.push(Step { t: end, stat, level, char_id: owner, place: v.dungeon.clone() });
+            }
         }
-        painter.rect_stroke(track, 5.0, Stroke::new(1.0, p.line), egui::StrokeKind::Inside);
-        // the steps: level 20 halfway along its way, 8/8 at its end
-        let step = |x: f32, label: &str, lit: bool, tip: &str, id: (&str, i32)| {
-            let c = pos2(x, bar_y);
-            let rad = if label.len() > 2 { 13.0 } else { 11.0 };
-            painter.circle(c, rad, if lit { p.gold } else { p.header }, Stroke::new(1.5, p.gold));
-            crate::jtext::draw(&painter, c, Align2::CENTER_CENTER, label, &text(12.0), if lit { p.on_accent } else { p.gold });
-            widgets::quick_tip(ui, Rect::from_center_size(c, vec2(2.0 * rad, 2.0 * rad)), id, tip);
-        };
-        step(x0 + (xp - x0) * 0.5, "20", twenty, if twenty { "Level 20" } else { "Level 20: not yet" }, ("exalt-20", c.char_id));
-        let eight_tip = if done { "8/8".to_string() } else { format!("8/8: {} of 8 stats at their most", maxed(app, c)) };
-        step(xp, "8/8", done, &eight_tip, ("exalt-88", c.char_id));
-        // the character, at the start of its stretch
-        if let Some(t) = icons.skin(ui.ctx(), data, if c.skin > 0 { c.skin } else { c.class_type }, c.tex1, c.tex2, 28) {
-            let fr = Rect::from_center_size(pos2(x0 + 12.0, bar_y + 28.0), vec2(28.0, 28.0));
+    }
+    for c in app.characters.all().filter(|c| c.class_type == class) {
+        for m in app.levelling.of(c.char_id) {
+            if let Kind::Exalt(stat, level) = m.kind {
+                out.push(Step { t: m.at, stat, level, char_id: Some(c.char_id), place: m.from.clone() });
+            }
+        }
+    }
+    out.sort_by_key(|s| s.t);
+    // each stat's level once (the first report of it)
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|s| seen.insert((s.stat, s.level)));
+    out
+}
+
+/// The time played with a class: its dungeon visits and its characters' play, as stretches merged; and how much of
+/// it lies before a moment.
+struct Played {
+    spans: Vec<(i64, i64)>,
+}
+
+impl Played {
+    fn of(app: &App, class: i32, visits: &[(usize, i64, i64, Option<i32>)]) -> Played {
+        let mut spans: Vec<(i64, i64)> = visits.iter().map(|&(_, a, b, _)| (a, b)).collect();
+        for c in app.characters.all().filter(|c| c.class_type == class) {
+            for s in lg_app::characters::Characters::sessions(c, 0) {
+                spans.push((s.start, s.end.max(s.start + 1)));
+            }
+            for m in app.levelling.of(c.char_id) {
+                spans.push((m.at - 1, m.at));
+            }
+        }
+        spans.sort();
+        let mut merged: Vec<(i64, i64)> = Vec::new();
+        for (a, b) in spans {
+            match merged.last_mut() {
+                Some(last) if a <= last.1 => last.1 = last.1.max(b),
+                _ => merged.push((a, b)),
+            }
+        }
+        Played { spans: merged }
+    }
+
+    fn before(&self, t: i64) -> i64 {
+        self.spans.iter().map(|&(a, b)| (t.min(b) - a).max(0)).sum()
+    }
+
+    fn total(&self) -> i64 {
+        self.before(i64::MAX)
+    }
+}
+
+fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, class: i32) {
+    let data = app.world.data();
+    let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    let small = text(13.0);
+    let f = text(16.0);
+    let visits = visits(ui, app, class);
+    let steps = steps(app, class, &visits);
+    let played = Played::of(app, class, &visits);
+    let now_total = total(app, class);
+    let start = (now_total - steps.len() as i32).max(0);
+    let w = ui.available_width();
+    let (r, _) = ui.allocate_exact_size(vec2(w, 330.0), Sense::hover());
+    let painter = ui.painter().clone();
+    let (left, right) = (r.left() + 46.0, r.right() - 190.0);
+    let (top, bottom) = (r.top() + 30.0, r.bottom() - 70.0);
+    let span = played.total().max(1) as f32;
+    let x_at = |t: i64| left + (right - left) * (played.before(t) as f32 / span).clamp(0.0, 1.0);
+    let y_of = |n: i32| bottom - (bottom - top) * n as f32 / 40.0;
+    // the grid: 0 to 40, every 10
+    for n in [0, 10, 20, 30, 40] {
+        let y = y_of(n);
+        painter.line_segment([pos2(left, y), pos2(right, y)], Stroke::new(1.0, p.line.gamma_multiply(if n == 0 { 1.0 } else { 0.5 })));
+        crate::jtext::draw(&painter, pos2(left - 10.0, y), Align2::RIGHT_CENTER, &n.to_string(), &small, p.ink_muted);
+    }
+    // the characters: each from its first play to its last, the oldest first
+    let mut chars: Vec<(&Char, i64, i64)> = Vec::new();
+    for c in app.characters.all().filter(|c| c.class_type == class && c.level > 0) {
+        let mut first = i64::MAX;
+        let mut last = i64::MIN;
+        for &(_, a, b, owner) in visits.iter() {
+            if owner == Some(c.char_id) {
+                first = first.min(a);
+                last = last.max(b);
+            }
+        }
+        for s in lg_app::characters::Characters::sessions(c, 0) {
+            first = first.min(s.start);
+            last = last.max(s.end);
+        }
+        for m in app.levelling.of(c.char_id) {
+            first = first.min(m.at);
+            last = last.max(m.at);
+        }
+        if first <= last {
+            chars.push((c, first, last));
+        }
+    }
+    chars.sort_by_key(|(_, first, _)| *first);
+    // the level at a moment: the line's height
+    let at = |t: i64| start + steps.iter().filter(|s| s.t <= t).count() as i32;
+    let mut face_end = f32::NEG_INFINITY;
+    for (c, first, last) in &chars {
+        let marks: Vec<&lg_app::levelling::Mark> = app.levelling.of(c.char_id).collect();
+        // its way to 20 and 8/8, where the levelling log knows it: shaded, its steps on the line
+        let twenty = marks.iter().find(|m| matches!(m.kind, Kind::Level(l) if l >= 20)).map(|m| m.at);
+        let eight_at = if eight(app, c) { marks.iter().filter(|m| matches!(m.kind, Kind::Stat(..))).map(|m| m.at).max() } else { None };
+        let watched_from = marks.iter().any(|m| matches!(m.kind, Kind::Level(l) if l < 20));
+        if watched_from || twenty.is_some() || (!eight(app, c) && !marks.is_empty()) {
+            let end = eight_at.unwrap_or(if c.alive { i64::MAX } else { *last });
+            let band = Rect::from_min_max(pos2(x_at(*first), top), pos2(x_at(end), bottom));
+            if band.width() > 2.0 {
+                painter.rect_filled(band, 0.0, p.header.gamma_multiply(0.55));
+                if band.width() > 90.0 {
+                    crate::jtext::draw(&painter, pos2(band.center().x, top + 10.0), Align2::CENTER_TOP, "to 20 & 8/8", &small, p.ink_muted);
+                }
+            }
+            for (t, label) in [(twenty, "20"), (eight_at, "8/8")] {
+                let Some(t) = t else { continue };
+                let cpos = pos2(x_at(t), y_of(at(t)));
+                painter.circle(cpos, if label.len() > 2 { 12.0 } else { 10.0 }, p.paper, Stroke::new(1.5, p.gold));
+                crate::jtext::draw(&painter, cpos, Align2::CENTER_CENTER, label, &text(11.0), p.gold);
+                let tip = if label == "20" { "Level 20" } else { "8/8" };
+                widgets::quick_tip(ui, Rect::from_center_size(cpos, vec2(24.0, 24.0)), ("exalt-step", c.char_id, label), tip);
+            }
+        }
+        // a death: a dashed line down where it ended
+        if !c.alive {
+            let x = x_at(*last);
+            let mut y = top;
+            while y < bottom {
+                painter.line_segment([pos2(x, y), pos2(x, (y + 5.0).min(bottom))], Stroke::new(1.0, p.ink_muted));
+                y += 9.0;
+            }
+        }
+        // the character below, at its start, where there is room
+        let x = x_at(*first);
+        if x - face_end < 30.0 {
+            continue;
+        }
+        if let Some(t) = icons.skin(ui.ctx(), data, if c.skin > 0 { c.skin } else { c.class_type }, c.tex1, c.tex2, 30) {
+            let fr = Rect::from_center_size(pos2(x + 15.0, bottom + 26.0), vec2(30.0, 30.0));
             if !c.alive {
                 crate::playbag::halo(&painter, fr, 0.6);
             }
             painter.image(t.id(), fr, full, if c.alive { Color32::WHITE } else { Color32::from_white_alpha(170) });
-            let state = if c.alive { "" } else { ", dead" };
-            widgets::quick_tip(ui, fr, ("exalt-char", c.char_id), &format!("{}, {} fame{state}", c.class_name, thousands(c.fame)));
-        }
-        // its exaltations
-        for m in &marks {
-            let Kind::Exalt(s, l) = m.kind else { continue };
-            any = true;
-            let place = if m.from.trim().is_empty() { String::new() } else { format!(" in {}", m.from) };
-            let tip = format!(
-                "{} exaltation {l} of 5{place}\nat {} fame, {}",
-                STATS[s],
-                thousands(m.fame),
-                app.zone.local_date_time(m.at)
-            );
-            signs.push(Sign { x: x_of(m.fame), stat: s, level: l, tip });
-        }
-    }
-    // the exaltations above the bar: each its stat's pot with its level, those close together piled with their count
-    signs.sort_by(|a, b| a.x.total_cmp(&b.x));
-    let mut piles: Vec<Vec<&Sign>> = Vec::new();
-    for g in &signs {
-        match piles.last_mut() {
-            Some(pile) if g.x - pile[0].x < 22.0 => pile.push(g),
-            _ => piles.push(vec![g]),
-        }
-    }
-    for (k, pile) in piles.iter().enumerate() {
-        let c = pos2(pile[0].x, bar_y - 26.0);
-        for back in (1..pile.len().min(3)).rev() {
-            let g = pile[back];
-            if let Some(t) = lg_app::levelling::pot_item(data, g.stat, false).and_then(|id| icons.object(ui.ctx(), data, id, 20)) {
-                let at = c + vec2(3.0 * back as f32, -3.0 * back as f32);
-                painter.image(t.id(), Rect::from_center_size(at, vec2(20.0, 20.0)), full, Color32::from_white_alpha(140));
+            let what = format!("{} fame{}", thousands(c.fame), if c.alive { "" } else { ", died" });
+            widgets::quick_tip(ui, fr, ("exalt-char", c.char_id), &format!("{}, {what}", c.class_name));
+            face_end = fr.right();
+            let next = chars.iter().map(|(_, f, _)| x_at(*f)).filter(|nx| *nx > x + 1.0).fold(f32::INFINITY, f32::min);
+            let gw = painter.layout_no_wrap(what.clone(), small.clone(), p.ink_soft).size().x;
+            if next - (fr.right() + 6.0) > gw + 8.0 {
+                crate::jtext::draw(&painter, pos2(fr.right() + 6.0, fr.center().y), Align2::LEFT_CENTER, &what, &small, p.ink_soft);
+                face_end = fr.right() + 6.0 + gw;
             }
         }
-        let g = pile[0];
-        if let Some(t) = lg_app::levelling::pot_item(data, g.stat, false).and_then(|id| icons.object(ui.ctx(), data, id, 20)) {
-            painter.image(t.id(), Rect::from_center_size(c, vec2(20.0, 20.0)), full, Color32::WHITE);
+    }
+    // the line: flat but for a step up at each exaltation; the area under it lightly filled
+    let mut pts: Vec<egui::Pos2> = vec![pos2(left, y_of(start))];
+    let mut n = start;
+    let mut tops: Vec<(egui::Pos2, &Step)> = Vec::new();
+    for s in &steps {
+        let x = x_at(s.t);
+        pts.push(pos2(x, y_of(n)));
+        n += 1;
+        pts.push(pos2(x, y_of(n)));
+        tops.push((pos2(x, y_of(n)), s));
+    }
+    pts.push(pos2(right, y_of(n)));
+    for wnd in pts.windows(2) {
+        let (a, b) = (wnd[0], wnd[1]);
+        if b.x - a.x > 0.1 {
+            painter.rect_filled(Rect::from_min_max(a, pos2(b.x, bottom)), 0.0, p.gold.gamma_multiply(0.12));
         }
-        // the level gained, or how many piled
-        let (badge, fill) = if pile.len() > 1 { (pile.len().to_string(), p.gold) } else { (g.level.to_string(), p.header) };
-        let bc = c + vec2(11.0, 8.0);
-        painter.circle(bc, 7.0, fill, Stroke::new(1.0, p.gold));
-        crate::jtext::draw(&painter, bc, Align2::CENTER_CENTER, &badge, &text(11.0), if pile.len() > 1 { p.on_accent } else { p.gold });
-        let tip: Vec<&str> = pile.iter().map(|g| g.tip.as_str()).collect();
-        widgets::quick_tip(ui, Rect::from_center_size(c, vec2(24.0, 24.0)), ("exalt-sign", k), &tip.join("\n\n"));
     }
-    let total = lg_app::exalt_store::total(app.exalts.progress(class).map(Vec::as_slice));
-    crate::jtext::draw(&painter, pos2(right + 16.0, bar_y), Align2::LEFT_CENTER, &format!("{total} of 40 exalts"), &f, p.gold);
-    if !any {
-        let note = "Exaltations are written down from now on, while you play an 8/8 character of this class.";
-        crate::jtext::draw(&painter, pos2(left, r.bottom() - 10.0), Align2::LEFT_CENTER, note, &small, p.ink_muted);
+    painter.add(egui::Shape::line(pts, Stroke::new(2.5, p.gold)));
+    // each step its stat's pot, where there is room; all in its tooltip
+    let mut last_x = f32::NEG_INFINITY;
+    for (k, (pt, s)) in tops.iter().enumerate() {
+        let who = s.char_id.and_then(|id| app.characters.get(id)).map(|c| format!(", {} at {} fame", c.class_name, thousands(c.fame)));
+        let place = if s.place.trim().is_empty() { String::new() } else { format!("\nin {}", s.place) };
+        let tip = format!("{} exaltation {} of 5{place}{}\n{}", STATS[s.stat], s.level, who.unwrap_or_default(), app.zone.local_date_time(s.t));
+        let ir = Rect::from_center_size(*pt + vec2(0.0, -11.0), vec2(14.0, 14.0));
+        if pt.x - last_x >= 9.0 {
+            if let Some(t) = lg_app::levelling::pot_item(data, s.stat, false).and_then(|id| icons.object(ui.ctx(), data, id, 14)) {
+                painter.image(t.id(), ir, full, Color32::WHITE);
+            }
+            last_x = pt.x;
+        }
+        widgets::quick_tip(ui, ir, ("exalt-pot", k), &tip);
     }
+    let end = pos2(right, y_of(n));
+    painter.circle(end, 6.0, p.gold, Stroke::new(1.5, p.header));
+    let label = if now_total >= 40 { "40 of 40: fully exalted".to_string() } else { format!("{now_total} of 40 exalts") };
+    crate::jtext::draw(&painter, pos2(right + 16.0, end.y), Align2::LEFT_CENTER, &label, &f, p.gold);
+    let note = if steps.is_empty() {
+        "No exaltation recorded yet for this class: they show up here as the game reports them."
+    } else {
+        "Time played with the class, from left to right; each step up an exaltation."
+    };
+    crate::jtext::draw(&painter, pos2(left, bottom + 54.0), Align2::LEFT_CENTER, note, &small, p.ink_muted);
 }

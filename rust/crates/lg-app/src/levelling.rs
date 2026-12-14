@@ -118,6 +118,10 @@ pub fn partner(from: &str) -> (&str, Option<[i32; 4]>) {
     (name, (v.len() == 4).then(|| [v[0], v[1], v[2], v[3]]))
 }
 
+/// The exaltations' order in the game (dexterity, speed, vitality, wisdom, defense, attack, mana, life) as indexes
+/// into [`STATS`].
+pub const GAME_ORDER: [usize; 8] = [5, 4, 6, 7, 3, 2, 1, 0];
+
 /// How much one pot of a stat gives (a greater one twice that).
 pub fn per_pot(stat: usize) -> i32 {
     if stat < 2 { 5 } else { 1 }
@@ -274,14 +278,12 @@ impl Levelling {
     /// The exaltation progress of the class of the character played went up (the game's order: dexterity, speed,
     /// vitality, wisdom, defense, attack, mana, life): each exaltation gained a mark, with the dungeon it was in.
     pub fn exalted(&mut self, char_id: i32, before: &[i32], after: &[i32], place: &str, fame: i64, now: i64) {
-        /// The game's order as indexes into [`STATS`].
-        const GAME: [usize; 8] = [5, 4, 6, 7, 3, 2, 1, 0];
         for (i, (&b, &a)) in before.iter().zip(after).enumerate().take(8) {
             let (was, now_level) = (crate::exalt_store::level(b), crate::exalt_store::level(a));
             for l in was + 1..=now_level {
-                crate::applog::line("levelling", &format!("character {char_id}: {} exaltation {l} in {place}", STATS[GAME[i]]));
+                crate::applog::line("levelling", &format!("character {char_id}: {} exaltation {l} in {place}", STATS[GAME_ORDER[i]]));
                 let played = self.played_of(char_id);
-                self.marks.push(Mark { at: now, char_id, fame, kind: Kind::Exalt(GAME[i], l), from: place.to_string(), played });
+                self.marks.push(Mark { at: now, char_id, fame, kind: Kind::Exalt(GAME_ORDER[i], l), from: place.to_string(), played });
                 self.dirty = true;
             }
         }
