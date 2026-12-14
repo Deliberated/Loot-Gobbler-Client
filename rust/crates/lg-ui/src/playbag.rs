@@ -403,6 +403,8 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
             name: it.map_or(format!("Item {id}"), |i| i.name.clone()),
             value: *n as f64,
             icon: icons.object(ui.ctx(), data, *id, 32),
+            // weapons, abilities and armor by their type (rings and the rest as they are)
+            cluster: it.filter(|_| k < 3).map_or(String::new(), |i| i.slot_name().to_string()),
         });
     }
     let cards: Vec<widgets::Card<'_, ()>> = vec![Box::new(|ui: &mut Ui, _: &mut ()| {

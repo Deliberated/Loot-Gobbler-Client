@@ -1,6 +1,7 @@
 //! A treemap in two levels: groups (each outlined in its own of the app's colours), each split into its parts by size;
-//! both laid out squarified (Bruls, Huizing, van Wijk) so the boxes stay near square. A part shows its icon where it
-//! has room; hovering one tells its name and value.
+//! both laid out squarified (Bruls, Huizing, van Wijk) so the boxes stay near square. Parts given a cluster (an item's
+//! type in its kind) sit together in a framed box of it, with its name where there is room: a level between. A part
+//! shows its icon where it has room; hovering one tells its name and value.
 
 use crate::theme::Palette;
 use crate::widgets;
@@ -16,7 +17,12 @@ pub struct Part {
     pub name: String,
     pub value: f64,
     pub icon: Option<TextureHandle>,
+    /// The cluster it sits in within its group ("" for none).
+    pub cluster: String,
 }
+
+/// A cluster's name above its parts.
+const CLUSTER_HEAD: f32 = 17.0;
 
 pub struct Group {
     pub name: String,
@@ -86,13 +92,13 @@ pub fn squarify(values: &[f64], r: Rect) -> Vec<Rect> {
     out
 }
 
-/// The treemap `h` tall, as wide as there is room. `groups` with their parts, any order (drawn largest first); `tell`
+/// The treemap `h` tall, as wide as there is room. `groups` with their parts, laid out in their order; `tell`
 /// the words for a value in the hover.
 pub fn treemap(ui: &mut Ui, p: &Palette, id: &str, groups: &[Group], h: f32, tell: &dyn Fn(f64) -> String) {
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
-    let mut order: Vec<&Group> = groups.iter().filter(|g| g.total() > 0.0).collect();
-    order.sort_by(|a, b| b.total().total_cmp(&a.total()));
+    // the groups in the order given (the parts and clusters inside by size)
+    let order: Vec<&Group> = groups.iter().filter(|g| g.total() > 0.0).collect();
     if order.is_empty() {
         return;
     }
@@ -122,30 +128,71 @@ pub fn treemap(ui: &mut Ui, p: &Palette, id: &str, groups: &[Group], h: f32, tel
         }
         let inner =
             Rect::from_min_max(pos2(b.left() + GAP, b.top() + if has_head { HEAD } else { GAP }), pos2(b.right() - GAP, b.bottom() - GAP));
-        let mut parts: Vec<&Part> = g.parts.iter().filter(|x| x.value > 0.0).collect();
-        parts.sort_by(|a, b| b.value.total_cmp(&a.value).then(a.name.cmp(&b.name)));
-        let cells = squarify(&parts.iter().map(|x| x.value).collect::<Vec<_>>(), inner);
-        for (k, (part, c)) in parts.iter().zip(cells).enumerate() {
-            let c = c.shrink(1.0);
-            if c.width() < 1.0 || c.height() < 1.0 {
-                continue;
+        // the clusters, largest first (one alone, or none: the parts straight in the group)
+        let mut clusters: Vec<(&str, Vec<&Part>)> = Vec::new();
+        for part in g.parts.iter().filter(|x| x.value > 0.0) {
+            match clusters.iter_mut().find(|(n, _)| *n == part.cluster) {
+                Some((_, v)) => v.push(part),
+                None => clusters.push((part.cluster.as_str(), vec![part])),
             }
-            let hover = ui.rect_contains_pointer(c);
-            painter.rect(
-                c,
-                0.0,
-                if hover { colour.gamma_multiply(0.35) } else { colour.gamma_multiply(0.12) },
-                egui::Stroke::new(1.0, colour.gamma_multiply(0.55)),
-                egui::StrokeKind::Inside,
-            );
-            if let Some(t) = &part.icon
-                && c.width() >= ICON + 4.0
-                && c.height() >= ICON + 4.0
-            {
-                let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                painter.image(t.id(), Rect::from_center_size(c.center(), vec2(ICON, ICON)), uv, Color32::WHITE);
+        }
+        let sum = |v: &Vec<&Part>| v.iter().map(|x| x.value).sum::<f64>();
+        clusters.sort_by(|a, b| sum(&b.1).total_cmp(&sum(&a.1)).then(a.0.cmp(b.0)));
+        let framed = clusters.len() > 1;
+        let spots = if framed { squarify(&clusters.iter().map(|(_, v)| sum(v)).collect::<Vec<_>>(), inner) } else { vec![inner] };
+        let mut k = 0;
+        for ((cname, parts), spot) in clusters.iter_mut().zip(spots) {
+            let mut area = spot;
+            if framed {
+                let fb = spot.shrink(1.5);
+                if fb.width() < 2.0 || fb.height() < 2.0 {
+                    continue;
+                }
+                painter.rect(fb, 0.0, Color32::TRANSPARENT, egui::Stroke::new(1.0, colour.gamma_multiply(0.8)), egui::StrokeKind::Inside);
+                let labelled = fb.height() > CLUSTER_HEAD * 2.0 && fb.width() > 56.0;
+                if labelled {
+                    let f = widgets::text(12.0);
+                    let label = format!("{cname} {}", tell(sum(parts)).split(' ').next().unwrap_or(""));
+                    crate::jtext::draw(
+                        &painter,
+                        pos2(fb.left() + 5.0, fb.top() + CLUSTER_HEAD / 2.0),
+                        Align2::LEFT_CENTER,
+                        &label,
+                        &f,
+                        p.ink_soft,
+                    );
+                }
+                area = Rect::from_min_max(
+                    pos2(fb.left() + 2.0, fb.top() + if labelled { CLUSTER_HEAD } else { 2.0 }),
+                    fb.max - vec2(2.0, 2.0),
+                );
             }
-            widgets::quick_tip(ui, c, ("treemap", id, gi, k), &format!("{}: {}\n{}", part.name, tell(part.value), g.name));
+            parts.sort_by(|a, b| b.value.total_cmp(&a.value).then(a.name.cmp(&b.name)));
+            let cells = squarify(&parts.iter().map(|x| x.value).collect::<Vec<_>>(), area);
+            for (part, c) in parts.iter().zip(cells) {
+                k += 1;
+                let c = c.shrink(1.0);
+                if c.width() < 1.0 || c.height() < 1.0 {
+                    continue;
+                }
+                let hover = ui.rect_contains_pointer(c);
+                painter.rect(
+                    c,
+                    0.0,
+                    if hover { colour.gamma_multiply(0.35) } else { colour.gamma_multiply(0.12) },
+                    egui::Stroke::new(1.0, colour.gamma_multiply(0.55)),
+                    egui::StrokeKind::Inside,
+                );
+                if let Some(t) = &part.icon
+                    && c.width() >= ICON + 4.0
+                    && c.height() >= ICON + 4.0
+                {
+                    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                    painter.image(t.id(), Rect::from_center_size(c.center(), vec2(ICON, ICON)), uv, Color32::WHITE);
+                }
+                let within = if cname.is_empty() { g.name.clone() } else { format!("{}, {cname}", g.name) };
+                widgets::quick_tip(ui, c, ("treemap", id, gi, k), &format!("{}: {}\n{within}", part.name, tell(part.value)));
+            }
         }
     }
 }
