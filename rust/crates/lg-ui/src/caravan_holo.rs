@@ -10,10 +10,10 @@ const HOLO: Color32 = rgb(0x7FE6FF);
 const HOLO_DIM: Color32 = rgb(0x2E9CCB);
 const HOLO_DEEP: Color32 = rgb(0x0B2740);
 /// The timeline (s): the satellite glides down, the beam opens, the hologram unfolds from its floor up.
-const GLIDE: f32 = 0.8;
-const BEAM_AT: f32 = 0.6;
-const UNFOLD_AT: f32 = 0.85;
-const OPEN: f32 = 1.4;
+const GLIDE: f32 = 1.3;
+const BEAM_AT: f32 = 1.1;
+const UNFOLD_AT: f32 = 1.35;
+const OPEN: f32 = 1.9;
 
 /// The past seasons shown (made up: the names are placeholders), the last one first.
 const SEASONS: [(&str, &str); 4] = [
@@ -27,8 +27,8 @@ pub(super) struct Holo {
     /// When the satellite was clicked (the frame clock, s), and when closing began.
     opened: f64,
     closing: Option<f64>,
-    /// Where the satellite was in the view (from its top left) and its size then (none: pictures).
-    from: Option<(Vec2, f32)>,
+    /// Where the satellite was in the view when clicked (from its top left; none: pictures).
+    from: Option<Vec2>,
     /// The past season shown (0 the last one), and when it was switched to (the hologram flickers).
     season: usize,
     switched: f64,
@@ -37,8 +37,26 @@ pub(super) struct Holo {
 }
 
 impl Holo {
-    pub(super) fn open(now: f64, from: Vec2, u: f32) -> Self {
-        Holo { opened: now, closing: None, from: Some((from, u)), season: 0, switched: -10.0, fixed: None }
+    pub(super) fn open(now: f64, from: Vec2) -> Self {
+        Holo { opened: now, closing: None, from: Some(from), season: 0, switched: -10.0, fixed: None }
+    }
+
+    /// How far the satellite has come down (0 up in the sky, 1 at its spot over the caravan).
+    pub(super) fn glide(&self, now: f64) -> f32 {
+        ease(self.at(now) / GLIDE)
+    }
+
+    /// Whether the view follows the satellite (not while closing: it flies back up alone).
+    pub(super) fn following(&self) -> bool {
+        self.closing.is_none()
+    }
+
+    pub(super) fn from_view(&self) -> Option<Vec2> {
+        self.from
+    }
+
+    pub(super) fn closed(&self, now: f64) -> bool {
+        self.at(now) <= 0.0
     }
 
     pub(super) fn picture(at: f32, season: usize) -> Self {
@@ -252,6 +270,8 @@ impl Holo {
         vp: Rect,
         gold: Color32,
         phase: f64,
+        sat: Pos2,
+        u: f32,
     ) -> bool {
         let now = ui.input(|i| i.time);
         let at = self.at(now);
@@ -268,18 +288,15 @@ impl Holo {
         // the caravan dims behind
         p.rect_filled(vp, 0.0, Color32::from_rgba_unmultiplied(4, 10, 22, (glide * 175.0) as u8));
         // everything sized to the view's height
-        let s = (vp.height() / 720.0).clamp(0.72, 1.35);
-        let cx = vp.center().x;
-        // the satellite: from where it was to the middle, near the bottom
-        let to_u = 4.0 * s;
-        let to = pos2(cx, vp.bottom() - 70.0 * s);
-        let (from, from_u) = self.from.map_or((pos2(vp.left() + vp.width() * 0.75, vp.top() + 60.0), 3.0), |(f, u)| (vp.min + f, u));
-        let sat = from + (to - from) * glide;
-        let u = from_u + (to_u - from_u) * glide;
+        let s0 = (vp.height() / 720.0).clamp(0.72, 1.35);
+        // the satellite where the scene has it (coming down over the caravan), the hologram over it
         let dish = sat - vec2(0.0, 13.0 * u);
         // the hologram's frame: from the top of the view down to just over the satellite
+        let hb = (sat.y - 13.0 * u - 30.0 * s0).max(vp.top() + 200.0);
+        // its contents sized to the room over the satellite
+        let s = ((hb - vp.top() - 14.0) / 480.0).clamp(0.45, 1.35);
         let hw = (vp.width() - 80.0).min(1000.0 * s);
-        let hb = to.y - 13.0 * to_u - 46.0 * s;
+        let cx = sat.x.clamp(vp.left() + hw / 2.0 + 10.0, (vp.right() - hw / 2.0 - 10.0).max(vp.left() + hw / 2.0 + 10.0));
         let frame = Rect::from_min_max(pos2(cx - hw / 2.0, vp.top() + 14.0), pos2(cx + hw / 2.0, hb));
         // the beam from the dish up to the frame's floor
         if beam > 0.0 {
@@ -314,12 +331,12 @@ impl Holo {
         let items: i64 = sm.iter().map(|m| m.total).sum();
         // its name, its dates, a dot for each season
         let mut y = frame.top() + 16.0 * s;
-        let r = jtext::draw(&hp, pos2(cx, y), Align2::CENTER_TOP, "PAST SEASONS", &text(15.0 * s), HOLO_DIM);
+        let r = jtext::draw(&hp, pos2(cx, y), Align2::CENTER_TOP, "PAST SEASONS", &text((15.0 * s).max(12.0)), HOLO_DIM);
         y = r.bottom() + 4.0 * s;
         let r = jtext::draw(&hp, pos2(cx, y), Align2::CENTER_TOP, &SEASONS[k].0.to_uppercase(), &crate::theme::head(30.0 * s), HOLO);
         y = r.bottom() + 4.0 * s;
         let line = format!("{}  ·  {} wagons  ·  {} items", SEASONS[k].1, riders.len(), crate::profile::num(items));
-        let r = jtext::draw(&hp, pos2(cx, y), Align2::CENTER_TOP, &line, &text(17.0 * s), HOLO.gamma_multiply(0.8));
+        let r = jtext::draw(&hp, pos2(cx, y), Align2::CENTER_TOP, &line, &text((17.0 * s).max(13.0)), HOLO.gamma_multiply(0.8));
         y = r.bottom() + 10.0 * s;
         let n = SEASONS.len();
         for i in 0..n {
@@ -343,7 +360,7 @@ impl Holo {
         let fig = 84.0 * s;
         let crew: Vec<&CaravanMember> = sm.iter().filter(|m| m.character.is_some()).take(4).collect();
         let tint = Color32::from_rgb(0xD8, 0xF6, 0xFF).gamma_multiply(flick);
-        let names = text(14.0 * s);
+        let names = text((14.0 * s).max(12.0));
         let mut tips: Vec<(Rect, String)> = Vec::new();
         let back = [(-0.66f32, false), (0.66, true)];
         for (i, (t, left)) in back.iter().enumerate() {
@@ -498,7 +515,7 @@ impl Holo {
             pos2(cx, frame.bottom() - 8.0 * s),
             Align2::CENTER_BOTTOM,
             "< > go through the seasons  ·  click the hologram to bring that caravan down",
-            &text(14.0 * s),
+            &text((14.0 * s).max(12.0)),
             HOLO_DIM,
         );
         if close && self.closing.is_none() && self.fixed.is_none() {
