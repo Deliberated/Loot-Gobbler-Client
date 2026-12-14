@@ -748,16 +748,17 @@ pub fn moon(painter: &egui::Painter, at: egui::Pos2, k: f32) {
 }
 
 pub fn backdrop(painter: &egui::Painter, r: Rect, phase: f64, k: f32, sky_things: bool) {
-    backdrop_lit(painter, r, phase, k, sky_things, rgb(0x141B2B), 1.0, |_| {});
+    backdrop_lit(painter, r, phase, (phase * 2.0) as f32, k, sky_things, rgb(0x141B2B), 1.0, |_| {});
 }
 
 /// [`backdrop`] in a light: the sky's colour, how dark it is (0 day, 1 night: the hills lit by it), and what goes
-/// in the sky behind the hills (the sun).
+/// in the sky behind the hills (the sun). `road`: how far along the way (the dashes' pixels at scale 1).
 #[allow(clippy::too_many_arguments)]
 pub fn backdrop_lit(
     painter: &egui::Painter,
     r: Rect,
     phase: f64,
+    road: f32,
     k: f32,
     sky_things: bool,
     sky: Color32,
@@ -823,13 +824,13 @@ pub fn backdrop_lit(
     hills(HEIGHT - 110.0, 90.0, day(rgb(0x24301F), rgb(0x4F7A3E)), &[50, 30, 60, 35, 55, 30, 60, 40, 60]);
     painter.rect_filled(Rect::from_min_size(at(0.0, HEIGHT - 112.0), sz(w, 112.0)), 0.0, rgb(0x4A3522));
     painter.rect_filled(Rect::from_min_size(at(0.0, HEIGHT - 112.0), sz(w, 4.0)), 0.0, rgb(0x6B4E2E));
-    // the dashes roll by smoothly (two pixels per 70 ms step, with the fraction)
-    let mut x = -52.0 + (phase * 2.0).rem_euclid(52.0) as f32;
+    // the dashes roll by smoothly (as far along as `road`)
+    let mut x = -52.0 + road.rem_euclid(52.0);
     while x < w {
         painter.rect_filled(Rect::from_min_size(at(x, HEIGHT - 50.0), sz(26.0, 4.0)), 0.0, rgb(0x6B4E2E));
         x += 52.0;
     }
-    let mut x = -40.0 + (phase * 2.0).rem_euclid(40.0) as f32;
+    let mut x = -40.0 + road.rem_euclid(40.0);
     while x < w {
         painter.rect_filled(Rect::from_min_size(at(x, HEIGHT - 22.0), sz(14.0, 4.0)), 0.0, rgb(0x3A2818));
         x += 40.0;

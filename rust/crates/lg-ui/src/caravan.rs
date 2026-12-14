@@ -79,8 +79,11 @@ fn sky(p: &egui::Painter, t: &T, ground: f32, caravan_w: f32, phase: f64, night:
     let world = |q: Pos2| (PAD + (q.x - t.o.x - t.start) / t.f, ground + (q.y - t.gy) / t.f);
     let (x0, y0) = world(clip.min);
     let (x1, y1) = world(clip.max);
-    // not over the hills
-    let horizon = t.gy - 120.0;
+    // not over the hills (zoomed with the scene)
+    let horizon = t.gy - 120.0 * t.f;
+    // zoomed out: smaller, and fewer (each its own chance of staying) so they are no denser than at scale 1
+    let size = (4.0 * t.f.min(1.0)).max(1.5);
+    let keep = (t.f * t.f).min(1.0);
     let star = rgb(0xF4E6C6);
     for ty in ((y0 / TILE).floor() as i64)..=((y1 / TILE).ceil() as i64) {
         for tx in ((x0 / TILE).floor() as i64)..=((x1 / TILE).ceil() as i64) {
@@ -88,19 +91,43 @@ fn sky(p: &egui::Painter, t: &T, ground: f32, caravan_w: f32, phase: f64, night:
             for k in 0..4 {
                 let wx = tx as f32 * TILE + rnd.next_int(TILE as i32) as f32;
                 let wy = ty as f32 * TILE + rnd.next_int(TILE as i32) as f32;
+                let chance = rnd.next_int(1000) as f32 / 1000.0;
                 let at = t.p(wx, wy);
-                if at.y > horizon {
+                if at.y > horizon || chance >= keep {
                     continue;
                 }
                 let dim = (phase as i64 / 12 + tx + ty * 3 + k) % 7 == 0;
                 let c = if dim { darker(darker(star)) } else { star };
-                p.rect_filled(Rect::from_min_size(pos2(at.x.floor(), at.y.floor()), vec2(4.0, 4.0)), 0.0, c.gamma_multiply(night));
+                p.rect_filled(Rect::from_min_size(pos2(at.x.floor(), at.y.floor()), vec2(size, size)), 0.0, c.gamma_multiply(night));
             }
         }
     }
     if night > 0.6 {
         crate::guild::moon(p, t.p(PAD + caravan_w * 0.92, ground - 380.0), t.f);
     }
+}
+
+/// What `draw` paints at scale 1 scaled by `k` about `anchor` (the painter's clip kept): `draw` is given the clip
+/// as it is at scale 1, so it can leave out what would not show.
+fn scaled(p: &egui::Painter, k: f32, anchor: Pos2, draw: impl FnOnce(&egui::Painter)) {
+    if (k - 1.0).abs() < 1e-4 {
+        draw(p);
+        return;
+    }
+    let t = egui::emath::TSTransform { scaling: k, translation: anchor.to_vec2() * (1.0 - k) };
+    let clip = p.clip_rect();
+    let back = |q: Pos2| pos2((q.x - t.translation.x) / k, (q.y - t.translation.y) / k);
+    let layer = p.layer_id();
+    let start = p.ctx().graphics_mut(|g| g.entry(layer).next_idx());
+    // (not `with_clip_rect`: that keeps it within the clip as it is, too small zoomed out)
+    let mut at_one = p.clone();
+    at_one.set_clip_rect(Rect::from_min_max(back(clip.min), back(clip.max)));
+    draw(&at_one);
+    p.ctx().graphics_mut(|g| {
+        let list = g.entry(layer);
+        let end = list.next_idx();
+        list.transform_range(start, end, t);
+    });
 }
 
 /// A satellite in pixels of `u`, its body's centre at `c`: a box wrapped in gold foil, a solar panel on a strut to
@@ -1811,31 +1838,35 @@ impl CaravanView {
                     let out = area.show(&mut road, |ui| {
                         let sw = content_w.max(view_w);
                         let (all, _) = ui.allocate_exact_size(vec2(sw, scene_h + GROUND_ROOM), Sense::hover());
-                        // ground under the road: a kerb, a pavement, a verge with bushes rolling by
-                        let under = Rect::from_min_max(pos2(all.left(), all.bottom() - GROUND_ROOM), all.max);
-                        ui.painter().rect_filled(under, 0.0, GROUND);
-                        under_road(
-                            &ui.painter().with_clip_rect(under.intersect(ui.clip_rect())),
-                            under,
-                            (scene.phase * 2.0) as f32,
-                            crate::scenery::light(now).night,
-                        );
+                        // how far along the way (the road's pixels at scale 1: zoomed, it all goes as fast as the wheels)
+                        let dist = (scene.phase * 2.0) as f32;
                         let sr = Rect::from_min_size(all.min, vec2(sw, scene_h));
                         let p2 = ui.painter().with_clip_rect(sr.intersect(ui.clip_rect()));
                         let extra = scene_h - HEIGHT;
                         // the light of the hour (the plain night unless the surroundings are on)
                         let light = crate::scenery::light(now);
-                        let land = Rect::from_min_size(sr.min + vec2(0.0, extra), vec2(sw, HEIGHT));
-                        if extra > 0.0 {
-                            p2.rect_filled(Rect::from_min_size(sr.min, vec2(sw, extra)), 0.0, light.sky);
-                        }
-                        // how far along the way (as the road's dashes)
-                        let dist = (scene.phase * 2.0) as f32;
-                        crate::guild::backdrop_lit(&p2, land, scene.phase, 1.0, false, light.sky, light.night, |p| {
-                            if crate::scenery::on() {
-                                crate::scenery::sun(p, land, &light);
-                                crate::scenery::clouds(p, land, dist, &light);
-                            }
+                        p2.rect_filled(sr, 0.0, light.sky);
+                        // the country, the road and the ground under it zoomed with the caravan: drawn at scale 1, then
+                        // scaled about where the caravan starts on the road's line
+                        let k = if has { f_scale } else { 1.0 };
+                        let gy = sr.top() + scene_h - 34.0;
+                        let anchor = pos2(sr.left() + start_x, gy);
+                        let left = anchor.x - start_x / k;
+                        let land = Rect::from_min_size(pos2(left, gy - (HEIGHT - 34.0)), vec2(sw / k, HEIGHT));
+                        // ground under the road: a kerb, a pavement, a verge with bushes rolling by, down to the bottom
+                        let under =
+                            Rect::from_min_size(pos2(left, gy + 34.0), vec2(sw / k, ((all.bottom() - gy) / k - 34.0).max(GROUND_ROOM)));
+                        scaled(&ui.painter().with_clip_rect(all.intersect(ui.clip_rect())), k, anchor, |p| {
+                            p.rect_filled(under, 0.0, GROUND);
+                            under_road(p, under, dist, light.night);
+                        });
+                        scaled(&p2, k, anchor, |p| {
+                            crate::guild::backdrop_lit(p, land, scene.phase, dist, 1.0, false, light.sky, light.night, |p| {
+                                if crate::scenery::on() {
+                                    crate::scenery::sun(p, land, &light);
+                                    crate::scenery::clouds(p, land, dist, &light);
+                                }
+                            });
                         });
                         if !has {
                             return;
@@ -1846,7 +1877,7 @@ impl CaravanView {
                         sky(&p2, &t, ground, scene.content_width(&p2), scene.phase, light.night);
                         // the country passing by behind, in front of the stars
                         if crate::scenery::on() {
-                            crate::scenery::back(&p2, land, dist, &light);
+                            scaled(&p2, k, anchor, |p| crate::scenery::back(p, land, dist, &light));
                         }
                         // the satellite: a place of its own in the scene (three quarters along the caravan, high above
                         // the road), zoomed and dragged with it
@@ -1891,7 +1922,7 @@ impl CaravanView {
                         }
                         // the bushes in front, passing by
                         if crate::scenery::on() {
-                            crate::scenery::front(&p2, land, dist, &light);
+                            scaled(&p2, k, anchor, |p| crate::scenery::front(p, land, dist, &light));
                         }
                         // clicks and tips: a pile item first, then a member
                         let resp = ui.interact(sr, ui.scope_id().with("caravan-scene"), Sense::click());

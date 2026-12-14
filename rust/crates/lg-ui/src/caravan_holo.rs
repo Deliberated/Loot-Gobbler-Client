@@ -55,8 +55,9 @@ impl Holo {
         self.from
     }
 
+    /// Closing and done (just opened, its timeline is at 0 too).
     pub(super) fn closed(&self, now: f64) -> bool {
-        self.at(now) <= 0.0
+        self.closing.is_some() && self.at(now) <= 0.0
     }
 
     pub(super) fn picture(at: f32, season: usize) -> Self {
@@ -275,7 +276,7 @@ impl Holo {
     ) -> bool {
         let now = ui.input(|i| i.time);
         let at = self.at(now);
-        if at <= 0.0 {
+        if self.closed(now) {
             return false;
         }
         if self.fixed.is_none() && at < OPEN + 0.1 {
