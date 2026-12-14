@@ -119,7 +119,6 @@ struct Swap {
     to: usize,
     at: f64,
     zoom_before: f64,
-    back: Option<(f32, f32)>,
     f_start: f32,
     off_start: egui::Vec2,
 }
@@ -578,6 +577,8 @@ pub struct CaravanView {
     /// The scene's point (across, above the road; at scale 1) in the middle of the view when it was clicked: the
     /// view goes back to it on closing.
     holo_back: Option<(f32, f32)>,
+    /// The zoom a change of season ends on (the new caravan whole), kept after it.
+    swap_zoom: Option<f64>,
     /// The season whose caravan is on the road (0 the one running now, then the past ones, the latest first), and
     /// a change of it under way: from, to, when the hologram was told (the frame clock, s).
     era: usize,
@@ -1803,7 +1804,7 @@ impl CaravanView {
             let at = frame_s - SWAP_LEAD - f64::from(held_swap % 100_000) / 1000.0;
             let f_start = self.road.map_or(1.0, |r| r.2);
             let off_start = self.road.map_or(egui::Vec2::ZERO, |r| r.0);
-            self.swap = Some(Swap { from: 0, to: (held_swap / 100_000) as usize, at, zoom_before: wanted, back: None, f_start, off_start });
+            self.swap = Some(Swap { from: 0, to: (held_swap / 100_000) as usize, at, zoom_before: wanted, f_start, off_start });
         }
         let need_eras = holo_on_now
             && (self.holo.is_some()
@@ -1873,11 +1874,12 @@ impl CaravanView {
                 swap_sets = Some((rf, wf, rt, wt));
                 swap_phase = Some((sw, t, done));
                 if t > done + SWAP_BACK && held_swap == u32::MAX {
-                    // over: the new season's caravan, at the zoom from before
+                    // over: the new season's caravan, kept at the zoom it ended on (whole)
+                    let z = self.swap_zoom.unwrap_or(sw.zoom_before);
                     self.era = sw.to;
                     self.swap = None;
-                    self.zoom = Some(sw.zoom_before);
-                    self.shown_zoom = Some(sw.zoom_before);
+                    self.zoom = Some(z);
+                    self.shown_zoom = Some(z);
                 }
                 (riders, walkers)
             }
@@ -1916,6 +1918,8 @@ impl CaravanView {
         let mut holo = if holo_on { self.holo.take() } else { None };
         // opened: the view zooms out (and back on closing), see `holo_out` below
         let holo_out = std::cell::Cell::new(None::<f64>);
+        // the season changing: the zoom it ends on (the new caravan whole)
+        let swap_keep = std::cell::Cell::new(None::<f64>);
         // back where it was: once closed and the zoom settled, the view is the user's again
         if self.holo.is_none() && self.holo_zoom.is_none() && self.shown_zoom == self.zoom {
             self.holo_back = None;
@@ -2044,23 +2048,25 @@ impl CaravanView {
                         let ((cw0, ch0, _), (cw1, ch1, fit1)) = (dims(rf, wf), dims(rt, wt));
                         let (cw, ch) = (cw0.max(cw1), ch0.max(ch1));
                         let over = ((view_w - 60.0) / (2.0 * PAD + cw)).min((vp_h - GROUND_ROOM - 34.0 - 30.0) / ch).max(0.05);
-                        let back = fit1 * sw.zoom_before as f32;
+                        // after: the new caravan whole, kept (the zoom it ends on stays)
+                        let over1 = ((view_w - 60.0) / (2.0 * PAD + cw1)).min((vp_h - GROUND_ROOM - 34.0 - 30.0) / ch1).max(0.05);
+                        swap_keep.set(Some(f64::from(over1 / fit1.max(1e-4))));
                         let ease = |x: f64| {
                             let x = x.clamp(0.0, 1.0) as f32;
                             x * x * (3.0 - 2.0 * x)
                         };
-                        // (the scale, how far out: 0 where it began / back, 1 at both whole)
-                        let (f, out, home) = if t < 0.0 {
+                        // (the scale, how far out: 0 where it began, 1 at both whole; then onto the new one alone)
+                        let (f, out, cw) = if t < 0.0 {
                             let e = ease((t + SWAP_LEAD) / SWAP_LEAD);
-                            (sw.f_start + (over - sw.f_start) * e, e, 0.0)
+                            (sw.f_start + (over - sw.f_start) * e, e, cw)
                         } else if t <= done {
-                            (over, 1.0, 0.0)
+                            (over, 1.0, cw)
                         } else {
                             let e = ease((t - done) / SWAP_BACK);
-                            (over + (back - over) * e, 1.0 - e, 1.0)
+                            (over + (over1 - over) * e, 1.0, cw + (cw1 - cw) * e)
                         };
                         f_scale = f;
-                        swap_view = Some((cw, out, home));
+                        swap_view = Some((cw, out, 0.0));
                     }
                     // the sky as high as the loads, and the satellite above them
                     let tallest = if SHOW_SATELLITE.load(std::sync::atomic::Ordering::Relaxed) {
@@ -2069,8 +2075,9 @@ impl CaravanView {
                         scene.content_height()
                     };
                     let scene_h = if has { HEIGHT.max((tallest * f_scale).ceil() + 34.0 + 20.0 + SKY_ROOM) } else { HEIGHT };
-                    let content_w =
-                        if has { 400f32.max(STREET + (scene.content_width(&painter) * f_scale).ceil() + STREET) } else { 400.0 };
+                    // (while the season changes: as wide as the caravan shown whole, so the scene fills the view)
+                    let drawn_w = swap_view.map_or_else(|| scene.content_width(&painter), |v| v.0.max(scene.content_width(&painter))) * f_scale;
+                    let content_w = if has { 400f32.max(STREET + drawn_w.ceil() + STREET) } else { 400.0 };
                     let scene_h = scene_h.max(vp_h - 18.0 - GROUND_ROOM);
                     let frame = Rect::from_min_size(pos2(x, y), vec2(w, vp_h + 4.0));
                     painter.rect_stroke(frame, 0.0, Stroke::new(2.0, p.line), StrokeKind::Inside);
@@ -2079,7 +2086,7 @@ impl CaravanView {
                     let mut hits = Hits::default();
                     // where the caravan starts across the scene: after the street, or in the middle while it is narrower
                     let start_x = {
-                        let (sw, drawn) = (content_w.max(view_w), scene.content_width(&painter) * f_scale);
+                        let (sw, drawn) = (content_w.max(view_w), drawn_w);
                         if drawn + 2.0 * STREET > sw { STREET } else { (sw - drawn) / 2.0 }
                     };
                     let mut area = egui::ScrollArea::both()
@@ -2107,17 +2114,13 @@ impl CaravanView {
                     // where the view was before the click, at the scale shown now
                     let back_off = holo_back
                         .map(|(bx, by)| vec2(start_x + (bx - PAD) * f_scale - view_w / 2.0, scene_h - 34.0 - by * f_scale - vp_h / 2.0));
-                    if let (Some((cw, out, home)), Some((sw, ..))) = (swap_view, swap_phase) {
-                        // both caravans whole in the middle, the road at the bottom; from where it was and back to
-                        // where it was before the hologram
+                    if let (Some((cw, out, _)), Some((sw, ..))) = (swap_view, swap_phase) {
+                        // the caravans whole in the middle, the road at the bottom (from where it was); never past the
+                        // scene's ends
                         let whole = vec2(start_x + cw / 2.0 * f_scale - view_w / 2.0, scene_h + GROUND_ROOM - vp_h);
-                        let back = sw
-                            .back
-                            .map(|(bx, by)| vec2(start_x + (bx - PAD) * f_scale - view_w / 2.0, scene_h - 34.0 - by * f_scale - vp_h / 2.0))
-                            .unwrap_or(whole);
-                        let from = if home > 0.0 { back } else { sw.off_start };
-                        let o = from + (whole - from) * out;
-                        area = area.scroll_offset(vec2(o.x.max(0.0), o.y.max(0.0)));
+                        let o = sw.off_start + (whole - sw.off_start) * out;
+                        let most = vec2((content_w.max(view_w) - view_w).max(0.0), (scene_h + GROUND_ROOM - vp_h).max(0.0));
+                        area = area.scroll_offset(vec2(o.x.clamp(0.0, most.x), o.y.clamp(0.0, most.y)));
                     } else if let Some(h) = holo.as_ref()
                         && has
                     {
@@ -2513,13 +2516,16 @@ impl CaravanView {
         );
         self.picked = picked;
         self.holo = holo;
+        if let Some(z) = swap_keep.get() {
+            self.swap_zoom = Some(z);
+        }
         if let Some(k) = brought {
             // the view and zoom from before the hologram come back after the change (not as it closes)
             let zoom_before = self.holo_zoom.take().unwrap_or(wanted);
-            let back = self.holo_back.take();
+            self.holo_back = None;
             let (f_start, off_start) = self.road.map_or((1.0, egui::Vec2::ZERO), |r| (r.2, r.0));
             let from = self.swap.map_or(self.era, |s| s.to);
-            self.swap = Some(Swap { from, to: k, at: frame_s, zoom_before, back, f_start, off_start });
+            self.swap = Some(Swap { from, to: k, at: frame_s, zoom_before, f_start, off_start });
         }
         // just clicked: where the view was, and (once known) the zoom out
         if self.holo.is_some() && self.holo_back.is_none() && self.swap.is_none() {

@@ -482,7 +482,25 @@ impl Holo {
             let cp = hp.with_clip_rect(pic.intersect(hp.clip_rect()));
             let pulse = 0.8 + 0.2 * ((now * 3.0).sin() as f32);
             let col = Rect::from_min_max(pos2(r.left() - 3.0, pic.top() + 22.0 * s), pos2(r.right() + 3.0, r.bottom() + 3.0));
-            cp.rect_filled(col, 0.0, gold.gamma_multiply(0.38 * pulse * flick));
+            // the pillar fading out to its sides and its top
+            let glow = gold.gamma_multiply(0.42 * pulse * flick);
+            let xs = [col.left(), col.left() + col.width() * 0.3, col.right() - col.width() * 0.3, col.right()];
+            let (ys, fy) = ([col.top(), col.top() + col.height() * 0.45, col.bottom()], [0.0f32, 0.55, 1.0]);
+            let fx = [0.0f32, 1.0, 1.0, 0.0];
+            let mut mesh = egui::Mesh::default();
+            for (j, y) in ys.iter().enumerate() {
+                for (i, x) in xs.iter().enumerate() {
+                    mesh.colored_vertex(pos2(*x, *y), glow.gamma_multiply(fx[i] * fy[j]));
+                }
+            }
+            for j in 0..2u32 {
+                for i in 0..3u32 {
+                    let a = j * 4 + i;
+                    mesh.add_triangle(a, a + 1, a + 5);
+                    mesh.add_triangle(a, a + 5, a + 4);
+                }
+            }
+            cp.add(Shape::mesh(mesh));
             // a line under it, below the wheels
             let line = Rect::from_min_max(pos2(col.left(), col.bottom()), pos2(col.right(), col.bottom() + 2.0));
             cp.rect_filled(line.expand(1.5), 0.0, gold.gamma_multiply(0.35 * flick));
