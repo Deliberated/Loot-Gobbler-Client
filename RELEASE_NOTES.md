@@ -1,21 +1,16 @@
-v0.2.5: Loot road
+v0.2.6: Past seasons
 
-**Loot road:** 
-- A new Farming loot view in the Playbag: which dungeons you ran, what dropped in each run, and the loot that made you stop farming a dungeon
-- All characters together or one at a time; a focus (a character, a period or a player you ran with) narrows it down
-- A dungeon gets a branch when some of its loot was kept: equipped, put in the vault, or forged; the others are dots on your runs' line
-- Kept loot glows gold, with who equipped it or the vault chest it went to in its corner; a flag marks the loot that ended a dungeon
-- Drops close together stack up; hover a stack to fold it open
-- Forging shows as what went in (with the dungeon it dropped in) = what came out, when that is known for sure
+**Past seasons:** 
+- Click the satellite over your Loot Caravan: it comes down and opens a hologram of your guild's seasons, with your guildmates around its table
+- Each season counts both of its battle passes as one; go through them with the arrows, the latest at the left
+- Click a past season's caravan to bring it down: lightning swaps the wagons and walkers one by one while the view shows both caravans whole
+- Your own wagon glows gold in the hologram
 
-**Forge log:** 
-- Every use of the forge is recorded from now on: who forged, what went in and what came out
+**Loot Caravan:** 
+- The road, the country and the clouds zoom with the caravan, and pass slower zoomed out
+- Zoomed out, the stars get smaller rather than denser
+- Dragging past the caravan's ends no longer shows an empty edge
+- The pavement's cobbles no longer seem to roll forwards
 
-**Your Playbag:** 
-- The viewpoint pill can be dragged, and it sits in one box with the view it shows, which fades over when you switch
-- Dungeons played moved to Most played: its bubbles form an oval, the chart is bigger and the portals grow smoothly
-- Viewpoints still being built say so
-- The Most visited dungeon, Most acquired loot and Most acquired rarity tiles are gone
-
-**Portal icons:** 
-- Crisp with an even outline at every size
+**What's New tour:** 
+- A short tour shows the satellite and how to bring down an earlier season
