@@ -426,6 +426,9 @@ pub struct CaravanView {
     holo: Option<holo::Holo>,
     /// The zoom wanted before the satellite was clicked (back to it on closing).
     holo_zoom: Option<f64>,
+    /// The scene's point (across, above the road; at scale 1) in the middle of the view when it was clicked: the
+    /// view goes back to it on closing.
+    holo_back: Option<(f32, f32)>,
 }
 
 /// Mockups: the wheels in a style (0 four spokes, 1 six spokes, 2 a solid plank disc, 3 an iron rim with eight spokes)
@@ -1661,6 +1664,12 @@ impl CaravanView {
         let mut holo = if holo_on { self.holo.take() } else { None };
         // opened: the view zooms out (and back on closing), see `holo_out` below
         let holo_out = std::cell::Cell::new(None::<f64>);
+        // back where it was: once closed and the zoom settled, the view is the user's again
+        if self.holo.is_none() && self.holo_zoom.is_none() && self.shown_zoom == self.zoom {
+            self.holo_back = None;
+        }
+        let holo_back = self.holo_back;
+        let mut back_now: Option<(f32, f32)> = None;
         let holo_now = ui.input(|i| i.time);
         let mut sat_click: Option<egui::Vec2> = None;
         let mut sat_screen: Option<(Pos2, f32)> = None;
@@ -1798,7 +1807,7 @@ impl CaravanView {
                             drag: egui::scroll_area::DragScroll::Always,
                             mouse_wheel: false,
                         })
-                        .stick_to_bottom(anchor.is_none() && !holo.as_ref().is_some_and(|h| h.following()));
+                        .stick_to_bottom(anchor.is_none() && holo.is_none() && holo_back.is_none());
                     // zooming: the point under the pointer stays there. Across the scene scales from where the caravan
                     // starts; up and down from the road's line (what is under it does not scale)
                     if let (Some((off, content, s0, start0)), Some(m)) = (road_was, anchor)
@@ -1813,23 +1822,40 @@ impl CaravanView {
                         area = area.scroll_offset(vec2(x.max(0.0), y.max(0.0)));
                     }
                     // mockup: the view follows the satellite coming down, to the bottom middle of the view
-                    if let Some(h) = holo.as_ref().filter(|h| h.following())
+                    // where the view was before the click, at the scale shown now
+                    let back_off = holo_back
+                        .map(|(bx, by)| vec2(start_x + (bx - PAD) * f_scale - view_w / 2.0, scene_h - 34.0 - by * f_scale - vp_h / 2.0));
+                    if let Some(h) = holo.as_ref()
                         && has
                     {
                         let g = h.glide(holo_now);
                         let (sx, sh) = satellite_spot(g, scene.content_width(&painter), scene.content_height());
-                        // the zoom out: a bit, or as far as puts its spot half way up the view (the road at the bottom)
-                        let road_y = vp_h - GROUND_ROOM - 34.0;
-                        let low = satellite_spot(1.0, 0.0, scene.content_height()).1;
-                        let need = ((road_y - vp_h * 0.5) / low).max(0.05);
-                        holo_out.set(Some(zoom * f64::from((need / f_scale).min(0.8))));
-                        // across: from where it was clicked to the middle; up and down: down to the road at the bottom
+                        // the zoom out: as far as the whole caravan across the view (none if it is already)
+                        let fit = (view_w - 40.0) / (2.0 * PAD + scene.content_width(&painter));
+                        holo_out.set(Some(zoom * f64::from((fit / f_scale).min(1.0))));
+                        // across: from where it was clicked to the middle; up and down: down to the road at the
+                        // bottom (unless that leaves the satellite too high: then it at a bit over half way)
                         let on = vec2(start_x + (sx - PAD) * f_scale, scene_h - 34.0 - sh * f_scale);
                         let from = h.from_view().unwrap_or(vec2(view_w / 2.0, on.y));
                         let x = on.x - (from.x + (view_w / 2.0 - from.x) * g);
-                        let bottom = scene_h + GROUND_ROOM - vp_h;
+                        let bottom = (scene_h + GROUND_ROOM - vp_h).min(on.y - vp_h * 0.55);
                         let y = (on.y - from.y) + (bottom - (on.y - from.y)) * g;
-                        area = area.scroll_offset(vec2(x.max(0.0), y.max(0.0)));
+                        let follow = vec2(x, y);
+                        // closing: back to where it was as the satellite flies off
+                        let o = match back_off {
+                            Some(b) if !h.following() => b + (follow - b) * g,
+                            _ => follow,
+                        };
+                        area = area.scroll_offset(vec2(o.x.max(0.0), o.y.max(0.0)));
+                    } else if let Some(b) = back_off {
+                        area = area.scroll_offset(vec2(b.x.max(0.0), b.y.max(0.0)));
+                    }
+                    // the click: the scene's point in the middle of the view (as last frame), to come back to
+                    if let Some((off, content, s0, start0)) = road_was
+                        && s0 > 0.0
+                    {
+                        let c = off + vec2(view_w, vp_h) / 2.0;
+                        back_now = Some((PAD + (c.x - start0) / s0, (content.y - GROUND_ROOM - 34.0 - c.y) / s0));
                     }
                     // the first look: your wagon (and balloon) in the middle
                     if let Some(o) = focus_apply {
@@ -1889,7 +1915,11 @@ impl CaravanView {
                             if holo.is_none() {
                                 satellite(&p2, at, 3.0 * t.f, scene.phase);
                             } else {
-                                sat_screen = Some((at, 3.0 * t.f * (1.0 + 0.8 * g)));
+                                sat_screen = Some((at, {
+                                    // a bit bigger as it comes down (not past 4.5 px a unit zoomed in)
+                                    let u0 = 3.0 * t.f;
+                                    u0 + ((u0 * 1.8).min(u0.max(4.5)) - u0) * g
+                                }));
                             }
                             hits.satellite = Some(Rect::from_center_size(at - vec2(0.0, 3.0 * 3.0 * t.f), vec2(56.0, 30.0) * 3.0 * t.f));
                         }
@@ -2159,15 +2189,19 @@ impl CaravanView {
         );
         self.picked = picked;
         self.holo = holo;
-        if self.holo.is_some()
+        // just clicked: where the view was, and (once known) the zoom out
+        if self.holo.is_some() && self.holo_back.is_none() {
+            self.holo_back = back_now;
+        }
+        if self.holo.as_ref().is_some_and(|h| h.following())
             && self.holo_zoom.is_none()
             && let Some(z) = holo_out.get()
         {
             self.holo_zoom = Some(wanted);
             self.zoom = Some(z.clamp(0.1, MAX_ZOOM));
         }
-        // closed: the zoom from before
-        if self.holo.is_none()
+        // closing (or closed): the zoom from before, gliding back as the satellite flies off
+        if !self.holo.as_ref().is_some_and(|h| h.following())
             && let Some(z) = self.holo_zoom.take()
         {
             self.zoom = Some(z);
