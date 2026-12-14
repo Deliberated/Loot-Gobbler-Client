@@ -20,7 +20,9 @@ const ALL_KEY: &str = "lootRoadAll";
 /// The characters' chips shown before "+N more".
 const CHIPS: usize = 12;
 /// The dungeon names' column.
-const NAMES_W: f32 = 230.0;
+const NAMES_W: f32 = 170.0;
+/// How far right of the one it is entered from a sub-dungeon's portal sits.
+const INDENT: f32 = 24.0;
 /// Room right of the last run for the branches' end words.
 const END_W: f32 = 380.0;
 /// Runs narrower than this get no circles of their own (only the branch's first and last do).
@@ -325,6 +327,8 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
     let mut ys: Vec<f32> = Vec::new();
     let index_of = |b: &Branch| road.branches.iter().position(|o| std::ptr::eq(o, b));
     let mut y_of_branch: Vec<Option<f32>> = vec![None; road.branches.len()];
+    // where each branch's portal sits in the names' column, for its sub-dungeons' elbows: (centre, half its height)
+    let mut portal_at: Vec<Option<(egui::Pos2, f32)>> = vec![None; road.branches.len()];
     for (k, b) in rows.iter().enumerate() {
         let below = forge_after.range(..k).count();
         let y = line_y + 28.0 + (k + below) as f32 * ROW_H + ROW_H / 2.0 + 6.0;
@@ -357,22 +361,40 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
                 }
             }
         }
-        // the name (a sub-dungeon's marked), its portal and how often
-        let name_r = crate::jtext::draw(&painter, pos2(r.left() + NAMES_W - 16.0, y), Align2::RIGHT_CENTER, &b.dungeon, &f, p.ink);
-        let mut left = name_r.left() - 6.0;
-        // a sub-dungeon: a small elbow before its name
-        if b.depth > 0 {
-            let ex = left - 10.0;
-            painter.add(egui::Shape::line(vec![pos2(ex, y - 8.0), pos2(ex, y), pos2(ex + 8.0, y)], Stroke::new(1.5, p.ink_muted)));
-            left -= 14.0;
+        // no name: its portal and how often; a sub-dungeon's under the middle of the one it is entered from, an elbow
+        // leading over to it (the name in the portal's tooltip)
+        let parent_at = b.parent.and_then(|i| portal_at[i]);
+        let cx = match parent_at {
+            Some((pc, _)) => pc.x + INDENT,
+            None => r.left() + 8.0 + PORTAL / 2.0,
+        };
+        let pid = crate::fame_bonuses::portal_id(data, &b.dungeon);
+        let (tex, s) = match pid.and_then(|id| icons.portal(ui.ctx(), data, id, PORTAL)) {
+            Some((t, k)) => (Some(t), PORTAL * k),
+            None => (None, PORTAL),
+        };
+        let pr = Rect::from_center_size(pos2(cx, y), vec2(s, s));
+        if let Some((pc, half)) = parent_at {
+            painter.add(egui::Shape::line(
+                vec![pos2(pc.x, pc.y + half + 3.0), pos2(pc.x, y), pos2(pr.left() - 3.0, y)],
+                Stroke::new(1.5, p.ink_muted),
+            ));
         }
-        if let Some((t, k)) = crate::fame_bonuses::portal_id(data, &b.dungeon).and_then(|id| icons.portal(ui.ctx(), data, id, PORTAL)) {
-            let s = PORTAL * k;
-            let pr = Rect::from_center_size(pos2(left - s / 2.0, y), vec2(s, s));
+        if let Some(t) = tex {
             painter.image(t.id(), pr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-            left -= s + 4.0;
         }
-        crate::jtext::draw(&painter, pos2(left, y + 1.0), Align2::RIGHT_CENTER, &format!("×{}", b.runs.len()), &small, p.ink_muted);
+        if let Some(bi) = bi {
+            portal_at[bi] = Some((pr.center(), s / 2.0));
+        }
+        let count_r = crate::jtext::draw(
+            &painter,
+            pos2(pr.right() + 4.0, y + 1.0),
+            Align2::LEFT_CENTER,
+            &format!("×{}", b.runs.len()),
+            &small,
+            p.ink_muted,
+        );
+        widgets::quick_tip(ui, pr.union(count_r), ("road-name", k), &format!("{}: {}", b.dungeon, plural(b.runs.len(), "run", "runs")));
         // the branch through its runs
         painter.line_segment([pos2(x0, y), pos2(x1, y)], Stroke::new(if b.runs.len() > 1 { 4.0 } else { 2.0 }, col));
         for (j, &run) in b.runs.iter().enumerate() {
