@@ -66,7 +66,9 @@ pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         for (k, c) in &classes {
             let total = lg_app::exalt_store::total(app.exalts.progress(*k).map(Vec::as_slice));
-            if crate::loot_road::char_chip(ui, p, icons, data, Some(c), &format!("{total} of 40 exalts"), *k == on, &f) {
+            // the class's own face, not a character's skin and dyes (and never as dead)
+            let face = Char { skin: 0, tex1: 0, tex2: 0, alive: true, ..(*c).clone() };
+            if crate::loot_road::char_chip(ui, p, icons, data, Some(&face), &format!("{total} of 40 exalts"), *k == on, &f) {
                 crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(CLASS_KEY.into(), k.to_string()));
             }
         }
