@@ -183,7 +183,15 @@ impl App {
     /// The loot roads as the records have them now (worked out again only when those changed).
     pub fn refresh_loot_roads(&mut self) {
         let data = self.world.data();
-        self.loot_roads.refresh(&self.dungeon_visits, &self.characters, &self.collection, &self.holdings.journal, &self.zone, data);
+        self.loot_roads.refresh(
+            &self.dungeon_visits,
+            &self.characters,
+            &self.collection,
+            &self.holdings.places,
+            &self.holdings.journal,
+            &self.zone,
+            data,
+        );
     }
 
     /// One loot road of the runs `keep` lets through (the dungeon visit, whose it is), of every character together;
@@ -194,6 +202,7 @@ impl App {
                 &self.dungeon_visits,
                 &self.characters,
                 &self.collection,
+                &self.holdings.places,
                 &self.holdings.journal,
                 &self.zone,
                 self.world.data(),

@@ -37,8 +37,10 @@ pub struct Drop {
     pub by: i32,
     /// Who equipped it afterwards: the character itself (or it wears it now), else another of yours.
     pub worn: Option<i32>,
-    /// Where in the vault it went afterwards.
+    /// Where in the vault it went afterwards (or is now).
     pub vault: Option<Stored>,
+    /// In this character's inventory now (not equipped, not in the vault).
+    pub held: Option<i32>,
     /// It went into the forge: what that made (-1: something crafted, which not known; 0: nothing, as when
     /// dismantled for essence).
     pub forged: Option<i32>,
@@ -49,8 +51,42 @@ pub struct Drop {
 impl Drop {
     /// Worth keeping: equipped, put in the vault, or forged into something.
     pub fn kept(&self) -> bool {
-        self.worn.is_some() || self.vault.is_some() || self.forged.is_some_and(|m| m != 0)
+        self.worn.is_some() || self.vault.is_some() || self.held.is_some() || self.forged.is_some_and(|m| m != 0)
     }
+}
+
+/// Where a copy of an item is held now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Holder {
+    Vault(Stored),
+    Char(i32),
+}
+
+/// Every copy held now, by item: in the vaults' chests or a character's inventory, with when that was seen.
+fn holders(places: &HashMap<String, crate::holdings::Place>) -> HashMap<i32, Vec<(i64, Holder)>> {
+    let mut out: HashMap<i32, Vec<(i64, Holder)>> = HashMap::new();
+    for (key, place) in places {
+        let who = if key == crate::holdings::VAULT || key == crate::holdings::SEASONAL_VAULT {
+            None
+        } else if let Some(id) = key.strip_prefix("char:").and_then(|s| s.parse::<i32>().ok()) {
+            Some(id)
+        } else {
+            continue;
+        };
+        for (section, slots) in &place.sections {
+            if who.is_some() && section != crate::holdings::SLOTS {
+                continue;
+            }
+            for s in slots.iter().filter(|s| !s.empty()) {
+                let h = match who {
+                    Some(id) => Holder::Char(id),
+                    None => Holder::Vault(Stored { chest: section.clone(), seasonal: key == crate::holdings::SEASONAL_VAULT }),
+                };
+                out.entry(s.item).or_default().push((place.seen_at, h));
+            }
+        }
+    }
+    out
 }
 
 /// A place in the vault: its chest (as the holdings name it, `holdings::VAULT_CHEST` when only a vault visit told)
@@ -136,7 +172,7 @@ pub struct LootRoads {
     /// The characters with any run, the one played last first.
     pub roads: Vec<Road>,
     /// What they were worked out from: a change works them out again.
-    seen: Option<[i64; 8]>,
+    seen: Option<[i64; 9]>,
     /// The last road of several characters together asked for, by what it was asked for (gone when the roads are
     /// worked out again).
     merged: std::sync::Mutex<Option<(String, std::sync::Arc<Road>)>>,
@@ -208,11 +244,13 @@ fn equips(journal: &[String], zone: &Zone) -> HashMap<i32, Vec<(i64, String)>> {
 
 impl LootRoads {
     /// Works the roads out again if anything they come from changed; true if it did.
+    #[allow(clippy::too_many_arguments)]
     pub fn refresh(
         &mut self,
         visits: &DungeonVisits,
         chars: &Characters,
         collection: &Collection,
+        places: &HashMap<String, crate::holdings::Place>,
         journal: &[String],
         zone: &Zone,
         data: &lg_gamedata::GameData,
@@ -227,13 +265,14 @@ impl LootRoads {
             journal.len() as i64,
             chars.all().map(|c| c.samples.len() as i64 + i64::from(c.alive)).sum(),
             collection.forges.len() as i64,
+            places.values().map(|p| p.seen_at).sum::<i64>(),
         ];
         if self.seen == Some(seen) {
             return false;
         }
         self.seen = Some(seen);
         *self.merged.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-        self.roads = roads(visits, chars, collection, journal, zone, data);
+        self.roads = roads(visits, chars, collection, places, journal, zone, data);
         true
     }
 
@@ -320,10 +359,19 @@ struct Sources<'a> {
     forges: Vec<collection::Forging>,
     /// (item, drop time) -> the forge use it went into.
     forged: HashMap<(i32, i64), usize>,
+    /// (item, drop time) -> where it is held now: the copies held given to the latest drops of them (not forged).
+    held: HashMap<(i32, i64), Holder>,
 }
 
 impl<'a> Sources<'a> {
-    fn new(chars: &'a Characters, collection: &'a Collection, journal: &[String], zone: &Zone, data: &'a lg_gamedata::GameData) -> Self {
+    fn new(
+        chars: &'a Characters,
+        collection: &'a Collection,
+        places: &HashMap<String, crate::holdings::Place>,
+        journal: &[String],
+        zone: &Zone,
+        data: &'a lg_gamedata::GameData,
+    ) -> Self {
         let mut drops: HashMap<&str, Vec<(i64, i32)>> = HashMap::new();
         for (id, e) in collection.all() {
             for f in e.history.iter().flatten().filter(|f| f.source == collection::DROP && f.at > 0) {
@@ -348,7 +396,19 @@ impl<'a> Sources<'a> {
                 }
             }
         }
-        Sources { chars, data, drops, equips: equips(journal, zone), vaulted: vaulted(journal, zone), forges, forged }
+        // the copies held now: each the latest drop of it before it was seen (not forged, not given one yet)
+        let mut held: HashMap<(i32, i64), Holder> = HashMap::new();
+        for (item, copies) in holders(places) {
+            let Some(ats) = all_drops.get(&item) else { continue };
+            for (seen, h) in copies {
+                let latest =
+                    ats.iter().filter(|&&at| at <= seen && !forged.contains_key(&(item, at)) && !held.contains_key(&(item, at))).max();
+                if let Some(&at) = latest {
+                    held.insert((item, at), h);
+                }
+            }
+        }
+        Sources { chars, data, drops, equips: equips(journal, zone), vaulted: vaulted(journal, zone), forges, forged, held }
     }
 
     fn name(&self, id: i32) -> Option<&str> {
@@ -397,7 +457,15 @@ impl<'a> Sources<'a> {
                         .and_then(|v| v.iter().find(|(t, _)| *t > at))
                         .map(|(_, s)| s.clone());
                     let forged = self.forged.get(&(item, at)).map(|&k| made(&self.forges[k]));
-                    ds.push(Drop { run: i, item, at, by, worn: self.worn(by, item, at), vault, forged, new: got.insert(item) });
+                    let worn = self.worn(by, item, at);
+                    // not seen going anywhere (as when moved on another PC): where a copy is now
+                    let now = if worn.is_none() && vault.is_none() && forged.is_none() { self.held.get(&(item, at)) } else { None };
+                    let (vault, held) = match now {
+                        Some(Holder::Vault(s)) => (Some(s.clone()), None),
+                        Some(Holder::Char(c)) => (vault, Some(*c)),
+                        None => (vault, None),
+                    };
+                    ds.push(Drop { run: i, item, at, by, worn, vault, held, forged, new: got.insert(item) });
                 }
             }
             let last = *rs.last().expect("a run");
@@ -497,11 +565,12 @@ pub fn roads(
     visits: &DungeonVisits,
     chars: &Characters,
     collection: &Collection,
+    places: &HashMap<String, crate::holdings::Place>,
     journal: &[String],
     zone: &Zone,
     data: &lg_gamedata::GameData,
 ) -> Vec<Road> {
-    let src = Sources::new(chars, collection, journal, zone, data);
+    let src = Sources::new(chars, collection, places, journal, zone, data);
     let mut by_char: BTreeMap<i32, Vec<(&Visit, bool, i32)>> = BTreeMap::new();
     for r in runs_of(visits, chars, &|_, _| true) {
         by_char.entry(r.2).or_default().push(r);
@@ -512,16 +581,18 @@ pub fn roads(
 }
 
 /// One road of the runs of every character `keep` lets through, together in the order run (char id 0).
+#[allow(clippy::too_many_arguments)]
 pub fn merged(
     visits: &DungeonVisits,
     chars: &Characters,
     collection: &Collection,
+    places: &HashMap<String, crate::holdings::Place>,
     journal: &[String],
     zone: &Zone,
     data: &lg_gamedata::GameData,
     keep: &dyn Fn(&Visit, i32) -> bool,
 ) -> Road {
-    let src = Sources::new(chars, collection, journal, zone, data);
+    let src = Sources::new(chars, collection, places, journal, zone, data);
     let mut list = runs_of(visits, chars, keep);
     list.sort_by_key(|(v, current, _)| (*current, v.start));
     src.road(0, &list)
@@ -622,7 +693,7 @@ mod tests {
             "1970-01-01T01:50:00  char:7          Equipped 0: empty -> Bow of the Void []".to_string(),
         ];
         let zone = Zone::default();
-        let r = &roads(&visits, &chars, &col, &journal, &zone, &data())[0];
+        let r = &roads(&visits, &chars, &col, &HashMap::new(), &journal, &zone, &data())[0];
         assert_eq!(r.runs, 11);
         let names: Vec<(&str, usize)> = r.branches.iter().map(|b| (b.dungeon.as_str(), b.depth)).collect();
         assert_eq!(names, [("Ocean Trench", 0), ("Lost Halls", 0), ("The Void", 1)]);
@@ -647,13 +718,13 @@ mod tests {
         let journal = vec!["1970-01-01T00:05:00  char:7          Equipped 2: empty -> Coral Silk Armor [12]".to_string()];
         let zone = Zone::default();
         // alive and these are its last runs: still farming
-        let r = &roads(&visits, &chars, &col, &journal, &zone, &data())[0];
+        let r = &roads(&visits, &chars, &col, &HashMap::new(), &journal, &zone, &data())[0];
         assert_eq!(r.branches[0].end, End::Going);
         assert_eq!(r.branches[0].drops[0].worn, Some(r.char_id));
         // dead: the worn armor is what it got, though the bow came later
         let mut chars = chars;
         chars.chars.get_mut(&7).expect("char").alive = false;
-        let r = &roads(&visits, &chars, &col, &journal, &zone, &data())[0];
+        let r = &roads(&visits, &chars, &col, &HashMap::new(), &journal, &zone, &data())[0];
         assert_eq!(r.branches[0].end, End::Got { item: 2, after: 3 });
     }
 
@@ -688,7 +759,7 @@ mod tests {
         gone.seen = Some(crate::collection::Seen { char_id: 7, ..Default::default() });
         col.record(10, gone.clone());
         col.record(11, gone);
-        let r = &roads(&visits, &chars, &col, &[], &Zone::default(), &g)[0];
+        let r = &roads(&visits, &chars, &col, &HashMap::new(), &[], &Zone::default(), &g)[0];
         let sp = r.branches.iter().find(|b| b.dungeon == "Spectral Penitentiary").expect("sp");
         let hc = r.branches.iter().find(|b| b.dungeon == "Haunted Cemetery").expect("hc");
         assert_eq!(sp.drops[0].forged, Some(12));
@@ -701,7 +772,7 @@ mod tests {
         // the log, once kept, wins over the recipes
         let mut col2 = col;
         col2.forges.push(crate::collection::Forging { at: 45 * MIN + 100, char_id: 7, made: vec![99], used: vec![10, 11], guessed: false });
-        let r = &roads(&visits, &chars, &col2, &[], &Zone::default(), &g)[0];
+        let r = &roads(&visits, &chars, &col2, &HashMap::new(), &[], &Zone::default(), &g)[0];
         assert_eq!(r.crafts[0].made, 99);
     }
 
@@ -724,7 +795,7 @@ mod tests {
         drop(&mut col, 2, "Ocean Trench", 29 * MIN);
         drop(&mut col, 1, "Pirate Cave", 52 * MIN);
         let journal = vec!["1970-01-01T00:30:00  char:8          Equipped 2: empty -> Coral Silk Armor [12]".to_string()];
-        let all = merged(&visits, &chars, &col, &journal, &Zone::default(), &data(), &|_, _| true);
+        let all = merged(&visits, &chars, &col, &HashMap::new(), &journal, &Zone::default(), &data(), &|_, _| true);
         assert_eq!((all.char_id, all.runs), (0, 7));
         let ot = &all.branches[0];
         assert_eq!((ot.dungeon.as_str(), ot.runs.len()), ("Ocean Trench", 6));
@@ -732,7 +803,22 @@ mod tests {
         // the bow from the Pirate Cave was not kept: a dot, no branch
         assert_eq!(all.others.iter().map(|b| b.dungeon.as_str()).collect::<Vec<_>>(), ["Pirate Cave"]);
         // only the Priest's runs
-        let one = merged(&visits, &chars, &col, &journal, &Zone::default(), &data(), &|_, c| c == 7);
+        let one = merged(&visits, &chars, &col, &HashMap::new(), &journal, &Zone::default(), &data(), &|_, c| c == 7);
         assert_eq!(one.runs, 5);
+        // the bow seen in the vault later, its way there not seen (moved on another PC): kept after all
+        let mut places = HashMap::new();
+        let vault = crate::holdings::Place {
+            sections: vec![(crate::holdings::VAULT_CHEST.to_string(), vec![crate::holdings::Slot::new(1, None)])],
+            seen_at: 60 * MIN,
+            source: None,
+        };
+        places.insert(crate::holdings::VAULT.to_string(), vault);
+        let all = merged(&visits, &chars, &col, &places, &journal, &Zone::default(), &data(), &|_, _| true);
+        let pc = all.branches.iter().find(|b| b.dungeon == "Pirate Cave").expect("a branch now");
+        assert_eq!(pc.drops[0].vault.as_ref().map(|s| s.chest.as_str()), Some(crate::holdings::VAULT_CHEST));
+        // seen there before it dropped: another copy
+        places.get_mut(crate::holdings::VAULT).unwrap().seen_at = 40 * MIN;
+        let all = merged(&visits, &chars, &col, &places, &journal, &Zone::default(), &data(), &|_, _| true);
+        assert!(all.branches.iter().all(|b| b.dungeon != "Pirate Cave"));
     }
 }

@@ -777,7 +777,7 @@ fn keep_mark(
 ) {
     const MARK: f32 = 18.0;
     let data = app.world.data();
-    let tex = if let Some(id) = d.worn {
+    let tex = if let Some(id) = d.worn.or(d.held) {
         app.characters
             .get(id)
             .and_then(|c| icons.skin(ui.ctx(), data, if c.skin > 0 { c.skin } else { c.class_type }, c.tex1, c.tex2, MARK as u32))
@@ -793,6 +793,8 @@ fn keep_mark(
             ir,
             if d.worn.is_some() {
                 "E"
+            } else if d.held.is_some() {
+                "I"
             } else if d.vault.is_some() {
                 "V"
             } else {
@@ -813,8 +815,12 @@ fn keep_words(app: &App, d: &lg_app::loot_road::Drop) -> Vec<String> {
         let who = app.characters.get(id).map_or("a character".to_string(), |c| format!("your {}", c.class_name));
         v.push(format!("Equipped afterwards by {who}"));
     }
+    if let Some(id) = d.held {
+        let who = app.characters.get(id).map_or("a character".to_string(), |c| format!("your {}", c.class_name));
+        v.push(format!("In the inventory of {who}"));
+    }
     if let Some(s) = &d.vault {
-        v.push(format!("Put in the {}vault: {}", if s.seasonal { "seasonal " } else { "" }, s.chest));
+        v.push(format!("In the {}vault: {}", if s.seasonal { "seasonal " } else { "" }, s.chest));
     }
     match d.forged {
         Some(m) if m > 0 => {
