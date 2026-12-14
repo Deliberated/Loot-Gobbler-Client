@@ -147,7 +147,7 @@ pub fn bubbles(
     let top = parts[order[0]].value;
     let radii: Vec<f32> = order.iter().map(|i| (parts[*i].value / top).sqrt() as f32).collect();
     // an oval as wide as the room is (a circle in a square room, at most three times as wide as high)
-    let at = pack(&radii, (rect.width() / h * 0.8).clamp(1.0, 3.0));
+    let at = pack(&radii, (rect.width() / h * 0.65).clamp(1.0, 3.0));
     // the pack scaled to fit, centred
     let (mut lo, mut hi) = (pos2(f32::MAX, f32::MAX), pos2(f32::MIN, f32::MIN));
     for (c, r) in at.iter().zip(&radii) {
