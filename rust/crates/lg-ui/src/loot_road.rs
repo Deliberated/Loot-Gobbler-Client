@@ -186,9 +186,12 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
         rows.push(b);
     }
     rows.extend(pending);
-    // the forge's row under the branches, when the forge made anything from these drops
-    let forge_rows = usize::from(!road.crafts.is_empty());
-    let height = LINE_Y + 28.0 + (rows.len() + forge_rows) as f32 * ROW_H + 24.0;
+    // each forge's result goes in a row of its own right under the lowest branch its drops came from
+    let row_of = |bi: usize| rows.iter().position(|b| std::ptr::eq(*b, &road.branches[bi]));
+    let anchors: Vec<usize> =
+        road.crafts.iter().map(|c| c.from.iter().filter_map(|&(bi, _)| row_of(bi)).max().unwrap_or(rows.len().saturating_sub(1))).collect();
+    let forge_after: std::collections::BTreeSet<usize> = anchors.iter().copied().collect();
+    let height = LINE_Y + 28.0 + (rows.len() + forge_after.len()) as f32 * ROW_H + 24.0;
     let (r, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let painter = ui.painter_at(r);
     let x = |run: usize| r.left() + NAMES_W + (run as f32 + 0.5) * step;
@@ -210,7 +213,8 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
     let index_of = |b: &Branch| road.branches.iter().position(|o| std::ptr::eq(o, b));
     let mut y_of_branch: Vec<Option<f32>> = vec![None; road.branches.len()];
     for (k, b) in rows.iter().enumerate() {
-        let y = line_y + 28.0 + k as f32 * ROW_H + ROW_H / 2.0 + 6.0;
+        let below = forge_after.range(..k).count();
+        let y = line_y + 28.0 + (k + below) as f32 * ROW_H + ROW_H / 2.0 + 6.0;
         ys.push(y);
         if let Some(i) = index_of(b) {
             y_of_branch[i] = Some(y);
@@ -290,7 +294,7 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
                 painter.image(t.id(), ir.shrink(1.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             }
             if kept {
-                badge(&painter, p, ir, keep_letter(d));
+                keep_mark(ui, &painter, p, app, icons, ir, d);
             }
             if stop {
                 // the flag on the loot that ended it
@@ -331,18 +335,27 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
         }
         crate::jtext::draw(&painter, pos2(ex, y), Align2::LEFT_CENTER, &words, &f, col);
     }
-    // the forge's row: what it made, with lines from the drops that went in
-    if !road.crafts.is_empty() {
-        let y = line_y + 28.0 + rows.len() as f32 * ROW_H + ROW_H / 2.0 + 6.0;
-        crate::jtext::draw(&painter, pos2(r.left() + NAMES_W - 16.0, y), Align2::RIGHT_CENTER, "Forged", &f, p.gold);
-        let mut taken: Vec<f32> = Vec::new();
+    // the forge's rows: what it made, under the drops that went in, with lines from them
+    for &after in &forge_after {
+        let y = ys[after] + ROW_H;
+        crate::jtext::draw(&painter, pos2(r.left() + NAMES_W - 16.0, y), Align2::RIGHT_CENTER, "Forged", &small, p.gold);
+    }
+    {
+        let mut taken: Vec<(usize, f32)> = Vec::new();
         for (k, c) in road.crafts.iter().enumerate() {
+            let after = anchors[k];
+            let y = ys[after] + ROW_H;
             // side by side when several come close
-            let mut cx = x(c.run) + ICON;
-            while taken.iter().any(|&t| (t - cx).abs() < ICON + 4.0) {
+            // right under its ingredients (the forge's time only when none is on the road)
+            let mut cx = c.from.iter().filter_map(|f| drop_at.get(f)).map(|dr| dr.center().x).fold(f32::NAN, f32::max);
+            if cx.is_nan() {
+                cx = x(c.run);
+            }
+            cx += ICON / 2.0;
+            while taken.iter().any(|&(a, t)| a == after && (t - cx).abs() < ICON + 4.0) {
                 cx += ICON + 4.0;
             }
-            taken.push(cx);
+            taken.push((after, cx));
             let ir = Rect::from_center_size(pos2(cx, y), vec2(ICON, ICON));
             for from in &c.from {
                 if let Some(dr) = drop_at.get(from) {
@@ -403,25 +416,57 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
     }
 }
 
-/// The letter of how a drop was kept: E equipped, F forged, V the vault.
-fn keep_letter(d: &lg_app::loot_road::Drop) -> &'static str {
-    if d.worn {
-        "E"
-    } else if d.forged.is_some_and(|m| m != 0) {
-        "F"
+/// How a drop was kept, in its corner: the character that equipped it, else the vault chest it went to, else F for
+/// the forge (whose line shows what it made).
+fn keep_mark(
+    ui: &Ui,
+    painter: &egui::Painter,
+    p: &Palette,
+    app: &App,
+    icons: &mut crate::icons::Icons,
+    ir: Rect,
+    d: &lg_app::loot_road::Drop,
+) {
+    const MARK: f32 = 18.0;
+    let data = app.world.data();
+    let tex = if let Some(id) = d.worn {
+        app.characters
+            .get(id)
+            .and_then(|c| icons.skin(ui.ctx(), data, if c.skin > 0 { c.skin } else { c.class_type }, c.tex1, c.tex2, MARK as u32))
+    } else if let Some(s) = &d.vault {
+        crate::inventory::chest_look(icons, ui.ctx(), data, &s.chest, s.seasonal, MARK as u32)
     } else {
-        "V"
-    }
+        None
+    };
+    let Some(t) = tex else {
+        badge(
+            painter,
+            p,
+            ir,
+            if d.worn.is_some() {
+                "E"
+            } else if d.vault.is_some() {
+                "V"
+            } else {
+                "F"
+            },
+        );
+        return;
+    };
+    let c = ir.right_bottom() + vec2(-2.0, -2.0);
+    painter.circle(c, MARK / 2.0 + 1.0, p.header, Stroke::new(1.5, p.gold));
+    painter.image(t.id(), Rect::from_center_size(c, vec2(MARK, MARK)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
 }
 
 /// Every way a drop was kept, for its tooltip.
 fn keep_words(app: &App, d: &lg_app::loot_road::Drop) -> Vec<String> {
     let mut v = Vec::new();
-    if d.worn {
-        v.push("Equipped afterwards".to_string());
+    if let Some(id) = d.worn {
+        let who = app.characters.get(id).map_or("a character".to_string(), |c| format!("your {}", c.class_name));
+        v.push(format!("Equipped afterwards by {who}"));
     }
-    if d.vault {
-        v.push("Put in the vault".to_string());
+    if let Some(s) = &d.vault {
+        v.push(format!("Put in the {}vault: {}", if s.seasonal { "seasonal " } else { "" }, s.chest));
     }
     match d.forged {
         Some(m) if m > 0 => {
@@ -479,7 +524,7 @@ fn legend(ui: &mut Ui, p: &Palette) {
             ui.painter().line_segment([pos2(r.left(), r.center().y), pos2(r.left() + 16.0, r.center().y)], Stroke::new(3.0, c));
             crate::jtext::draw(ui.painter(), pos2(r.left() + 22.0, r.center().y), Align2::LEFT_CENTER, t, &f, c);
         }
-        let t = "kept: E equipped, V in the vault, F forged (the forge's row shows what it made)";
+        let t = "kept: corner shows who equipped it or the vault chest it went to; F forged (lines lead to what it made)";
         let tw = ui.painter().layout_no_wrap(t.into(), f.clone(), p.ink_soft).size().x;
         let (r, _) = ui.allocate_exact_size(vec2(tw + 28.0, 20.0), Sense::hover());
         let b = Rect::from_center_size(pos2(r.left() + 8.0, r.center().y), vec2(14.0, 14.0));

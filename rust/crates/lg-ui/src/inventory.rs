@@ -5115,7 +5115,7 @@ fn showcase(
 
 /// A vault place's look by its chest (`section`) and side: the vault chest (seasonal: its green texture), the gift
 /// chest, the seasonal spoils, the material (forge) chest, the potion storage (the game's `containers.xml`).
-fn chest_look(
+pub(crate) fn chest_look(
     icons: &mut crate::icons::Icons,
     ctx: &egui::Context,
     data: &lg_gamedata::GameData,

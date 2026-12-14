@@ -33,10 +33,10 @@ pub struct Drop {
     pub item: i32,
     /// When it was recorded (ms).
     pub at: i64,
-    /// The character equipped it afterwards (or wears it now).
-    pub worn: bool,
-    /// It went into the vault afterwards.
-    pub vault: bool,
+    /// Who equipped it afterwards: the character itself (or it wears it now), else another of yours.
+    pub worn: Option<i32>,
+    /// Where in the vault it went afterwards.
+    pub vault: Option<Stored>,
     /// It went into the forge: what that made (-1: something crafted, which not known; 0: nothing, as when
     /// dismantled for essence).
     pub forged: Option<i32>,
@@ -47,8 +47,16 @@ pub struct Drop {
 impl Drop {
     /// Worth keeping: equipped, put in the vault, or forged into something.
     pub fn kept(&self) -> bool {
-        self.worn || self.vault || self.forged.is_some_and(|m| m != 0)
+        self.worn.is_some() || self.vault.is_some() || self.forged.is_some_and(|m| m != 0)
     }
+}
+
+/// A place in the vault: its chest (as the holdings name it, `holdings::VAULT_CHEST` when only a vault visit told)
+/// and whether it was the seasonal vault.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stored {
+    pub chest: String,
+    pub seasonal: bool,
 }
 
 /// One use of the forge on a road: what it made from the road's drops.
@@ -129,10 +137,10 @@ pub struct LootRoads {
     seen: Option<[i64; 8]>,
 }
 
-/// What went into the vault, from the holdings journal: item name -> when. A vault visit's "+n Item" (new copies
+/// What went into the vault, from the holdings journal: item name -> when, and where. A vault visit's "+n Item" (new copies
 /// there since the visit before), and a move from you into a vault chest.
-fn vaulted(journal: &[String], zone: &Zone) -> HashMap<String, Vec<i64>> {
-    let mut out: HashMap<String, Vec<i64>> = HashMap::new();
+fn vaulted(journal: &[String], zone: &Zone) -> HashMap<String, Vec<(i64, Stored)>> {
+    let mut out: HashMap<String, Vec<(i64, Stored)>> = HashMap::new();
     for line in journal {
         let Some((time, rest)) = line.split_once("  ") else { continue };
         let rest = rest.trim_start();
@@ -140,7 +148,9 @@ fn vaulted(journal: &[String], zone: &Zone) -> HashMap<String, Vec<i64>> {
             continue;
         }
         let Some(at) = zone.parse_local(time) else { continue };
-        let text = rest.split_once(' ').map_or("", |(_, t)| t).trim_start();
+        let (tag, text) = rest.split_once(' ').map_or((rest, ""), |(a, t)| (a, t.trim_start()));
+        let seasonal = tag.contains("seasonal");
+        let at_chest = |chest: &str| Stored { chest: chest.to_string(), seasonal };
         if let Some(m) = text.strip_prefix("move: ") {
             // "A, slot n (item a) <-> B, slot m (item b)": a goes to B, b to A
             let Some((a, b)) = m.split_once(" <-> ") else { continue };
@@ -151,9 +161,9 @@ fn vaulted(journal: &[String], zone: &Zone) -> HashMap<String, Vec<i64>> {
             };
             let (Some((wa, ia)), Some((wb, ib))) = (side(a), side(b)) else { continue };
             let into_vault = |from: &str, to: &str| from == "you" && to != "you" && !to.starts_with("Gift");
-            for (item, go) in [(ia, into_vault(&wa, &wb)), (ib, into_vault(&wb, &wa))] {
+            for (item, go, to) in [(ia, into_vault(&wa, &wb), &wb), (ib, into_vault(&wb, &wa), &wa)] {
                 if go && item != "empty" {
-                    out.entry(item).or_default().push(at);
+                    out.entry(item).or_default().push((at, at_chest(to)));
                 }
             }
         } else if text.starts_with("vault visit") {
@@ -162,7 +172,7 @@ fn vaulted(journal: &[String], zone: &Zone) -> HashMap<String, Vec<i64>> {
             for part in list.split(", ") {
                 let Some(p) = part.trim().strip_prefix('+') else { continue };
                 if let Some((_, name)) = p.split_once(' ') {
-                    out.entry(name.to_string()).or_default().push(at);
+                    out.entry(name.to_string()).or_default().push((at, at_chest(crate::holdings::VAULT_CHEST)));
                 }
             }
         }
@@ -335,9 +345,14 @@ pub fn roads(
         let alive = ch.is_some_and(|c| c.alive);
         let worn_now: HashSet<i32> = ch.and_then(|c| c.equipment.clone()).unwrap_or_default().into_iter().collect();
         let mine = equips.get(&char_id);
-        let worn = |item: i32, at: i64| {
-            worn_now.contains(&item)
-                || name(item).is_some_and(|n| mine.is_some_and(|m| m.iter().any(|(t, e)| *t >= at - EQUIP_SLACK_MS && e == n)))
+        // who equipped it: this character first, else the first other one of yours after the drop
+        let worn = |item: i32, at: i64| -> Option<i32> {
+            let n = name(item)?;
+            let after = |m: &Vec<(i64, String)>| m.iter().filter(|(t, e)| *t >= at - EQUIP_SLACK_MS && e == n).map(|(t, _)| *t).min();
+            if worn_now.contains(&item) || mine.is_some_and(|m| after(m).is_some()) {
+                return Some(char_id);
+            }
+            equips.iter().filter(|(id, _)| **id != char_id).filter_map(|(id, m)| after(m).map(|t| (t, *id))).min().map(|(_, id)| id)
         };
         let n = list.len();
         // the dungeons in the order first run
@@ -360,7 +375,8 @@ pub fn roads(
                 let (v, current) = list[i];
                 let end = if current { i64::MAX } else { v.start + v.duration_ms.max(0) + AFTER_MS };
                 for &(at, item) in drops.get(d).into_iter().flatten().filter(|(at, _)| *at >= v.start && *at <= end) {
-                    let vault = name(item).and_then(|n| vaulted.get(n)).is_some_and(|v| v.iter().any(|&t| t > at));
+                    let vault =
+                        name(item).and_then(|n| vaulted.get(n)).and_then(|v| v.iter().find(|(t, _)| *t > at)).map(|(_, s)| s.clone());
                     let forged = forged.get(&(item, at)).map(|&k| made(&forges[k]));
                     ds.push(Drop { run: i, item, at, worn: worn(item, at), vault, forged, new: got.insert(item) });
                 }
@@ -543,7 +559,7 @@ mod tests {
         let ot = &r.branches[0];
         assert_eq!(ot.drops.len(), 2);
         // armor equipped (the journal's time is before the drop: not counted), bow not
-        assert!(!ot.drops[0].worn);
+        assert!(ot.drops[0].worn.is_none());
         assert_eq!(ot.end, End::Got { item: 2, after: 2 });
         assert_eq!(r.branches[1].end, End::Once);
         assert_eq!(r.branches[2].parent, Some(1));
@@ -562,7 +578,7 @@ mod tests {
         // alive and these are its last runs: still farming
         let r = &roads(&visits, &chars, &col, &journal, &zone, &data())[0];
         assert_eq!(r.branches[0].end, End::Going);
-        assert!(r.branches[0].drops[0].worn);
+        assert_eq!(r.branches[0].drops[0].worn, Some(r.char_id));
         // dead: the worn armor is what it got, though the bow came later
         let mut chars = chars;
         chars.chars.get_mut(&7).expect("char").alive = false;
