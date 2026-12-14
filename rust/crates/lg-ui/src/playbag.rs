@@ -394,15 +394,20 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
     let mut groups: Vec<crate::treemap::Group> = lg_gamedata::items::CATEGORIES
         .iter()
         .zip(kind_colour)
-        // the last kind (equippable consumables, forge materials...) as Equippables
+        // the last kind (consumables worn in the ability slot...) as Equippables
         .map(|(n, colour)| {
             let name = if *n == "Other" { "Equippables".to_string() } else { n.to_string() };
             crate::treemap::Group { name, parts: Vec::new(), colour }
         })
         .collect();
+    // what of the last kind can't be worn (forge materials and the like) on its own, after the Equippables
+    groups.push(crate::treemap::Group { name: "Materials".to_string(), parts: Vec::new(), colour: fixed::MUTED });
     for (id, n) in &loot.items {
         let it = data.items.item(*id);
-        let k = it.map_or(4, |i| lg_gamedata::items::category(i.slot_type).clamp(0, 4) as usize);
+        let k = it.map_or(5, |i| match lg_gamedata::items::category(i.slot_type).clamp(0, 4) as usize {
+            4 if !i.labels.contains("EQUIPMENT") => 5,
+            k => k,
+        });
         groups[k].parts.push(crate::treemap::Part {
             name: it.map_or(format!("Item {id}"), |i| i.name.clone()),
             value: *n as f64,

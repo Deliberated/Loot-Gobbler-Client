@@ -10,7 +10,7 @@ use egui::{Align2, Color32, Rect, Sense, TextureHandle, Ui, pos2, vec2};
 /// The gap between boxes, and a group's frame around its parts (its name above them).
 const GAP: f32 = 4.0;
 const HEAD: f32 = 22.0;
-const ICON: f32 = 32.0;
+const ICON: f32 = 96.0;
 
 /// A part of a group: its name, size, icon.
 pub struct Part {
@@ -22,7 +22,7 @@ pub struct Part {
 }
 
 /// The least share of the treemap a group takes, so a small one still shows its parts.
-const MIN_SHARE: f64 = 0.1;
+const MIN_SHARE: f64 = 0.05;
 /// A cluster's name above its parts.
 const CLUSTER_HEAD: f32 = 17.0;
 
@@ -106,7 +106,7 @@ pub fn treemap(ui: &mut Ui, p: &Palette, id: &str, groups: &[Group], h: f32, tel
     }
     let painter = ui.painter_at(rect.expand(2.0));
     let head = widgets::small();
-    // a small group given room enough to show its parts: at least a tenth of the whole (the rest as big as they are)
+    // a small group given room enough to show its parts: at least a twentieth of the whole (the rest as big as they are)
     let all: f64 = order.iter().map(|g| g.total()).sum();
     let boxes = squarify(&order.iter().map(|g| g.total().max(all * MIN_SHARE)).collect::<Vec<_>>(), rect);
     for (gi, (g, b)) in order.iter().zip(boxes).enumerate() {
@@ -191,9 +191,11 @@ pub fn treemap(ui: &mut Ui, p: &Palette, id: &str, groups: &[Group], h: f32, tel
                     egui::Stroke::new(1.0, colour.gamma_multiply(0.55)),
                     egui::StrokeKind::Inside,
                 );
-                // the icon as big as the cell lets it, in whole steps of the sprites' 8 pixels (they stay crisp)
+                // the icon grows with its cell (about two thirds of a big one, all of a small one),
+                // in whole steps of the sprites' 8 pixels so they stay crisp
                 let side = c.width().min(c.height()) - 4.0;
-                let size = [ICON, 24.0, 16.0, 8.0].into_iter().find(|s| *s <= side);
+                let room = if side >= 48.0 { side * 0.65 } else { side };
+                let size = Some(((room / 8.0).floor() * 8.0).min(ICON)).filter(|s| *s >= 8.0);
                 if let (Some(t), Some(size)) = (&part.icon, size) {
                     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
                     painter.image(t.id(), Rect::from_center_size(c.center(), vec2(size, size)), uv, Color32::WHITE);
