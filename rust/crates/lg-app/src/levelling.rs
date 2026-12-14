@@ -152,6 +152,9 @@ pub struct Levelling {
     /// How long each character was played as the Gobbler watched it (saved as "P" lines), and when it was last seen.
     played: HashMap<i32, i64>,
     last_at: HashMap<i32, i64>,
+    /// The highest base each character's stats were marked at: a base never falls, so a reading below it (a
+    /// live reading off while gear changes) and its way back up are no pots.
+    best: HashMap<(i32, usize), i32>,
 }
 
 /// Readings further apart than this are not counted as play between them (the app or the game was closed).
@@ -163,7 +166,23 @@ const TRADE_MS: i64 = 15_000;
 impl Levelling {
     pub fn load(dir: &std::path::Path) -> Levelling {
         let text = std::fs::read_to_string(dir.join(FILE)).unwrap_or_default();
-        let marks: Vec<Mark> = text.lines().filter_map(Mark::parse).collect();
+        let read: Vec<Mark> = text.lines().filter_map(Mark::parse).collect();
+        let n = read.len();
+        // a stat marked rising to no more than it had been: no pot (dropped, the file rewritten without it)
+        let mut best: HashMap<(i32, usize), i32> = HashMap::new();
+        let marks: Vec<Mark> = read
+            .into_iter()
+            .filter(|m| match m.kind {
+                Kind::Stat(s, _, to, _) => {
+                    let b = best.entry((m.char_id, s)).or_insert(i32::MIN);
+                    let new = to > *b;
+                    *b = (*b).max(to);
+                    new
+                }
+                _ => true,
+            })
+            .collect();
+        let dirty = marks.len() != n;
         let mut played: HashMap<i32, i64> = HashMap::new();
         for m in &marks {
             let e = played.entry(m.char_id).or_insert(0);
@@ -179,7 +198,7 @@ impl Levelling {
                 *e = (*e).max(ms);
             }
         }
-        Levelling { marks, played, ..Default::default() }
+        Levelling { marks, played, best, dirty, ..Default::default() }
     }
 
     /// How long a character was played as the Gobbler watched it.
@@ -217,7 +236,12 @@ impl Levelling {
         if first {
             crate::applog::line("levelling", &format!("watching character {char_id}: level {level}, base stats {base:?}"));
         }
-        if let Some((was, before)) = self.last.insert(char_id, (level, base)) {
+        let prev = self.last.get(&char_id).copied();
+        // kept at the highest each stat was read at: a dip (gear changing) is no fall, its way back no rise
+        let kept: [i32; 8] = std::array::from_fn(|s| prev.map_or(base[s], |(_, b)| b[s].max(base[s])));
+        self.last.insert(char_id, (level, kept));
+        if let Some((was, before)) = prev {
+            let before: [i32; 8] = std::array::from_fn(|s| before[s].max(self.best.get(&(char_id, s)).copied().unwrap_or(i32::MIN)));
             if level > was {
                 crate::applog::line("levelling", &format!("character {char_id}: level {was} -> {level}"));
                 self.marks.push(Mark {
@@ -238,6 +262,7 @@ impl Levelling {
                     let greater = mine.iter().filter(|u| u.2).count() as i32;
                     let units = (mine.len() as i32 + greater) * per_pot(s);
                     let to = b + units.min(n - b);
+                    self.best.insert((char_id, s), to.max(n));
                     crate::applog::line("levelling", &format!("character {char_id}: {} {b} -> {to} (pots, with the level-up)", STATS[s]));
                     self.used.retain(|u| u.1 != s);
                     self.marks.push(Mark {
@@ -252,6 +277,7 @@ impl Levelling {
             } else if level == was {
                 for (s, (&b, &n)) in before.iter().zip(base.iter()).enumerate() {
                     if n > b {
+                        self.best.insert((char_id, s), n);
                         crate::applog::line("levelling", &format!("character {char_id}: {} {b} -> {n} at {fame} fame", STATS[s]));
                         let greater = self.used.iter().filter(|u| u.1 == s && u.2).count() as i32;
                         // marked where the first of its pots was drunk, when the rise shows up later
@@ -371,6 +397,27 @@ mod tests {
         assert_eq!(Mark::parse("1,2,3,S,9,1,2"), None);
         // a line from before the greater pots' count
         assert_eq!(Mark::parse("1,2,3,S,2,1,2").map(|m| m.kind), Some(Kind::Stat(2, 1, 2, 0)));
+    }
+
+    #[test]
+    fn a_dip_and_its_way_back_are_no_pots() {
+        let mut l = Levelling::default();
+        let mut b = [700, 300, 60, 60, 60, 60, 60, 60];
+        l.seen(1, 20, b, 3000, "", 0);
+        // gear changing: wisdom read low, then back
+        b[7] = 41;
+        l.seen(1, 20, b, 3000, "", 5);
+        b[7] = 60;
+        l.seen(1, 20, b, 3001, "", 10);
+        assert!(l.marks.is_empty());
+        // and in a file from before: dropped on reading it
+        let dir = std::env::temp_dir().join(format!("lg-levelling-dip-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(FILE), "1,7,10,S,7,59,60,0\n2,7,20,S,7,41,60,0\n3,7,30,S,7,57,60,0\n").unwrap();
+        let l = Levelling::load(&dir);
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(l.marks.len(), 1);
+        assert!(l.dirty);
     }
 
     #[test]
