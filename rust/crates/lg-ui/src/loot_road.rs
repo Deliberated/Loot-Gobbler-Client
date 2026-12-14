@@ -22,9 +22,9 @@ const CHIPS: usize = 12;
 /// The dungeon names' column.
 const NAMES_W: f32 = 230.0;
 /// Room right of the last run for the branches' end words.
-const END_W: f32 = 300.0;
-/// The least width of one run (more runs than fit: the road scrolls sideways).
-const MIN_STEP: f32 = 5.0;
+const END_W: f32 = 380.0;
+/// Runs narrower than this get no circles of their own (only the branch's first and last do).
+const MIN_STEP: f32 = 7.0;
 const ROW_H: f32 = 40.0;
 /// Where the character's line runs, from the top.
 const LINE_Y: f32 = 18.0;
@@ -87,11 +87,9 @@ pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::
     ui.add_space(10.0);
     let n = road.runs.max(1);
     let room = ui.available_width();
-    let step = ((room - NAMES_W - END_W) / n as f32).max(MIN_STEP);
-    let width = NAMES_W + step * n as f32 + END_W;
-    egui::ScrollArea::horizontal().id_salt(("loot-road", road.char_id)).show(ui, |ui| {
-        draw(ui, p, app, icons, road, singles, step, width.max(room));
-    });
+    // every run in the window's width, however many
+    let step = ((room - NAMES_W - END_W) / n as f32).max(0.1);
+    draw(ui, p, app, icons, road, singles, step, room);
     ui.add_space(6.0);
     legend(ui, p);
 }
@@ -377,8 +375,10 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
         crate::jtext::draw(&painter, pos2(left, y + 1.0), Align2::RIGHT_CENTER, &format!("×{}", b.runs.len()), &small, p.ink_muted);
         // the branch through its runs
         painter.line_segment([pos2(x0, y), pos2(x1, y)], Stroke::new(if b.runs.len() > 1 { 4.0 } else { 2.0 }, col));
-        for &run in &b.runs {
-            painter.circle(pos2(x(run), y), 3.5, p.header, Stroke::new(2.0, col));
+        for (j, &run) in b.runs.iter().enumerate() {
+            if step >= MIN_STEP || j == 0 || j + 1 == b.runs.len() {
+                painter.circle(pos2(x(run), y), 3.5, p.header, Stroke::new(2.0, col));
+            }
         }
         widgets::tip(ui, Rect::from_min_max(pos2(x0 - 4.0, y - 6.0), pos2(x1 + 4.0, y + 6.0)), ("branch", k), &branch_tip(app, b));
         // the drops above their runs; those that would overlap in one stack (opened by hovering it)
