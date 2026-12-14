@@ -461,7 +461,8 @@ impl<'a> Sources<'a> {
             }
             c.others = others;
         }
-        crafts.retain(|c| c.made != 0);
+        // only what it surely made: not dismantled, not one of several recipes' results
+        crafts.retain(|c| c.made > 0);
         crafts.sort_by_key(|c| c.at);
         Road {
             char_id,
