@@ -18,10 +18,10 @@ pub const STATS: [&str; 8] = ["Life", "Mana", "Attack", "Defense", "Speed", "Dex
 pub enum Kind {
     /// The character reached this level.
     Level(i32),
-    /// A base stat rose: which (an index into [`STATS`]), from, to.
-    Stat(usize, i32, i32),
-    /// Pots of a stat got in a trade: which, how many.
-    Traded(usize, i32),
+    /// A base stat rose: which (an index into [`STATS`]), from, to, and how many greater pots it took.
+    Stat(usize, i32, i32, i32),
+    /// Pots of a stat got in a trade: which, how many, how many of them greater.
+    Traded(usize, i32, i32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,8 +38,8 @@ impl Mark {
         let (at, ch, fame) = (self.at, self.char_id, self.fame);
         match self.kind {
             Kind::Level(l) => format!("{at},{ch},{fame},L,{l}"),
-            Kind::Stat(s, from, to) => format!("{at},{ch},{fame},S,{s},{from},{to}"),
-            Kind::Traded(s, n) => format!("{at},{ch},{fame},T,{s},{n}"),
+            Kind::Stat(s, from, to, g) => format!("{at},{ch},{fame},S,{s},{from},{to},{g}"),
+            Kind::Traded(s, n, g) => format!("{at},{ch},{fame},T,{s},{n},{g}"),
         }
     }
 
@@ -50,29 +50,34 @@ impl Mark {
         let stat = |k: usize| f.get(k).and_then(|s| s.parse::<usize>().ok()).filter(|s| *s < STATS.len());
         let kind = match *f.get(3)? {
             "L" => Kind::Level(int(4)?),
-            "S" => Kind::Stat(stat(4)?, int(5)?, int(6)?),
-            "T" => Kind::Traded(stat(4)?, int(5)?),
+            // the greater pots' count came later: none in older lines
+            "S" => Kind::Stat(stat(4)?, int(5)?, int(6)?, int(7).unwrap_or(0)),
+            "T" => Kind::Traded(stat(4)?, int(5)?, int(6).unwrap_or(0)),
             _ => return None,
         };
         Some(Mark { at, char_id, fame, kind })
     }
 }
 
-/// The stat a stat pot raises (an index into [`STATS`]), greater ones and soulbound ones too.
-pub fn pot_stat(data: &GameData, item: i32) -> Option<usize> {
+/// The stat a stat pot raises (an index into [`STATS`]) and whether it is a greater one; soulbound ones too.
+pub fn pot(data: &GameData, item: i32) -> Option<(usize, bool)> {
     let i = data.items.item(item)?;
     if !i.labels.contains("STATPOTION") {
         return None;
     }
     let name = i.name.trim_end_matches(" (SB)");
-    STATS.iter().position(|s| name.ends_with(&format!("Potion of {s}")))
+    let s = STATS.iter().position(|s| name.ends_with(&format!("Potion of {s}")))?;
+    Some((s, name.starts_with("Greater ")))
 }
 
-/// The plain pot of a stat, for its picture.
-pub fn pot_item(data: &GameData, stat: usize) -> Option<i32> {
-    let name = format!("Potion of {}", STATS.get(stat)?);
+/// The pot of a stat (plain or greater), for its picture.
+pub fn pot_item(data: &GameData, stat: usize, greater: bool) -> Option<i32> {
+    let name = format!("{}Potion of {}", if greater { "Greater " } else { "" }, STATS.get(stat)?);
     data.items.items.values().filter(|i| i.name == name).map(|i| i.id).min()
 }
+
+/// A pot used counts for a stat's rise this long after.
+const USED_MS: i64 = 15_000;
 
 #[derive(Debug, Default)]
 pub struct Levelling {
@@ -80,6 +85,8 @@ pub struct Levelling {
     pub dirty: bool,
     /// The last reading of each character this run: its level and base stats.
     last: HashMap<i32, (i32, [i32; 8])>,
+    /// The stat pots used lately, until a rise takes them: when, which stat, greater.
+    used: Vec<(i64, usize, bool)>,
 }
 
 impl Levelling {
@@ -88,22 +95,30 @@ impl Levelling {
         Levelling { marks, ..Default::default() }
     }
 
+    /// An item used (yours): a stat pot is remembered, for the rise it brings to tell a greater one.
+    pub fn used(&mut self, data: &GameData, item: i32, now: i64) {
+        if let Some((s, greater)) = pot(data, item) {
+            self.used.push((now, s, greater));
+        }
+    }
+
     /// A reading of the character played: its level, base stats and fame.
     pub fn seen(&mut self, char_id: i32, level: i32, base: [i32; 8], fame: i64, now: i64) {
+        self.used.retain(|(at, _, _)| now - at <= USED_MS);
         if level <= 0 {
             return;
         }
         if let Some((was, before)) = self.last.insert(char_id, (level, base)) {
-            let mut put = |kind| {
-                self.marks.push(Mark { at: now, char_id, fame, kind });
-                self.dirty = true;
-            };
             if level > was {
-                put(Kind::Level(level));
+                self.marks.push(Mark { at: now, char_id, fame, kind: Kind::Level(level) });
+                self.dirty = true;
             } else if level == was {
                 for (s, (&b, &n)) in before.iter().zip(base.iter()).enumerate() {
                     if n > b {
-                        put(Kind::Stat(s, b, n));
+                        let greater = self.used.iter().filter(|u| u.1 == s && u.2).count() as i32;
+                        self.used.retain(|u| u.1 != s);
+                        self.marks.push(Mark { at: now, char_id, fame, kind: Kind::Stat(s, b, n, greater) });
+                        self.dirty = true;
                     }
                 }
             }
@@ -112,14 +127,15 @@ impl Levelling {
 
     /// A trade went through: the items got in it.
     pub fn traded(&mut self, data: &GameData, char_id: i32, got: &[i32], fame: i64, now: i64) {
-        let mut n = [0; 8];
+        let mut n = [(0, 0); 8];
         for &i in got {
-            if let Some(s) = pot_stat(data, i) {
-                n[s] += 1;
+            if let Some((s, greater)) = pot(data, i) {
+                n[s].0 += 1;
+                n[s].1 += i32::from(greater);
             }
         }
-        for (s, &k) in n.iter().enumerate().filter(|(_, k)| **k > 0) {
-            self.marks.push(Mark { at: now, char_id, fame, kind: Kind::Traded(s, k) });
+        for (s, &(k, g)) in n.iter().enumerate().filter(|(_, k)| k.0 > 0) {
+            self.marks.push(Mark { at: now, char_id, fame, kind: Kind::Traded(s, k, g) });
             self.dirty = true;
         }
     }
@@ -140,11 +156,13 @@ mod tests {
 
     #[test]
     fn lines_read_back() {
-        for kind in [Kind::Level(20), Kind::Stat(2, 50, 51), Kind::Traded(7, 3)] {
+        for kind in [Kind::Level(20), Kind::Stat(2, 50, 52, 1), Kind::Traded(7, 3, 1)] {
             let m = Mark { at: 1_700_000_000_000, char_id: 42, fame: 1234, kind };
             assert_eq!(Mark::parse(&m.line()), Some(m));
         }
         assert_eq!(Mark::parse("1,2,3,S,9,1,2"), None);
+        // a line from before the greater pots' count
+        assert_eq!(Mark::parse("1,2,3,S,2,1,2").map(|m| m.kind), Some(Kind::Stat(2, 1, 2, 0)));
     }
 
     #[test]
@@ -161,7 +179,13 @@ mod tests {
         b[0] += 5;
         l.seen(1, 20, b, 15, 10);
         let kinds: Vec<Kind> = l.of(1).map(|m| m.kind).collect();
-        assert_eq!(kinds, vec![Kind::Level(20), Kind::Stat(0, 130, 135), Kind::Stat(2, 22, 23)]);
+        assert_eq!(kinds, vec![Kind::Level(20), Kind::Stat(0, 130, 135, 0), Kind::Stat(2, 22, 23, 0)]);
         assert!(l.of(1).all(|m| m.fame >= 12));
+        // a greater pot of attack used just before its rise (the stat as remembered, the game data not needed)
+        l.used.push((12, 2, true));
+        b[2] += 2;
+        l.seen(1, 20, b, 16, 15);
+        assert_eq!(l.of(1).last().map(|m| m.kind), Some(Kind::Stat(2, 23, 25, 1)));
+        assert!(l.used.is_empty());
     }
 }

@@ -506,6 +506,7 @@ impl App {
                 self.loot_events.item_used(&r, &mut self.upe, &c, me.as_ref(), u);
                 // ItemCooldowns' listener, registered after the capture's
                 self.cooldowns.used(u.slot_object.object_type, now);
+                self.levelling.used(self.world.data(), u.slot_object.object_type, now);
                 let side = [(u.slot_object.object_id, u.slot_object.slot_id, u.slot_object.object_type)];
                 self.note_other_object(&time, now, "used", &side);
             }

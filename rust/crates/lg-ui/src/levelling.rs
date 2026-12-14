@@ -92,7 +92,7 @@ fn stats_row(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icon
         painter.rect_filled(cr, 10.0, if maxed { p.gold.gamma_multiply(0.18) } else { p.header });
         painter.rect_stroke(cr, 10.0, Stroke::new(1.0, if maxed { p.gold } else { p.line }), egui::StrokeKind::Inside);
         let ir = Rect::from_center_size(pos2(cr.left() + 8.0 + ICON / 2.0, cr.center().y), vec2(ICON, ICON));
-        if let Some(t) = lg_app::levelling::pot_item(data, s).and_then(|id| icons.object(ui.ctx(), data, id, ICON as u32)) {
+        if let Some(t) = lg_app::levelling::pot_item(data, s, false).and_then(|id| icons.object(ui.ctx(), data, id, ICON as u32)) {
             painter.image(t.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         }
         let x = ir.right() + 8.0;
@@ -131,12 +131,6 @@ fn road(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c:
     painter.circle_filled(pos2(left, line_y), 5.0, p.gold);
     painter.circle_stroke(pos2(right, line_y), 6.0, Stroke::new(2.0, p.gold));
     crate::jtext::draw(painter, pos2(right + 14.0, line_y), Align2::LEFT_CENTER, &format!("{} fame", thousands(c.fame)), &f, p.gold);
-    for k in 0..=4 {
-        let fame = end * k / 4;
-        let x = x_of(fame);
-        painter.line_segment([pos2(x, line_y + 4.0), pos2(x, line_y + 9.0)], Stroke::new(1.0, p.line));
-        crate::jtext::draw(painter, pos2(x, line_y + 12.0), Align2::CENTER_TOP, &thousands(fame), &small, p.ink_muted);
-    }
     if marks.is_empty() {
         crate::jtext::draw(
             painter,
@@ -152,7 +146,7 @@ fn road(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c:
     if let Some(m) = marks.iter().find(|m| matches!(m.kind, Kind::Level(l) if l >= 20)) {
         let x = x_of(m.fame);
         painter.line_segment([pos2(x, line_y - 14.0), pos2(x, line_y + 14.0)], Stroke::new(3.0, p.gold));
-        let lr = Rect::from_center_size(pos2(x, line_y + 44.0), vec2(74.0, 22.0));
+        let lr = Rect::from_center_size(pos2(x, line_y + 30.0), vec2(74.0, 22.0));
         painter.rect_filled(lr, 11.0, p.gold);
         crate::jtext::draw(painter, lr.center(), Align2::CENTER_CENTER, "Level 20", &small, p.on_accent);
         widgets::quick_tip(
@@ -177,7 +171,7 @@ fn road(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c:
         // stats maxed before the first pot recorded count as maxed already
         for (s, done) in maxed.iter_mut().enumerate() {
             let first = marks.iter().find_map(|m| match m.kind {
-                Kind::Stat(st, from, _) if st == s => Some(from),
+                Kind::Stat(st, from, ..) if st == s => Some(from),
                 _ => None,
             });
             *done = first.is_some_and(|f| f >= mx[s])
@@ -187,7 +181,7 @@ fn road(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c:
     const SHOWN: usize = 4;
     for (k, (x, pile)) in piles.iter().enumerate() {
         for (j, m) in pile.iter().enumerate() {
-            let Kind::Stat(s, from, to) = m.kind else { continue };
+            let Kind::Stat(s, from, to, greater) = m.kind else { continue };
             let maxing = max.is_some_and(|mx| to >= mx[s] && from < mx[s]);
             let eight = maxing && !maxed[s] && {
                 maxed[s] = true;
@@ -201,7 +195,8 @@ fn road(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c:
             if maxing {
                 widgets::golden_mist(painter, ir.center(), ICON * 0.6);
             }
-            if let Some(t) = lg_app::levelling::pot_item(data, s).and_then(|id| icons.object(ui.ctx(), data, id, ICON as u32)) {
+            if let Some(t) = lg_app::levelling::pot_item(data, s, greater > 0).and_then(|id| icons.object(ui.ctx(), data, id, ICON as u32))
+            {
                 painter.image(t.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             }
             if eight {
@@ -214,8 +209,15 @@ fn road(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c:
                 ));
                 crate::jtext::draw(painter, pos2(fx + 10.0, ir.top() - 6.0), Align2::LEFT_CENTER, "8/8", &small, p.gold);
             }
-            let pots = ((to - from) + per_pot(s) - 1) / per_pot(s);
-            let what = if pots > 1 { format!("{pots} pots of {}", STATS[s]) } else { format!("Potion of {}", STATS[s]) };
+            // a greater pot gives twice a pot's
+            let plain = ((to - from - greater * 2 * per_pot(s)).max(0) + per_pot(s) - 1) / per_pot(s);
+            let what = match (plain, greater) {
+                (0, 1) => format!("Greater Potion of {}", STATS[s]),
+                (1, 0) => format!("Potion of {}", STATS[s]),
+                (n, 0) => format!("{n} pots of {}", STATS[s]),
+                (0, g) => format!("{g} greater pots of {}", STATS[s]),
+                (n, g) => format!("{} pots of {} ({g} greater)", n + g, STATS[s]),
+            };
             let tail = if eight {
                 ", and 8/8"
             } else if maxing {
@@ -242,19 +244,20 @@ fn road(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c:
     // each in the first of three rows with room for it (its picture and count)
     let mut ends = [f32::NEG_INFINITY; 3];
     for (k, m) in marks.iter().enumerate() {
-        let Kind::Traded(s, n) = m.kind else { continue };
+        let Kind::Traded(s, n, greater) = m.kind else { continue };
         let x = x_of(m.fame);
-        let label = format!("×{n}");
+        // all greater: the greater pot's picture; some: said beside it
+        let label = if greater > 0 && greater < n { format!("×{n} ({greater} greater)") } else { format!("×{n}") };
         let lw = painter.layout_no_wrap(label.clone(), small.clone(), p.ink_soft).size().x;
         let row = ends
             .iter()
             .position(|e| x - ICON / 2.0 > *e + 4.0)
             .unwrap_or_else(|| ends.iter().enumerate().min_by(|a, b| a.1.total_cmp(b.1)).map_or(0, |(i, _)| i));
         ends[row] = x + ICON / 2.0 + 3.0 + lw;
-        let cy = line_y + 76.0 + row as f32 * (ICON + 4.0);
+        let cy = line_y + 66.0 + row as f32 * (ICON + 4.0);
         let ir = Rect::from_center_size(pos2(x, cy), vec2(ICON, ICON));
         painter.line_segment([pos2(x, line_y + 3.0), pos2(x, ir.top())], Stroke::new(1.0, p.ink_muted));
-        if let Some(t) = lg_app::levelling::pot_item(data, s).and_then(|id| icons.object(ui.ctx(), data, id, ICON as u32)) {
+        if let Some(t) = lg_app::levelling::pot_item(data, s, greater == n).and_then(|id| icons.object(ui.ctx(), data, id, ICON as u32)) {
             painter.image(t.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         }
         crate::jtext::draw(painter, pos2(ir.right() + 3.0, cy), Align2::LEFT_CENTER, &label, &small, p.ink_soft);
@@ -263,7 +266,8 @@ fn road(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c:
             ir,
             ("levelling-trade", k),
             &format!(
-                "Got {n} {} of {} in a trade\nat {} fame, {}",
+                "Got {n} {}{} of {} in a trade\nat {} fame, {}",
+                if greater == n { "greater " } else { "" },
                 if n == 1 { "pot" } else { "pots" },
                 STATS[s],
                 thousands(m.fame),
