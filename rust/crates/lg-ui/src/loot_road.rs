@@ -67,7 +67,9 @@ pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::
         return;
     }
     let scope = Scope::of(app, props);
-    let mine: Vec<&Road> = roads.iter().filter(|r| scope.chars.as_ref().is_none_or(|c| c.contains(&r.char_id))).collect();
+    // the characters by how many dungeons they ran, the most first (the latest played first among equals)
+    let mut mine: Vec<&Road> = roads.iter().filter(|r| scope.chars.as_ref().is_none_or(|c| c.contains(&r.char_id))).collect();
+    mine.sort_by_key(|r| std::cmp::Reverse(r.runs));
     // every character together unless one is picked (and still among those the focus lets in)
     let chosen = props.get(CHAR_KEY).and_then(|v| v.parse::<i32>().ok()).and_then(|id| mine.iter().copied().find(|r| r.char_id == id));
     let merged;
@@ -206,7 +208,7 @@ fn pickers(
                 crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(CHAR_KEY.into(), ALL.into()));
             }
         }
-        // the ones played last, and the one shown even if older
+        // the ones that ran the most, and the one shown even if not among them
         let shown: Vec<&Road> =
             roads.iter().enumerate().filter(|(i, r)| all || *i < CHIPS || Some(r.char_id) == on).map(|(_, r)| *r).collect();
         let more = roads.len() - shown.len();
