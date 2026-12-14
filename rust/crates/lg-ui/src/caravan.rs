@@ -61,6 +61,8 @@ pub static HOLO_SEASON: std::sync::atomic::AtomicUsize = std::sync::atomic::Atom
 pub static SWAP_PREVIEW: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
 /// The season on the road (0 this one, 1 the one before, ...), once a change of season is over (for the tour).
 pub static ERA_ON_ROAD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// The hologram open with the seasons in it (for the tour).
+pub static HOLO_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 #[path = "caravan_holo.rs"]
 mod holo;
 /// How a balloon is tied to its wagon (each player picks: 0 two ropes, 1 one thick rope to a ring, 2 two chains,
@@ -2371,6 +2373,10 @@ impl CaravanView {
                     if holo.as_ref().is_some_and(|h| h.closed(holo_now)) {
                         holo = None;
                     }
+                    HOLO_READY.store(
+                        !era_list.is_empty() && holo.as_ref().is_some_and(|h| h.ready(holo_now)),
+                        std::sync::atomic::Ordering::Relaxed,
+                    );
                     // the first look: where your wagon and balloon are, as an offset putting them in the middle
                     if focus_wait {
                         let mine = hits

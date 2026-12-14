@@ -940,6 +940,8 @@ pub enum Wait {
     FocusPeriod,
     /// A past season's caravan has come down onto the road (the lightning over).
     PastSeason,
+    /// The satellite's hologram is open, the seasons in it (the beam and the desk there).
+    SeasonsOpen,
 }
 
 impl Wait {
@@ -948,6 +950,7 @@ impl Wait {
         match self {
             Wait::FocusPeriod => props.get(crate::focus::KEY).map(str::to_string),
             Wait::PastSeason => Some(crate::caravan::ERA_ON_ROAD.load(std::sync::atomic::Ordering::Relaxed).to_string()),
+            Wait::SeasonsOpen => Some(crate::caravan::HOLO_READY.load(std::sync::atomic::Ordering::Relaxed).to_string()),
         }
     }
 
@@ -956,6 +959,7 @@ impl Wait {
         match self {
             Wait::FocusPeriod => state.as_deref().is_some_and(|v| v.starts_with("period:")),
             Wait::PastSeason => state.as_deref().is_some_and(|v| v != "0"),
+            Wait::SeasonsOpen => state.as_deref() == Some("true"),
         }
     }
 }
@@ -1395,7 +1399,8 @@ Click the satellite.",
                 Some("Guild:Loot Caravan"),
                 vec!["caravan.satellite"],
                 vec!["caravan.satellite"],
-            ),
+            )
+            .waits(Wait::SeasonsOpen),
             step(
                 "Choose a season",
                 "The hologram shows one season's caravan at a time, the latest at the left, older ones to the right.

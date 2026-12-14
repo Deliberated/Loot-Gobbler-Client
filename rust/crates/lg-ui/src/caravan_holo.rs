@@ -55,6 +55,11 @@ impl Holo {
         self.closing.is_none()
     }
 
+    /// Whether it is all there: open (the beam, the desk, the hologram unfolded) and not closing.
+    pub(super) fn ready(&self, now: f64) -> bool {
+        self.closing.is_none() && self.at(now) >= OPEN
+    }
+
     /// The season clicked to bring down (once).
     pub(super) fn take_brought(&mut self) -> Option<usize> {
         self.brought.take()
