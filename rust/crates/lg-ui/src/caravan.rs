@@ -44,6 +44,13 @@ pub static PILE_ROWS: std::sync::atomic::AtomicUsize = std::sync::atomic::Atomic
 pub static SHOW_SATELLITE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 /// How high above the road the satellite is (in the scene's units, zoomed with it).
 const SATELLITE_HEIGHT: f32 = 1500.0;
+/// Mockup: a click on the satellite brings it down and opens the past seasons' hologram (see `caravan_holo.rs`).
+pub static HOLO_MOCKUP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Pictures: the hologram open, held this far along its opening (ms; none: `u32::MAX`), on this past season.
+pub static HOLO_PREVIEW: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+pub static HOLO_SEASON: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[path = "caravan_holo.rs"]
+mod holo;
 /// How a balloon is tied to its wagon (each player picks: 0 two ropes, 1 one thick rope to a ring, 2 two chains,
 /// 3 two slack ropes, 4 a rope ladder). Pictures: every balloon in this style (none: as picked).
 pub static TETHER_STYLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
@@ -127,9 +134,15 @@ fn satellite(p: &egui::Painter, c: Pos2, u: f32, phase: f64) {
     // the antenna and the dish
     p.rect_filled(r(-0.4, -10.0, 0.8, 5.0), 0.0, rgb(0x8A8578));
     let dish = c + vec2(0.0, -10.0 * u);
-    p.circle_filled(dish, 3.6 * u, INK);
-    p.circle_filled(dish, 3.0 * u, rgb(0xE6E2D8));
-    p.rect_filled(Rect::from_min_size(dish - vec2(4.0 * u, 0.0), vec2(8.0 * u, 4.0 * u)), 0.0, SKY);
+    for (r, col) in [(3.6 * u, INK), (3.0 * u, rgb(0xE6E2D8))] {
+        let half: Vec<Pos2> = (0..=16)
+            .map(|k| {
+                let a = std::f32::consts::PI * k as f32 / 16.0;
+                pos2(dish.x - r * a.cos(), dish.y - r * a.sin())
+            })
+            .collect();
+        p.add(egui::Shape::convex_polygon(half, col, Stroke::NONE));
+    }
     p.rect_filled(Rect::from_min_size(dish - vec2(0.6 * u, 0.6 * u), vec2(1.2 * u, 1.2 * u)), 0.0, rgb(0x8A8578));
 }
 /// A wagon's columns of items once its driver rides the balloon.
@@ -375,6 +388,8 @@ pub struct CaravanView {
     custom_open: bool,
     custom_seen: bool,
     custom: [usize; 7],
+    /// Mockup: the satellite's hologram of the past seasons, open.
+    holo: Option<holo::Holo>,
 }
 
 /// Mockups: the wheels in a style (0 four spokes, 1 six spokes, 2 a solid plank disc, 3 an iron rim with eight spokes)
@@ -588,6 +603,8 @@ struct Hits {
     /// The balloons' envelopes, by whose they are.
     balloons: Vec<(Rect, i64)>,
     items: Vec<(Rect, i32, f64, bool)>,
+    /// The satellite (mockup: a click opens the past seasons).
+    satellite: Option<Rect>,
 }
 
 struct Scene<'a> {
@@ -1599,6 +1616,14 @@ impl CaravanView {
             self.custom_open = true;
         }
         let custom_open = self.custom_open;
+        // mockup: the past seasons' hologram (pictures: open from the start)
+        let holo_on = HOLO_MOCKUP.load(std::sync::atomic::Ordering::Relaxed);
+        let held = HOLO_PREVIEW.load(std::sync::atomic::Ordering::Relaxed);
+        if holo_on && held != u32::MAX && self.holo.is_none() {
+            self.holo = Some(holo::Holo::picture(held as f32 / 1000.0, HOLO_SEASON.load(std::sync::atomic::Ordering::Relaxed)));
+        }
+        let mut holo = if holo_on { self.holo.take() } else { None };
+        let mut sat_click: Option<(egui::Vec2, f32)> = None;
         let mut picked = self.picked;
         let mut new_zoom = None;
         let own_colour = c.app.profile.balloon;
@@ -1795,7 +1820,11 @@ impl CaravanView {
                         // the road), zoomed and dragged with it
                         if SHOW_SATELLITE.load(std::sync::atomic::Ordering::Relaxed) {
                             let at = t.p(PAD + scene.content_width(&p2) * 0.75, ground - SATELLITE_HEIGHT);
-                            satellite(&p2, at, 3.0 * t.f, scene.phase);
+                            // gone down to open the hologram: not up here
+                            if holo.is_none() {
+                                satellite(&p2, at, 3.0 * t.f, scene.phase);
+                            }
+                            hits.satellite = Some(Rect::from_center_size(at - vec2(0.0, 3.0 * 3.0 * t.f), vec2(56.0, 30.0) * 3.0 * t.f));
                         }
                         let mut xx = PAD;
                         scene.paint_ox(&p2, &t, xx, ground);
@@ -1836,7 +1865,14 @@ impl CaravanView {
                                 new_zoom = Some((wanted * f64::from(zd)).clamp(MIN_ZOOM, MAX_ZOOM));
                                 anchor_set = Some(pos - vp.min);
                             }
-                            if let Some((_, id, pts, mine)) = hits.items.iter().find(|h| h.0.contains(pos)) {
+                            if holo_on && holo.is_none() && hits.satellite.is_some_and(|r| r.contains(pos)) {
+                                // mockup: the satellite, down to open the past seasons
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                if resp.clone().on_hover_text("Click: the past seasons' caravans").clicked() {
+                                    let c = hits.satellite.map_or(pos, |r| r.center() + vec2(0.0, 3.0 * 3.0 * f_scale));
+                                    sat_click = Some((c - vp.min, 3.0 * f_scale));
+                                }
+                            } else if let Some((_, id, pts, mine)) = hits.items.iter().find(|h| h.0.contains(pos)) {
                                 let name =
                                     data.items.item(*id).filter(|i| !i.name.is_empty()).map_or(format!("Item {id}"), |i| i.name.clone());
                                 // its tip only: the wagon and the balloon are what is clicked
@@ -1880,6 +1916,16 @@ impl CaravanView {
                         }
                     });
                     road_now = Some((out.state.clamped_offset(), out.content_size, f_scale, start_x));
+                    // mockup: the satellite clicked comes down and opens the past seasons over the caravan
+                    if let Some((from, u)) = sat_click {
+                        holo = Some(holo::Holo::open(ui.input(|i| i.time), from, u));
+                    }
+                    if let Some(h) = holo.as_mut()
+                        && has
+                        && !h.show(ui, icons, data, weights, &members, vp, p.gold, scene.phase)
+                    {
+                        holo = None;
+                    }
                     // the first look: where your wagon and balloon are, as an offset putting them in the middle
                     if focus_wait {
                         let mine = hits
@@ -2042,6 +2088,7 @@ impl CaravanView {
             },
         );
         self.picked = picked;
+        self.holo = holo;
         if toggle_custom.get() {
             self.custom_open = !self.custom_open;
         }

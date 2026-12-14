@@ -81,6 +81,15 @@ fn main() {
     if std::env::var("UI_SHOT_CUSTOMIZE").is_ok_and(|v| v.trim() == "1") {
         lg_ui::caravan::CUSTOMIZE_MOCKUP.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+    // UI_SHOT_HOLO=<s>: the loot caravan's past seasons hologram (mockup), held that far along its opening (1.4: open);
+    // UI_SHOT_HOLO_SEASON=<n>: on that past season (0 the last one)
+    if let Some(at) = std::env::var("UI_SHOT_HOLO").ok().and_then(|v| v.trim().parse::<f32>().ok()) {
+        lg_ui::caravan::HOLO_MOCKUP.store(true, std::sync::atomic::Ordering::Relaxed);
+        lg_ui::caravan::HOLO_PREVIEW.store((at * 1000.0) as u32, std::sync::atomic::Ordering::Relaxed);
+    }
+    if let Some(n) = std::env::var("UI_SHOT_HOLO_SEASON").ok().and_then(|v| v.trim().parse::<usize>().ok()) {
+        lg_ui::caravan::HOLO_SEASON.store(n, std::sync::atomic::Ordering::Relaxed);
+    }
     // UI_SHOT_LOOKS=1: the themed sets' characters in their looks (mockups)
     if std::env::var("UI_SHOT_LOOKS").is_ok_and(|v| v.trim() == "1") {
         lg_ui::inventory::THEMED_LOOKS.store(true, std::sync::atomic::Ordering::Relaxed);
