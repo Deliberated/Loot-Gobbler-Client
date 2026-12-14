@@ -2100,6 +2100,13 @@ impl CaravanView {
                         && SHOW_SATELLITE.load(std::sync::atomic::Ordering::Relaxed)
                         && HOLO_MOCKUP.load(std::sync::atomic::Ordering::Relaxed)
                         && crate::guide::scroll_asked(ui.ctx(), "caravan.satellite");
+                    // the scene as wide as the view is moved to (gliding to the satellite or out to a whole caravan, it
+                    // may go past the caravan's end): the country drawn on there too
+                    let reach = std::cell::Cell::new(0.0f32);
+                    let reach_to = |v: egui::Vec2| {
+                        reach.set(reach.get().max(v.x + view_w));
+                        v
+                    };
                     let mut area = egui::ScrollArea::both()
                         .id_salt("caravan-road")
                         .scroll_source(egui::scroll_area::ScrollSource {
@@ -2119,7 +2126,7 @@ impl CaravanView {
                         let below = 34.0 + GROUND_ROOM;
                         let above_road = (content.y - below) - (off.y + m.y);
                         let y = scene_h - 34.0 - above_road * k - m.y;
-                        area = area.scroll_offset(vec2(x.max(0.0), y.max(0.0)));
+                        area = area.scroll_offset(reach_to(vec2(x.max(0.0), y.max(0.0))));
                     }
                     // mockup: the view follows the satellite coming down, to the bottom middle of the view
                     // where the view was before the click, at the scale shown now
@@ -2131,12 +2138,12 @@ impl CaravanView {
                         let whole = vec2(start_x + cw / 2.0 * f_scale - view_w / 2.0, scene_h + GROUND_ROOM - vp_h);
                         let o = sw.off_start + (whole - sw.off_start) * out;
                         let most = vec2((content_w.max(view_w) - view_w).max(0.0), (scene_h + GROUND_ROOM - vp_h).max(0.0));
-                        area = area.scroll_offset(vec2(o.x.clamp(0.0, most.x), o.y.clamp(0.0, most.y)));
+                        area = area.scroll_offset(reach_to(vec2(o.x.clamp(0.0, most.x), o.y.clamp(0.0, most.y))));
                     } else if look_up {
                         let (sx, sh) = satellite_spot(0.0, scene.content_width(&painter), scene.content_height());
                         let on = vec2(start_x + (sx - PAD) * f_scale, scene_h - 34.0 - sh * f_scale);
                         let o = on - vec2(view_w / 2.0, vp_h * 0.4);
-                        area = area.scroll_offset(vec2(o.x.max(0.0), o.y.max(0.0)));
+                        area = area.scroll_offset(reach_to(vec2(o.x.max(0.0), o.y.max(0.0))));
                     } else if let Some(h) = holo.as_ref()
                         && has
                     {
@@ -2158,9 +2165,9 @@ impl CaravanView {
                             Some(b) if !h.following() => b + (follow - b) * g,
                             _ => follow,
                         };
-                        area = area.scroll_offset(vec2(o.x.max(0.0), o.y.max(0.0)));
+                        area = area.scroll_offset(reach_to(vec2(o.x.max(0.0), o.y.max(0.0))));
                     } else if let Some(b) = back_off.filter(|_| swap_phase.is_none()) {
-                        area = area.scroll_offset(vec2(b.x.max(0.0), b.y.max(0.0)));
+                        area = area.scroll_offset(reach_to(vec2(b.x.max(0.0), b.y.max(0.0))));
                     }
                     // the click: the scene's point in the middle of the view (as last frame), to come back to
                     if let Some((off, content, s0, start0)) = road_was
@@ -2171,10 +2178,10 @@ impl CaravanView {
                     }
                     // the first look: your wagon (and balloon) in the middle
                     if let Some(o) = focus_apply {
-                        area = area.scroll_offset(o);
+                        area = area.scroll_offset(reach_to(o));
                     }
                     let out = area.show(&mut road, |ui| {
-                        let sw = content_w.max(view_w);
+                        let sw = content_w.max(view_w).max(reach.get().ceil());
                         let (all, _) = ui.allocate_exact_size(vec2(sw, scene_h + GROUND_ROOM), Sense::hover());
                         // how far along the way (the road's pixels at scale 1: zoomed, it all goes as fast as the wheels)
                         let dist = (scene.phase * 2.0) as f32;
