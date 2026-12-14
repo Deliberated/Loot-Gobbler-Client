@@ -149,6 +149,8 @@ pub struct GameData {
     pub enemy_sprites: enemy_sprites::EnemySprites,
     /// The pieces the forge makes from set tokens.
     pub set_tokens: HashMap<i32, st_sets::TokenCost>,
+    /// What the forge crafts each item from (`forgeProperties.xml`).
+    pub recipes: HashMap<i32, st_sets::Recipe>,
     /// What dismantling an item in the forge gives (`forgeProperties.xml` `DismantleRequirements`): common, rare,
     /// legendary, mythical essence.
     pub dismantle: HashMap<i32, [i32; 4]>,
@@ -221,6 +223,7 @@ impl GameData {
         if let Some(s) = read("xml/forgeProperties.xml") {
             d.set_tokens = st_sets::set_tokens(&s, &d.items);
             d.dismantle = st_sets::dismantle(&s);
+            d.recipes = st_sets::recipes(&s);
         }
         let (dungeons, problems) = dungeons::Dungeons::load(&assets.join("xml"));
         d.dungeons = dungeons;

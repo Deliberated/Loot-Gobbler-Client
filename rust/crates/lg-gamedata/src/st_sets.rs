@@ -201,6 +201,73 @@ pub fn dismantle(doc: &str) -> std::collections::HashMap<i32, [i32; 4]> {
     out
 }
 
+/// What the forge makes an item from: items by id (with how many), and items with a label (with how many).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Recipe {
+    pub items: Vec<(i32, i32)>,
+    pub labels: Vec<(String, i32)>,
+}
+
+impl Recipe {
+    /// Whether `used` (the items put into the forge) make it, every one of them taken: the named items first, then
+    /// the labelled ones; `labels_of` gives an item's labels.
+    pub fn made_from(&self, used: &[i32], labels_of: impl Fn(i32) -> Vec<String>) -> bool {
+        let mut left: Vec<i32> = used.to_vec();
+        for &(id, n) in &self.items {
+            for _ in 0..n {
+                let Some(i) = left.iter().position(|&u| u == id) else { return false };
+                left.remove(i);
+            }
+        }
+        for (label, n) in &self.labels {
+            for _ in 0..*n {
+                let Some(i) = left.iter().position(|&u| labels_of(u).iter().any(|l| l == label)) else { return false };
+                left.remove(i);
+            }
+        }
+        left.is_empty() && !(self.items.is_empty() && self.labels.is_empty())
+    }
+}
+
+/// From `forgeProperties.xml`, the recipes of the items the forge can craft (`CanCraft`), by the item made.
+pub fn recipes(doc: &str) -> std::collections::HashMap<i32, Recipe> {
+    const OPEN: &str = "<ForgeProperties type=\"";
+    let mut out = std::collections::HashMap::new();
+    let mut rest = doc;
+    while let Some(i) = rest.find(OPEN) {
+        rest = &rest[i + OPEN.len()..];
+        let Some(q) = rest.find('"') else { break };
+        let id = crate::decode_int_pub(&rest[..q]);
+        let Some(end) = rest.find("</ForgeProperties>") else { break };
+        let body = &rest[..end];
+        rest = &rest[end..];
+        let (Some(id), true) = (id, body.contains("<CanCraft")) else { continue };
+        let mut r = Recipe::default();
+        // `<RequiredItem quantity="n">id</RequiredItem>`, `<RequireDismantleWithLabel amount="n">LABEL</...>`
+        let tags = |tag: &str, attr: &str| -> Vec<(String, i32)> {
+            let open = format!("<{tag} {attr}=\"");
+            let close = format!("</{tag}>");
+            let mut v = Vec::new();
+            let mut b = body;
+            while let Some(k) = b.find(&open) {
+                b = &b[k + open.len()..];
+                let Some(qq) = b.find("\">") else { break };
+                let n = b[..qq].trim().parse::<i32>().unwrap_or(1);
+                let Some(c) = b.find(&close) else { break };
+                v.push((b[qq + 2..c].trim().to_string(), n));
+                b = &b[c..];
+            }
+            v
+        };
+        r.items = tags("RequiredItem", "quantity").into_iter().filter_map(|(s, n)| crate::decode_int_pub(&s).map(|i| (i, n))).collect();
+        r.labels = tags("RequireDismantleWithLabel", "amount");
+        if !r.items.is_empty() || !r.labels.is_empty() {
+            out.insert(id, r);
+        }
+    }
+    out
+}
+
 /// Java `SetTokens.load`: from `forgeProperties.xml`, the pieces the forge makes from a set token.
 pub fn set_tokens(doc: &str, items: &Items) -> std::collections::HashMap<i32, TokenCost> {
     let mut out = std::collections::HashMap::new();
@@ -244,6 +311,22 @@ pub fn set_tokens(doc: &str, items: &Items) -> std::collections::HashMap<i32, To
 #[cfg(test)]
 mod token_tests {
     use super::*;
+
+    #[test]
+    fn recipes_read_and_match() {
+        let doc = r#"<ForgeProperties type="0x14D5" id="Dispersion"><CanCraft />
+    <RequiredItem quantity="1">0xb3e</RequiredItem>
+    <RequireDismantleWithLabel amount="1">ORG_SPECTRAL_CORE</RequireDismantleWithLabel></ForgeProperties>
+  <ForgeProperties type="0x20" id="NoCraft"><RequiredItem quantity="1">0x1</RequiredItem></ForgeProperties>"#;
+        let r = recipes(doc);
+        assert!(!r.contains_key(&0x20));
+        let d = &r[&0x14D5];
+        assert_eq!(d.items, [(0xb3e, 1)]);
+        let labels = |i: i32| if i == 77 { vec!["ORG_SPECTRAL_CORE".to_string()] } else { Vec::new() };
+        assert!(d.made_from(&[77, 0xb3e], labels));
+        assert!(!d.made_from(&[0xb3e], labels), "the vial missing");
+        assert!(!d.made_from(&[0xb3e, 77, 5], labels), "something more went in");
+    }
 
     #[test]
     fn dismantling_gives_essence() {
