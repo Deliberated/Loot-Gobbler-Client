@@ -10,7 +10,6 @@ use egui::{Align2, Sense, Ui, pos2, vec2};
 use lg_app::App;
 use lg_app::playbag::LAST_RUNS;
 
-const RARITY: [&str; 5] = ["Common", "Uncommon", "Rare", "Legendary", "Divine"];
 /// The classes on the radar (at least 3 to draw it).
 const CLASSES: usize = 8;
 const DUNGEONS: usize = 10;
@@ -25,27 +24,6 @@ const DAILY_H: f32 = 320.0;
 const GAP: f32 = 16.0;
 /// Where the headline bar keeps which tile is open.
 const BAR_ID: &str = "playbag-headline-bar";
-
-/// A tile of this page, kept inside its card however narrow: its caption as a heading (gold, the size of the cards'
-/// headings) and the line under the value wrap to the card's width; the value's font shrinks until it fits (its
-/// line keeps the full size's height, so the tiles of a row line up), and past the smallest it is cut.
-fn tile(ui: &mut Ui, p: &Palette, caption_text: &str, value: &str, sub: &str) {
-    let room = ui.max_rect().width();
-    let painter = ui.painter().clone();
-    for line in widgets::wrap(&painter, caption_text, &widgets::head_px(30.0), room) {
-        heading(ui, p, &widgets::fit(&painter, &line, &widgets::head_px(30.0), room));
-    }
-    let mut px = 42.0;
-    while px > 20.0 && crate::jtext::width(&painter, value, &widgets::head_px(px)) > room {
-        px -= 2.0;
-    }
-    let font = widgets::head_px(px);
-    let shown = widgets::fit(&painter, value, &font, room);
-    let full = crate::jtext::height(&painter, &widgets::head_px(42.0));
-    let (r, _) = ui.allocate_exact_size(vec2(room, full), Sense::hover());
-    crate::jtext::draw(&painter, pos2(r.left(), r.center().y), Align2::LEFT_CENTER, &shown, &font, p.ink);
-    wrapped_soft(ui, p, sub);
-}
 
 /// A headline tile's icon, at the right of its value.
 #[derive(Clone)]
@@ -304,30 +282,7 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
     ui.add_space(8.0);
     viewpoints(ui, p, props);
     ui.add_space(12.0);
-    let (visited, visited_sub) = match lg_app::playbag::most_visited(&app.dungeon_visits, &app.characters, &filter) {
-        Some((d, n)) => (d, plural(n as i64, "visit", "visits")),
-        None => ("-".to_string(), "no dungeons here".to_string()),
-    };
     let loot = lg_app::playbag::loot(&app.collection, &filter);
-    let rarity = loot.rarity;
-    let (item, item_sub) = match loot.top {
-        Some((id, n)) => (data.items.item(id).map_or(format!("Item {id}"), |i| i.name.clone()), plural(n as i64, "drop", "drops")),
-        None => ("-".to_string(), "no drops here".to_string()),
-    };
-    let known: usize = rarity.iter().sum();
-    let (rare, rare_sub) = match rarity.iter().enumerate().filter(|(_, n)| **n > 0).max_by_key(|(i, n)| (**n, std::cmp::Reverse(*i))) {
-        Some((i, n)) => {
-            (RARITY[i].to_string(), format!("{} of {} drops ({:.0}%)", num(*n as i64), num(known as i64), 100.0 * *n as f64 / known as f64))
-        }
-        None => ("-".to_string(), "no drops with a known rarity".to_string()),
-    };
-    let tiles: Vec<widgets::Card<'_, ()>> = vec![
-        Box::new(|ui: &mut Ui, _: &mut ()| tile(ui, p, "Most visited dungeon", &visited, &visited_sub)),
-        Box::new(|ui: &mut Ui, _: &mut ()| tile(ui, p, "Most acquired loot", &item, &item_sub)),
-        Box::new(|ui: &mut Ui, _: &mut ()| tile(ui, p, "Most acquired rarity", &rare, &rare_sub)),
-    ];
-    row(ui, p, 12.0, &mut (), tiles);
-    ui.add_space(20.0);
     // farming loot: each character's loot road
     if VIEWPOINTS[viewpoint(props)] == "Farming loot" {
         let cards: Vec<widgets::Card<'_, crate::icons::Icons>> = vec![Box::new(|ui: &mut Ui, icons: &mut crate::icons::Icons| {
