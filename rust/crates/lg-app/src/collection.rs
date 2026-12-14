@@ -189,6 +189,38 @@ pub struct Collection {
     /// app's files (`drop_owners.txt`, one "item,at,char" line each).
     pub owners: Vec<(i32, i64, i32)>,
     pub owners_dirty: bool,
+    /// What the forge made and from what (the app's own, `forge_log.txt`).
+    pub forges: Vec<Forging>,
+    pub forges_dirty: bool,
+}
+
+/// One use of the forge: when, who, the items it made (their types as the game answered) and the collectible ones
+/// put in.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Forging {
+    pub at: i64,
+    pub char_id: i32,
+    pub made: Vec<i32>,
+    pub used: Vec<i32>,
+}
+
+/// The file of [`Collection::forges`]: one "at,char,made;made,used;used" line each.
+pub const FORGES_FILE: &str = "forge_log.txt";
+
+impl Forging {
+    pub fn line(&self) -> String {
+        let list = |v: &[i32]| v.iter().map(i32::to_string).collect::<Vec<_>>().join(";");
+        format!("{},{},{},{}", self.at, self.char_id, list(&self.made), list(&self.used))
+    }
+
+    pub fn parse(line: &str) -> Option<Forging> {
+        let f: Vec<&str> = line.trim().split(',').collect();
+        let list = |s: &str| s.split(';').filter_map(|x| x.trim().parse().ok()).collect();
+        match f[..] {
+            [at, ch, made, used] => Some(Forging { at: at.parse().ok()?, char_id: ch.parse().ok()?, made: list(made), used: list(used) }),
+            _ => None,
+        }
+    }
 }
 
 /// The file of [`Collection::owners`].
@@ -205,6 +237,9 @@ impl Collection {
                     c.owners.push((item as i32, at, char_id as i32));
                 }
             }
+        }
+        if let Ok(text) = std::fs::read_to_string(dir.join(FORGES_FILE)) {
+            c.forges = text.lines().filter_map(Forging::parse).collect();
         }
         let Ok(text) = std::fs::read_to_string(dir.join("collection.json")) else { return c };
         if let Ok(list) = parse_entries(&text) {
@@ -638,6 +673,16 @@ fn parse_entries(text: &str) -> Result<Vec<(i32, Entry)>, crate::java::Thrown> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn forge_log_lines_read_back() {
+        let f = super::Forging { at: 1_700_000_000_000, char_id: 523, made: vec![5333], used: vec![2878, 3007] };
+        assert_eq!(f.line(), "1700000000000,523,5333,2878;3007");
+        assert_eq!(super::Forging::parse(&f.line()), Some(f));
+        let none = super::Forging { at: 5, char_id: 1, made: Vec::new(), used: vec![9] };
+        assert_eq!(super::Forging::parse(&none.line()), Some(none));
+        assert_eq!(super::Forging::parse("junk"), None);
+    }
+
     use super::*;
 
     #[test]

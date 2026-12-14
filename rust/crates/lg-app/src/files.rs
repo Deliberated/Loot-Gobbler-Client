@@ -178,6 +178,10 @@ impl App {
             let lines: String = self.collection.owners.iter().map(|(i, at, c)| format!("{i},{at},{c}{LINE_END}")).collect();
             write(crate::collection::OWNERS_FILE, lines)?;
         }
+        if std::mem::take(&mut self.collection.forges_dirty) {
+            let lines: String = self.collection.forges.iter().map(|f| format!("{}{LINE_END}", f.line())).collect();
+            write(crate::collection::FORGES_FILE, lines)?;
+        }
         if std::mem::take(&mut self.amulet_saves.dirty) {
             write("amulet_saves.json", amulet(&self.amulet_saves))?;
         }
