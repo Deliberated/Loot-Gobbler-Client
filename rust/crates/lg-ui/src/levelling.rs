@@ -342,11 +342,10 @@ fn stat_bars(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icon
             &small,
             if maxed { p.gold } else { p.ink_muted },
         );
-        let under = match (need, maxed) {
-            (0, _) => "maxed".to_string(),
-            (_, true) => format!("{drunk}/{need}, maxed"),
-            _ => format!("{drunk}/{need}"),
-        };
+        // the stat then, and the pots it still needed to the most (as the game shows it: "55 | 2"); maxed: the stat alone
+        let to_go = ((max[s] - then).max(0) + per - 1) / per;
+        let maxed = maxed || to_go == 0;
+        let under = if to_go == 0 { then.to_string() } else { format!("{then} | {to_go}") };
         // the pot and the count, together in the middle below the name
         let tw = painter.layout_no_wrap(under.clone(), f.clone(), p.ink).size().x;
         let left = cr.center().x - (ICON + 8.0 + tw) / 2.0;
@@ -356,7 +355,11 @@ fn stat_bars(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icon
             painter.image(t.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         }
         crate::jtext::draw(painter, pos2(ir.right() + 8.0, y), Align2::LEFT_CENTER, &under, &f, if maxed { p.gold } else { p.ink });
-        let tip = format!("{}: {then} of {} at this point; {drunk} of the {need} pots from {start} to the most", STATS[s], max[s]);
+        let tip = if to_go == 0 {
+            format!("{}: {then}, maxed", STATS[s])
+        } else {
+            format!("{}: {then} of {}, {to_go} {} to go", STATS[s], max[s], if to_go == 1 { "pot" } else { "pots" })
+        };
         widgets::quick_tip(ui, cr, ("levelling-stat", s), &tip);
     }
 }
