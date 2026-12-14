@@ -76,8 +76,8 @@ pub fn pot_item(data: &GameData, stat: usize, greater: bool) -> Option<i32> {
     data.items.items.values().filter(|i| i.name == name).map(|i| i.id).min()
 }
 
-/// A pot used counts for a stat's rise this long after.
-const USED_MS: i64 = 15_000;
+/// A pot used counts for a stat's rise this long after (the game can be slow to show the new stat).
+const USED_MS: i64 = 10 * 60_000;
 
 #[derive(Debug, Default)]
 pub struct Levelling {
@@ -85,8 +85,8 @@ pub struct Levelling {
     pub dirty: bool,
     /// The last reading of each character this run: its level and base stats.
     last: HashMap<i32, (i32, [i32; 8])>,
-    /// The stat pots used lately, until a rise takes them: when, which stat, greater.
-    used: Vec<(i64, usize, bool)>,
+    /// The stat pots used lately, until a rise takes them: when, which stat, greater, fame then.
+    used: Vec<(i64, usize, bool, i64)>,
 }
 
 impl Levelling {
@@ -96,16 +96,16 @@ impl Levelling {
     }
 
     /// An item used (yours): a stat pot is remembered, for the rise it brings to tell a greater one.
-    pub fn used(&mut self, data: &GameData, item: i32, now: i64) {
+    pub fn used(&mut self, data: &GameData, item: i32, fame: i64, now: i64) {
         if let Some((s, greater)) = pot(data, item) {
             crate::applog::line("levelling", &format!("used a {}pot of {}", if greater { "greater " } else { "" }, STATS[s]));
-            self.used.push((now, s, greater));
+            self.used.push((now, s, greater, fame));
         }
     }
 
     /// A reading of the character played: its level, base stats and fame.
     pub fn seen(&mut self, char_id: i32, level: i32, base: [i32; 8], fame: i64, now: i64) {
-        self.used.retain(|(at, _, _)| now - at <= USED_MS);
+        self.used.retain(|u| now - u.0 <= USED_MS);
         if level <= 0 {
             return;
         }
@@ -123,8 +123,10 @@ impl Levelling {
                     if n > b {
                         crate::applog::line("levelling", &format!("character {char_id}: {} {b} -> {n} at {fame} fame", STATS[s]));
                         let greater = self.used.iter().filter(|u| u.1 == s && u.2).count() as i32;
+                        // marked where the first of its pots was drunk, when the rise shows up later
+                        let (at, fame) = self.used.iter().find(|u| u.1 == s).map_or((now, fame), |u| (u.0, u.3));
                         self.used.retain(|u| u.1 != s);
-                        self.marks.push(Mark { at: now, char_id, fame, kind: Kind::Stat(s, b, n, greater) });
+                        self.marks.push(Mark { at, char_id, fame, kind: Kind::Stat(s, b, n, greater) });
                         self.dirty = true;
                     }
                 }
@@ -189,10 +191,11 @@ mod tests {
         assert_eq!(kinds, vec![Kind::Level(20), Kind::Stat(0, 130, 135, 0), Kind::Stat(2, 22, 23, 0)]);
         assert!(l.of(1).all(|m| m.fame >= 12));
         // a greater pot of attack used just before its rise (the stat as remembered, the game data not needed)
-        l.used.push((12, 2, true));
+        // its rise shows up two minutes later: still the greater pot, marked where it was drunk
+        l.used.push((12, 2, true, 15));
         b[2] += 2;
-        l.seen(1, 20, b, 16, 15);
-        assert_eq!(l.of(1).last().map(|m| m.kind), Some(Kind::Stat(2, 23, 25, 1)));
+        l.seen(1, 20, b, 16, 120_012);
+        assert_eq!(l.of(1).last().map(|m| (m.kind, m.fame, m.at)), Some((Kind::Stat(2, 23, 25, 1), 15, 12)));
         assert!(l.used.is_empty());
     }
 }
