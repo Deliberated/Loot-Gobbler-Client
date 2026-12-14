@@ -52,7 +52,7 @@ fn satellite_spot(g: f32, caravan_w: f32, caravan_h: f32) -> (f32, f32) {
     (PAD + caravan_w * (0.75 - 0.2 * g), SATELLITE_HEIGHT + (low - SATELLITE_HEIGHT) * g)
 }
 /// Mockup: a click on the satellite brings it down and opens the past seasons' hologram (see `caravan_holo.rs`).
-pub static HOLO_MOCKUP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static HOLO_MOCKUP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 /// Pictures: the hologram open, held this far along its opening (ms; none: `u32::MAX`), on this past season.
 pub static HOLO_PREVIEW: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
 pub static HOLO_SEASON: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
