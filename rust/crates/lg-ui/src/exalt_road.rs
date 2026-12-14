@@ -296,7 +296,7 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
         let tip =
             format!("{} exaltation {} of 5{place}{}\n{}", STATS[s.stat], s.level, who.unwrap_or_default(), app.zone.local_date_time(s.t));
         let ir = Rect::from_center_size(*pt + vec2(0.0, -16.0), vec2(24.0, 24.0));
-        if pt.x - last_x >= 16.0 {
+        if pt.x - last_x >= 22.0 {
             if let Some(t) = lg_app::levelling::pot_item(data, s.stat, false).and_then(|id| icons.object(ui.ctx(), data, id, 24)) {
                 painter.image(t.id(), ir, full, Color32::WHITE);
             }
