@@ -179,6 +179,43 @@ impl Axis {
     }
 }
 
+/// A sign above the bar: a dungeon (its name) or a player traded with (their look when seen).
+struct Sign {
+    x: f32,
+    past: bool,
+    place: Option<String>,
+    look: Option<[i32; 4]>,
+    name: String,
+    tip: String,
+}
+
+/// A sign drawn: the dungeon's portal, the player's character, else a ring with the first letter.
+#[allow(clippy::too_many_arguments)]
+fn draw_sign(
+    painter: &egui::Painter,
+    ctx: &egui::Context,
+    p: &Palette,
+    icons: &mut crate::icons::Icons,
+    data: &lg_gamedata::GameData,
+    g: &Sign,
+    c: egui::Pos2,
+    tint: Color32,
+    small: &egui::FontId,
+) {
+    let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    let pid = g.place.as_deref().and_then(|pl| crate::fame_bonuses::portal_id(data, pl));
+    if let Some((t, kk)) = pid.and_then(|id| icons.portal(ctx, data, id, 20.0)) {
+        painter.image(t.id(), Rect::from_center_size(c, vec2(20.0 * kk, 20.0 * kk)), full, tint);
+    } else if let Some(t) = g.look.and_then(|[class, skin, t1, t2]| icons.skin(ctx, data, if skin > 0 { skin } else { class }, t1, t2, 22)) {
+        painter.image(t.id(), Rect::from_center_size(c, vec2(22.0, 22.0)), full, tint);
+    } else {
+        let ring = if g.place.is_none() { p.ink_soft } else { p.gold };
+        painter.circle(c, 8.0, p.header, Stroke::new(1.5, ring.gamma_multiply(tint.a() as f32 / 255.0)));
+        let initial: String = g.name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+        crate::jtext::draw(painter, c, Align2::CENTER_CENTER, &initial, small, ring);
+    }
+}
+
 /// The character's bar: its level-ups (below 20) on it, the pots drunk below it and where pots were got (a dungeon, a
 /// player traded with) above it; a slider along it (at now unless moved). The point it stands at along the bar, for the stats below.
 fn progress(
@@ -285,31 +322,12 @@ fn progress(
             _ => got.push((m.at, axis.value(m), traded, m.from.as_str(), vec![(s, n, g)])),
         }
     }
-    // each its sign: the dungeon's portal, the character of the player traded with
-    let mut ends = [f32::NEG_INFINITY; 2];
-    for (k, (when, v, traded, from, pots)) in got.iter().enumerate() {
-        let x = x_of(axis.share(*v));
+    // the signs above the bar: where pots were got (the dungeon's portal, the character of the player traded with)
+    // and where level-ups were reached; the hard dungeons (rated above 6) in the upper row, the rest in the lower
+    let mut signs: Vec<Sign> = Vec::new();
+    for (when, v, traded, from, pots) in &got {
         let (who, look) = if *traded { lg_app::levelling::partner(from) } else { (*from, None) };
         let name = if who.trim().is_empty() { (if *traded { "another player" } else { "a dungeon" }).to_string() } else { who.to_string() };
-        let row = lane(&mut ends, x, 10.0);
-        let y = bar_y - 26.0 - row as f32 * 24.0;
-        let fade = if *v <= at { Color32::WHITE } else { Color32::from_white_alpha(90) };
-        let pid = if *traded { None } else { crate::fame_bonuses::portal_id(data, from) };
-        let face = look.and_then(|[class, skin, t1, t2]| icons.skin(ui.ctx(), data, if skin > 0 { skin } else { class }, t1, t2, 22));
-        if let Some((t, kk)) = pid.and_then(|id| icons.portal(ui.ctx(), data, id, 20.0)) {
-            let pr = Rect::from_center_size(pos2(x, y), vec2(20.0 * kk, 20.0 * kk));
-            painter.image(t.id(), pr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), fade);
-        } else if let Some(t) = face {
-            let pr = Rect::from_center_size(pos2(x, y), vec2(22.0, 22.0));
-            painter.image(t.id(), pr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), fade);
-        } else {
-            // not known: a ring with the first letter
-            let ring = if *traded { p.ink_soft } else { p.gold };
-            painter.circle(pos2(x, y), 8.0, p.header, Stroke::new(1.5, ring.gamma_multiply(fade.a() as f32 / 255.0)));
-            let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-            crate::jtext::draw(&painter, pos2(x, y), Align2::CENTER_CENTER, &initial, &small, ring);
-        }
-        let hit = Rect::from_center_size(pos2(x, y), vec2(22.0, 22.0));
         let list: Vec<String> = pots
             .iter()
             .map(|&(s, n, g)| {
@@ -319,35 +337,55 @@ fn progress(
             .collect();
         let how = if *traded { format!("Traded from {name}") } else { format!("Got in {name}") };
         let tip = format!("{how}: {}\n{}, {}", list.join(", "), axis.say(*v), app.zone.local_date_time(*when));
-        widgets::quick_tip(ui, hit, ("levelling-got", k), &tip);
+        let place = if *traded { None } else { Some(from.to_string()) };
+        signs.push(Sign { x: x_of(axis.share(*v)), past: *v <= at, place, look, name, tip });
     }
-    // the stages of the way to 20, above the bar: the place each run of level-ups was reached in
+    let mut stages: Vec<(&str, i32, i32, i64)> = Vec::new();
+    for m in &marks {
+        let Kind::Level(l) = m.kind else { continue };
+        if !axis.on_levels(m) {
+            continue;
+        }
+        match stages.last_mut() {
+            Some(st) if st.0 == m.from => st.2 = l,
+            _ => stages.push((m.from.as_str(), l, l, axis.value(m))),
+        }
+    }
+    for &(place, first, last, v) in stages.iter().filter(|st| !st.0.trim().is_empty()) {
+        let tip = if first == last { format!("Level {first} reached in {place}") } else { format!("Levels {first} to {last} reached in {place}") };
+        signs.push(Sign { x: x_of(axis.share(v)), past: v <= at, place: Some(place.to_string()), look: None, name: place.to_string(), tip });
+    }
+    signs.sort_by(|a, b| a.x.total_cmp(&b.x));
+    for upper in [false, true] {
+        let row: Vec<&Sign> = signs.iter().filter(|g| g.place.as_deref().and_then(|pl| data.difficulty.get(pl)).is_some_and(|d| *d > 6.0) == upper).collect();
+        // signs too close together piled up: the first drawn, how many on it, all in its tooltip
+        let mut piles: Vec<Vec<&Sign>> = Vec::new();
+        for g in row {
+            match piles.last_mut() {
+                Some(pile) if g.x - pile[0].x < 22.0 => pile.push(g),
+                _ => piles.push(vec![g]),
+            }
+        }
+        let y = bar_y - 26.0 - if upper { 26.0 } else { 0.0 };
+        for (k, pile) in piles.iter().enumerate() {
+            let g = pile[0];
+            let fade = if g.past { Color32::WHITE } else { Color32::from_white_alpha(90) };
+            let c = pos2(g.x, y);
+            // more than one: copies peeking out behind
+            for back in (1..pile.len().min(3)).rev() {
+                draw_sign(&painter, ui.ctx(), p, icons, data, pile[back], c + vec2(3.0 * back as f32, -3.0 * back as f32), Color32::from_white_alpha(140), &small);
+            }
+            draw_sign(&painter, ui.ctx(), p, icons, data, g, c, fade, &small);
+            if pile.len() > 1 {
+                let bc = c + vec2(11.0, 8.0);
+                painter.circle(bc, 7.0, p.gold, Stroke::new(1.0, p.header));
+                crate::jtext::draw(&painter, bc, Align2::CENTER_CENTER, &pile.len().to_string(), &text(11.0), p.on_accent);
+            }
+            let tip: Vec<&str> = pile.iter().map(|g| g.tip.as_str()).collect();
+            widgets::quick_tip(ui, Rect::from_center_size(c, vec2(24.0, 24.0)), ("levelling-sign", upper, k), &tip.join("\n\n"));
+        }
+    }
     {
-        let mut stages: Vec<(&str, i32, i32, i64, i64)> = Vec::new();
-        for m in &marks {
-            let Kind::Level(l) = m.kind else { continue };
-            match stages.last_mut() {
-                Some(st) if st.0 == m.from => (st.2, st.4) = (l, axis.value(m)),
-                _ => stages.push((m.from.as_str(), l, l, axis.value(m), axis.value(m))),
-            }
-        }
-        for (k, &(place, first, last, v, _)) in stages.iter().enumerate().filter(|(_, st)| !st.0.trim().is_empty()) {
-            let x = x_of(axis.share(v));
-            let row = lane(&mut ends, x, 10.0);
-            let y = bar_y - 26.0 - row as f32 * 24.0;
-            let pid = crate::fame_bonuses::portal_id(data, place);
-            match pid.and_then(|id| icons.portal(ui.ctx(), data, id, 20.0)) {
-                Some((t, kk)) => {
-                    let pr = Rect::from_center_size(pos2(x, y), vec2(20.0 * kk, 20.0 * kk));
-                    painter.image(t.id(), pr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-                }
-                None => {
-                    painter.circle(pos2(x, y), 4.0, p.gold, Stroke::NONE);
-                }
-            }
-            let tip = if first == last { format!("Level {first} reached in {place}") } else { format!("Levels {first} to {last} reached in {place}") };
-            widgets::quick_tip(ui, Rect::from_center_size(pos2(x, y), vec2(22.0, 22.0)), ("levelling-stage", k), &tip);
-        }
         // the level-ups on the bar, each given room for its number
         let mut last_x = f32::NEG_INFINITY;
         for (k, m) in marks.iter().enumerate() {
