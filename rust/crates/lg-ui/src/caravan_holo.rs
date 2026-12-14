@@ -528,6 +528,14 @@ impl Holo {
         let mut close = veil.clicked() && veil.interact_pointer_pos().is_some_and(|q| !frame.contains(q));
         let fr = ui.interact(frame, ids.with("frame"), Sense::click_and_drag());
         let _ = fr;
+        // (for the tour: the hologram, the way to an older season, the caravan to bring down)
+        if at >= OPEN {
+            crate::guide::mark(ui, "caravan.holo", frame);
+            if k + 1 < n {
+                crate::guide::mark(ui, "caravan.holo.older", older.expand(10.0));
+            }
+            crate::guide::mark(ui, "caravan.holo.pic", pic);
+        }
         for (r, can, older_one, tip) in [(older, k + 1 < n, true, "An older season"), (newer, k > 0, false, "A newer season")] {
             let hit = ui.interact(r.expand(10.0), ids.with(tip), Sense::click());
             let hot = can && hit.hovered();

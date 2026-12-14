@@ -59,6 +59,8 @@ pub static HOLO_SEASON: std::sync::atomic::AtomicUsize = std::sync::atomic::Atom
 /// Pictures: a change to this season's caravan held this far into its lightning (ms after the hologram folded;
 /// none: `u32::MAX`), as `season * 100_000 + ms`.
 pub static SWAP_PREVIEW: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+/// The season on the road (0 this one, 1 the one before, ...), once a change of season is over (for the tour).
+pub static ERA_ON_ROAD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 #[path = "caravan_holo.rs"]
 mod holo;
 /// How a balloon is tied to its wagon (each player picks: 0 two ropes, 1 one thick rope to a ring, 2 two chains,
@@ -1799,6 +1801,7 @@ impl CaravanView {
             self.era = 0;
             self.swap = None;
         }
+        ERA_ON_ROAD.store(if self.swap.is_none() { self.era } else { 0 }, std::sync::atomic::Ordering::Relaxed);
         let held_swap = SWAP_PREVIEW.load(std::sync::atomic::Ordering::Relaxed);
         if holo_on_now && held_swap != u32::MAX {
             let at = frame_s - SWAP_LEAD - f64::from(held_swap % 100_000) / 1000.0;
@@ -2089,6 +2092,12 @@ impl CaravanView {
                         let (sw, drawn) = (content_w.max(view_w), drawn_w);
                         if drawn + 2.0 * STREET > sw { STREET } else { (sw - drawn) / 2.0 }
                     };
+                    // a tour pointing at the satellite: the view up to it
+                    let look_up = has
+                        && holo.is_none()
+                        && SHOW_SATELLITE.load(std::sync::atomic::Ordering::Relaxed)
+                        && HOLO_MOCKUP.load(std::sync::atomic::Ordering::Relaxed)
+                        && crate::guide::scroll_asked(ui.ctx(), "caravan.satellite");
                     let mut area = egui::ScrollArea::both()
                         .id_salt("caravan-road")
                         .scroll_source(egui::scroll_area::ScrollSource {
@@ -2096,7 +2105,7 @@ impl CaravanView {
                             drag: egui::scroll_area::DragScroll::Always,
                             mouse_wheel: false,
                         })
-                        .stick_to_bottom(anchor.is_none() && holo.is_none() && holo_back.is_none());
+                        .stick_to_bottom(anchor.is_none() && holo.is_none() && holo_back.is_none() && !look_up);
                     // zooming: the point under the pointer stays there. Across the scene scales from where the caravan
                     // starts; up and down from the road's line (what is under it does not scale)
                     if let (Some((off, content, s0, start0)), Some(m)) = (road_was, anchor)
@@ -2121,6 +2130,11 @@ impl CaravanView {
                         let o = sw.off_start + (whole - sw.off_start) * out;
                         let most = vec2((content_w.max(view_w) - view_w).max(0.0), (scene_h + GROUND_ROOM - vp_h).max(0.0));
                         area = area.scroll_offset(vec2(o.x.clamp(0.0, most.x), o.y.clamp(0.0, most.y)));
+                    } else if look_up {
+                        let (sx, sh) = satellite_spot(0.0, scene.content_width(&painter), scene.content_height());
+                        let on = vec2(start_x + (sx - PAD) * f_scale, scene_h - 34.0 - sh * f_scale);
+                        let o = on - vec2(view_w / 2.0, vp_h * 0.4);
+                        area = area.scroll_offset(vec2(o.x.max(0.0), o.y.max(0.0)));
                     } else if let Some(h) = holo.as_ref()
                         && has
                     {
@@ -2217,7 +2231,11 @@ impl CaravanView {
                                     u0 + ((u0 * 1.8).min(u0.max(4.5)) - u0) * g
                                 }));
                             }
-                            hits.satellite = Some(Rect::from_center_size(at - vec2(0.0, 3.0 * 3.0 * t.f), vec2(56.0, 30.0) * 3.0 * t.f));
+                            let sr = Rect::from_center_size(at - vec2(0.0, 3.0 * 3.0 * t.f), vec2(56.0, 30.0) * 3.0 * t.f);
+                            hits.satellite = Some(sr);
+                            if holo.is_none() {
+                                crate::guide::mark(ui, "caravan.satellite", sr);
+                            }
                         }
                         let mut xx = PAD;
                         scene.paint_ox(&p2, &t, xx, ground);

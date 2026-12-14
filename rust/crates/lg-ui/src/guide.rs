@@ -130,6 +130,11 @@ fn targets(ctx: &egui::Context) -> Targets {
     ctx.data(|d| d.get_temp::<Targets>(targets_id())).unwrap_or_default()
 }
 
+/// Whether a part of this name is asked to scroll into sight (for views that move their own camera to it).
+pub fn scroll_asked(ctx: &egui::Context, name: &'static str) -> bool {
+    ctx.data(|d| d.get_temp::<Targets>(targets_id()).is_some_and(|t| t.scroll.iter().any(|(n, _)| *n == name)))
+}
+
 fn request_scroll(ctx: &egui::Context, names: Vec<(&'static str, bool)>) {
     ctx.data_mut(|d| d.get_temp_mut_or_default::<Targets>(targets_id()).scroll = names);
 }
@@ -933,6 +938,8 @@ pub struct TourStep {
 pub enum Wait {
     /// A period picked on the Playbag's chart has become the focus (its box in the row, Battles open).
     FocusPeriod,
+    /// A past season's caravan has come down onto the road (the lightning over).
+    PastSeason,
 }
 
 impl Wait {
@@ -940,6 +947,7 @@ impl Wait {
     fn state(self, props: &lg_app::properties::Properties) -> Option<String> {
         match self {
             Wait::FocusPeriod => props.get(crate::focus::KEY).map(str::to_string),
+            Wait::PastSeason => Some(crate::caravan::ERA_ON_ROAD.load(std::sync::atomic::Ordering::Relaxed).to_string()),
         }
     }
 
@@ -947,6 +955,7 @@ impl Wait {
     fn done(self, state: &Option<String>) -> bool {
         match self {
             Wait::FocusPeriod => state.as_deref().is_some_and(|v| v.starts_with("period:")),
+            Wait::PastSeason => state.as_deref().is_some_and(|v| v != "0"),
         }
     }
 }
@@ -1374,6 +1383,47 @@ Click a player: they join your focus row, and Battles shows only your dungeons w
                 Vec::new(),
             ),
             step("That's it for now", "Happy hunting, and keep the realm clean!", None, Vec::new(), Vec::new()),
+        ],
+    }, Tour {
+        id: "v0.2.6",
+        steps: vec![
+            step(
+                "Past seasons",
+                "Your Loot Caravan remembers every season now. The satellite over it keeps them.
+
+Click the satellite.",
+                Some("Guild:Loot Caravan"),
+                vec!["caravan.satellite"],
+                vec!["caravan.satellite"],
+            ),
+            step(
+                "Choose a season",
+                "The hologram shows one season's caravan at a time, the latest at the left, older ones to the right.
+
+Click the arrow to go back to an earlier season.",
+                None,
+                vec!["caravan.holo"],
+                vec!["caravan.holo.older"],
+            ),
+            step(
+                "Bring it down",
+                "That season's caravan, with everyone who rode in it and what they found.
+
+Click it and watch it come down onto the road.",
+                None,
+                vec!["caravan.holo.pic"],
+                vec!["caravan.holo.pic"],
+            )
+            .shown()
+            .waits(Wait::PastSeason),
+            step(
+                "Back to this season",
+                "That is how your guild's caravan looked back then. To return to this season, open the satellite again and bring this season's caravan down.",
+                None,
+                vec!["caravan.satellite"],
+                Vec::new(),
+            ),
+            step("That's it for now", "Happy hunting!", None, Vec::new(), Vec::new()),
         ],
     }]
 }

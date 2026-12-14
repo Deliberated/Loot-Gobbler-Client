@@ -539,7 +539,8 @@ fn main() {
         }
         // "Guild:Loot Caravan": logged in, this data's finds as yours, and guildmates who found a share of them (the
         // last one few enough to walk)
-        if tab == "Guild:Loot Caravan" {
+        // (also for a tour about it: UI_SHOT_TOUR_CARAVAN=1)
+        if tab == "Guild:Loot Caravan" || (tab.starts_with("tour:") && std::env::var("UI_SHOT_TOUR_CARAVAN").is_ok()) {
             use lg_app::guild::{Caravan, CaravanCharacter, CaravanItem, CaravanMember};
             app.server.url = "https://loot.example.com".into();
             app.server.state = lg_app::server::State::Online;
