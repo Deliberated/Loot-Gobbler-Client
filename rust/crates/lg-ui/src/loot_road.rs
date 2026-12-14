@@ -171,7 +171,7 @@ fn pickers(
         // every character together: the latest ones' pictures overlapping
         {
             let runs: usize = roads.iter().map(|r| r.runs).sum();
-            let label = format!("All characters · {}", plural(runs, "run", "runs"));
+            let label = format!("All characters Â· {}", plural(runs, "run", "runs"));
             let faces: Vec<_> = roads
                 .iter()
                 .take(3)
@@ -214,7 +214,7 @@ fn pickers(
             let c = app.characters.get(r.char_id);
             let name = c.map_or("Character".to_string(), |c| c.class_name.clone());
             let dead = c.is_some_and(|c| !c.alive);
-            let label = format!("{name} · {}{}", plural(r.runs, "run", "runs"), if dead { " · dead" } else { "" });
+            let label = format!("{name} Â· {}{}", plural(r.runs, "run", "runs"), if dead { " Â· dead" } else { "" });
             let tex = c.and_then(|c| icons.skin(ui.ctx(), data, if c.skin > 0 { c.skin } else { c.class_type }, c.tex1, c.tex2, 22));
             let tw = ui.painter().layout_no_wrap(label.clone(), f.clone(), p.ink).size().x;
             let (rect, resp) = ui.allocate_exact_size(vec2(tw + 46.0, 30.0), Sense::click());
@@ -374,73 +374,65 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
             painter.image(t.id(), pr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             left -= s + 4.0;
         }
-        crate::jtext::draw(&painter, pos2(left, y + 1.0), Align2::RIGHT_CENTER, &format!("×{}", b.runs.len()), &small, p.ink_muted);
+        crate::jtext::draw(&painter, pos2(left, y + 1.0), Align2::RIGHT_CENTER, &format!("Ã—{}", b.runs.len()), &small, p.ink_muted);
         // the branch through its runs
         painter.line_segment([pos2(x0, y), pos2(x1, y)], Stroke::new(if b.runs.len() > 1 { 4.0 } else { 2.0 }, col));
         for &run in &b.runs {
             painter.circle(pos2(x(run), y), 3.5, p.header, Stroke::new(2.0, col));
         }
         widgets::tip(ui, Rect::from_min_max(pos2(x0 - 4.0, y - 6.0), pos2(x1 + 4.0, y + 6.0)), ("branch", k), &branch_tip(app, b));
-        // the drops above their runs, side by side when one run brought several
-        let mut at_run: Vec<(usize, usize)> = Vec::new();
+        // the drops above their runs; those that would overlap in one stack (opened by hovering it)
+        let mut stacks: Vec<(f32, Vec<usize>)> = Vec::new();
         for (di, d) in b.drops.iter().enumerate() {
-            let nth = match at_run.iter_mut().find(|(r, _)| *r == d.run) {
-                Some((_, n)) => {
-                    *n += 1;
-                    *n - 1
-                }
-                None => {
-                    at_run.push((d.run, 1));
-                    0
-                }
-            };
-            let c = pos2(x(d.run) + nth as f32 * (ICON + 2.0), y - ICON / 2.0 - 7.0);
-            let ir = Rect::from_center_size(c, vec2(ICON, ICON));
-            let stop = matches!(b.end, End::Got { item, .. } if item == d.item) && d.new;
+            match stacks.last_mut() {
+                Some((sx, list)) if x(d.run) < *sx + ICON + 2.0 => list.push(di),
+                _ => stacks.push((x(d.run), vec![di])),
+            }
+        }
+        for (sx, list) in &stacks {
+            let ir = Rect::from_center_size(pos2(*sx, y - ICON / 2.0 - 7.0), vec2(ICON, ICON));
             if let Some(bi) = bi {
-                drop_at.insert((bi, di), ir);
+                for &di in list {
+                    drop_at.insert((bi, di), ir);
+                }
             }
-            let kept = d.kept();
-            painter.rect_filled(ir.expand(1.0), 4.0, if kept { p.gold.gamma_multiply(0.18) } else { Color32::from_black_alpha(60) });
-            if kept {
-                painter.rect_stroke(ir.expand(1.0), 4.0, Stroke::new(2.0, p.gold), egui::StrokeKind::Outside);
+            let stop_of = |d: &lg_app::loot_road::Drop| matches!(b.end, End::Got { item, .. } if item == d.item) && d.new;
+            // in front: the one that ended it, else an equipped one, else a kept one, else the latest
+            let front = list
+                .iter()
+                .copied()
+                .find(|&di| stop_of(&b.drops[di]))
+                .or_else(|| list.iter().copied().find(|&di| b.drops[di].worn.is_some()))
+                .or_else(|| list.iter().copied().find(|&di| b.drops[di].kept()))
+                .unwrap_or(list[list.len() - 1]);
+            if list.len() > 1 {
+                // the mist when any of it was equipped, then up to two more behind, greyed
+                if list.iter().any(|&di| b.drops[di].worn.is_some()) {
+                    widgets::golden_mist(&painter, ir.center() - vec2(2.0, 2.0), ICON * 0.9);
+                }
+                for (n, &di) in list.iter().filter(|&&di| di != front).take(2).enumerate().collect::<Vec<_>>().into_iter().rev() {
+                    let br = ir.translate(-vec2(4.0, 4.0) * (n + 1) as f32);
+                    painter.rect_filled(br.expand(1.0), 4.0, p.header);
+                    painter.rect_stroke(br.expand(1.0), 4.0, Stroke::new(1.0, p.line), egui::StrokeKind::Outside);
+                    if let Some(t) = icons.object(ui.ctx(), data, b.drops[di].item, ICON as u32) {
+                        painter.image(t.id(), br.shrink(1.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::from_gray(120));
+                    }
+                }
             }
-            if let Some(t) = icons.object(ui.ctx(), data, d.item, ICON as u32) {
-                painter.image(t.id(), ir.shrink(1.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            draw_drop(ui, &painter, p, app, icons, ir, &b.drops[front], stop_of(&b.drops[front]), list.len() == 1);
+            if list.len() > 1 {
+                // how many, in the top left corner
+                let c = ir.left_top() + vec2(-3.0, -3.0);
+                painter.circle(c, 7.5, p.gold, Stroke::new(1.0, p.header));
+                crate::jtext::draw(&painter, c + vec2(0.0, 0.5), Align2::CENTER_CENTER, &list.len().to_string(), &text(12.0), p.on_accent);
+                let entries: Vec<(&lg_app::loot_road::Drop, bool, Vec<Vec<(String, Option<Color32>, bool)>>)> =
+                    list.iter().map(|&di| (&b.drops[di], stop_of(&b.drops[di]), drop_lines(app, p, road, b, &b.drops[di]))).collect();
+                drop_stack_panel(ui, p, app, icons, ir.expand(6.0), ("loot-stack", k, *sx as i32), &entries);
+            } else {
+                let d = &b.drops[front];
+                widgets::rich_tip(ui, ir, ("drop", k, d.run, d.item, d.at), &drop_lines(app, p, road, b, d));
+                widgets::item_link(ui, data, ir, d.item);
             }
-            if kept {
-                keep_mark(ui, &painter, p, app, icons, ir, d);
-            }
-            if stop {
-                // the flag on the loot that ended it
-                let fx = ir.right() - 1.0;
-                painter.line_segment([pos2(fx, ir.top() - 8.0), pos2(fx, ir.top() + 2.0)], Stroke::new(1.5, p.gold));
-                painter.add(egui::Shape::convex_polygon(
-                    vec![pos2(fx, ir.top() - 8.0), pos2(fx + 8.0, ir.top() - 5.5), pos2(fx, ir.top() - 3.0)],
-                    p.gold,
-                    Stroke::NONE,
-                ));
-            }
-            let mut lines = widgets::item_tip_lines(data, d.item, None, "");
-            let when = app.zone.local_date_time(d.at);
-            lines.push(vec![(
-                format!("{} run {} of {}, {}", b.dungeon, position(b, d.run), b.runs.len(), when[..when.len().min(16)].replace('T', " ")),
-                Some(p.ink_soft),
-                false,
-            )]);
-            if road.char_id == 0
-                && let Some(c) = app.characters.get(d.by)
-            {
-                lines.push(vec![(format!("Run by your {}", c.class_name), Some(p.ink_soft), false)]);
-            }
-            for k in keep_words(app, d) {
-                lines.push(vec![(k, Some(p.gold), false)]);
-            }
-            if !d.new {
-                lines.push(vec![("Not the first from here".into(), Some(p.ink_muted), false)]);
-            }
-            widgets::rich_tip(ui, ir, ("drop", k, d.run, d.item, d.at), &lines);
-            widgets::item_link(ui, data, ir, d.item);
         }
         // why it ended
         let words = end_words(app, b.end);
@@ -534,6 +526,129 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
         let t = format!("+ {} with nothing kept: the dots on the runs' line", plural(road.others.len(), "dungeon", "dungeons"));
         crate::jtext::draw(&painter, pos2(r.left() + NAMES_W, r.bottom() - 10.0), Align2::LEFT_CENTER, &t, &small, p.ink_muted);
     }
+}
+
+/// One drop's picture: the golden mist behind it when equipped, its frame (gold when kept), the item, where it was
+/// kept in the corner, and the flag when it ended the branch.
+#[allow(clippy::too_many_arguments)]
+fn draw_drop(
+    ui: &Ui,
+    painter: &egui::Painter,
+    p: &Palette,
+    app: &App,
+    icons: &mut crate::icons::Icons,
+    ir: Rect,
+    d: &lg_app::loot_road::Drop,
+    stop: bool,
+    mist: bool,
+) {
+    let kept = d.kept();
+    if mist && d.worn.is_some() {
+        widgets::golden_mist(painter, ir.center(), ir.width() * 0.9);
+    }
+    painter.rect_filled(ir.expand(1.0), 4.0, if kept { Color32::from_rgb(0x4A, 0x3A, 0x18) } else { p.header });
+    if kept {
+        painter.rect_stroke(ir.expand(1.0), 4.0, Stroke::new(2.0, p.gold), egui::StrokeKind::Outside);
+    }
+    if let Some(t) = icons.object(ui.ctx(), app.world.data(), d.item, ir.width() as u32) {
+        painter.image(t.id(), ir.shrink(1.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    }
+    if kept {
+        keep_mark(ui, painter, p, app, icons, ir, d);
+    }
+    if stop {
+        // the flag on the loot that ended it
+        let fx = ir.right() - 1.0;
+        painter.line_segment([pos2(fx, ir.top() - 8.0), pos2(fx, ir.top() + 2.0)], Stroke::new(1.5, p.gold));
+        painter.add(egui::Shape::convex_polygon(
+            vec![pos2(fx, ir.top() - 8.0), pos2(fx + 8.0, ir.top() - 5.5), pos2(fx, ir.top() - 3.0)],
+            p.gold,
+            Stroke::NONE,
+        ));
+    }
+}
+
+/// A drop's tooltip: the item, which run brought it, whose (all characters together), how it was kept.
+fn drop_lines(app: &App, p: &Palette, road: &Road, b: &Branch, d: &lg_app::loot_road::Drop) -> Vec<Vec<(String, Option<Color32>, bool)>> {
+    let mut lines = widgets::item_tip_lines(app.world.data(), d.item, None, "");
+    let when = app.zone.local_date_time(d.at);
+    lines.push(vec![(
+        format!("{} run {} of {}, {}", b.dungeon, position(b, d.run), b.runs.len(), when[..when.len().min(16)].replace('T', " ")),
+        Some(p.ink_soft),
+        false,
+    )]);
+    if road.char_id == 0
+        && let Some(c) = app.characters.get(d.by)
+    {
+        lines.push(vec![(format!("Run by your {}", c.class_name), Some(p.ink_soft), false)]);
+    }
+    for k in keep_words(app, d) {
+        lines.push(vec![(k, Some(p.gold), false)]);
+    }
+    if !d.new {
+        lines.push(vec![("Not the first from here".into(), Some(p.ink_muted), false)]);
+    }
+    lines
+}
+
+/// A stack's drops folded open above it while the mouse is on it (as the route's stacks open): each drop as on the
+/// road, its tooltip on hover, clicked: its item. Open while the mouse is on the stack, the panel, or crossing the gap
+/// between them.
+#[allow(clippy::type_complexity)]
+fn drop_stack_panel(
+    ui: &Ui,
+    p: &Palette,
+    app: &App,
+    icons: &mut crate::icons::Icons,
+    ir: Rect,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    entries: &[(&lg_app::loot_road::Drop, bool, Vec<Vec<(String, Option<Color32>, bool)>>)],
+) {
+    const CELL: f32 = 44.0;
+    const BIG: f32 = 32.0;
+    const PER_ROW: usize = 8;
+    let cols = entries.len().min(PER_ROW);
+    let rows = entries.len().div_ceil(PER_ROW);
+    let (w, h) = (cols as f32 * CELL + 16.0, rows as f32 * CELL + 16.0);
+    let panel = Rect::from_min_size(pos2(ir.center().x - 20.0, ir.top() - 8.0 - h), vec2(w, h));
+    let hover = ui.input(|i| i.pointer.hover_pos());
+    let id = ui.scope_id().with(salt);
+    let was_open: bool = ui.data(|m| m.get_temp(id)).unwrap_or(false);
+    // only where the stack is seen: not scrolled away, nor under another window
+    let seen = |q: egui::Pos2| ui.clip_rect().contains(q) && ui.ctx().layer_id_at(q) == Some(ui.layer_id());
+    let on_stack = hover.is_some_and(|q| ir.contains(q) && seen(q));
+    let gap = Rect::from_min_max(pos2(ir.left(), panel.bottom() - 2.0), pos2(ir.right(), ir.top() + 2.0));
+    let open = on_stack || (was_open && hover.is_some_and(|q| panel.contains(q) || gap.contains(q)));
+    ui.data_mut(|m| m.insert_temp(id, open));
+    let t = ui.ctx().animate_bool_with_time(id.with("t"), open, 0.2);
+    if t <= 0.0 {
+        return;
+    }
+    egui::Area::new(id.with("panel")).order(egui::Order::Foreground).fixed_pos(panel.min).show(ui.ctx(), |aui| {
+        let (area, _) = aui.allocate_exact_size(panel.size(), Sense::hover());
+        let mut painter = aui.painter().clone();
+        painter.set_opacity(t);
+        let e = 1.0 - (1.0 - t) * (1.0 - t);
+        let from = ir.center();
+        let grown = Rect::from_center_size(
+            area.center() + (from - area.center()) * (1.0 - e) * 0.6,
+            vec2(area.width() * (0.5 + 0.5 * e), area.height() * (0.5 + 0.5 * e)),
+        );
+        painter.rect(grown, 6.0, p.header, Stroke::new(1.0, p.gold.gamma_multiply(0.6)), egui::StrokeKind::Inside);
+        for (k, (d, stop, lines)) in entries.iter().enumerate() {
+            let (c, rw) = ((k % PER_ROW) as f32, (k / PER_ROW) as f32);
+            let cell = Rect::from_min_size(pos2(area.left() + 8.0 + c * CELL, area.top() + 8.0 + rw * CELL), vec2(CELL, CELL));
+            let cell = Rect::from_center_size(cell.center() + (from - cell.center()) * (1.0 - e) * 0.6, cell.size());
+            let size = BIG * (0.6 + 0.4 * e);
+            let pic = Rect::from_center_size(cell.center(), vec2(size, size));
+            draw_drop(aui, &painter, p, app, icons, pic, d, *stop, true);
+            if t > 0.99 {
+                widgets::rich_tip(aui, cell, ("loot-stack-drop", k, d.item, d.at), lines);
+                widgets::item_link(aui, app.world.data(), cell, d.item);
+            }
+        }
+    });
+    ui.ctx().request_repaint();
 }
 
 /// How a drop was kept, in its corner: the character that equipped it, else the vault chest it went to, else F for
