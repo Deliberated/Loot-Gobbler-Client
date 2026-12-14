@@ -2189,7 +2189,10 @@ impl CaravanView {
                         let sr = Rect::from_min_size(all.min, vec2(sw, scene_h));
                         // (dragged past its ends, the scene springing back: the country goes on there too)
                         let clip = ui.clip_rect();
-                        let wide = Rect::from_x_y_ranges(sr.left().min(clip.left())..=sr.right().max(clip.right()), sr.y_range());
+                        let wide = Rect::from_x_y_ranges(
+                            sr.left().min(clip.left())..=sr.right().max(clip.right()),
+                            sr.top().min(clip.top())..=sr.bottom(),
+                        );
                         let p2 = ui.painter().with_clip_rect(wide.intersect(clip));
                         let extra = scene_h - HEIGHT;
                         // the light of the hour (the plain night unless the surroundings are on)
@@ -2208,9 +2211,9 @@ impl CaravanView {
                         // ground under the road: a kerb, a pavement, a verge with bushes rolling by, down to the bottom
                         let under = Rect::from_min_size(
                             pos2(left, gy + 34.0),
-                            vec2(land.width(), ((all.bottom() - gy) / k - 34.0).max(GROUND_ROOM)),
+                            vec2(land.width(), ((all.bottom().max(clip.bottom()) - gy) / k - 34.0).max(GROUND_ROOM)),
                         );
-                        let all_wide = Rect::from_x_y_ranges(wide.x_range(), all.y_range());
+                        let all_wide = Rect::from_x_y_ranges(wide.x_range(), all.top().min(clip.top())..=all.bottom().max(clip.bottom()));
                         scaled(&ui.painter().with_clip_rect(all_wide.intersect(clip)), k, anchor, |p| {
                             p.rect_filled(under, 0.0, GROUND);
                             under_road(p, under, dist, light.night);
