@@ -87,6 +87,14 @@ fn main() {
         lg_ui::caravan::HOLO_MOCKUP.store(true, std::sync::atomic::Ordering::Relaxed);
         lg_ui::caravan::HOLO_PREVIEW.store((at * 1000.0) as u32, std::sync::atomic::Ordering::Relaxed);
     }
+    // UI_SHOT_SWAP=<season>,<ms>: the lightning bringing that season's caravan down, that far in
+    if let Some((k, ms)) = std::env::var("UI_SHOT_SWAP").ok().and_then(|v| {
+        let (a, b) = v.split_once(',')?;
+        Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<u32>().ok()?))
+    }) {
+        lg_ui::caravan::HOLO_MOCKUP.store(true, std::sync::atomic::Ordering::Relaxed);
+        lg_ui::caravan::SWAP_PREVIEW.store(k * 100_000 + ms, std::sync::atomic::Ordering::Relaxed);
+    }
     if let Some(n) = std::env::var("UI_SHOT_HOLO_SEASON").ok().and_then(|v| v.trim().parse::<usize>().ok()) {
         lg_ui::caravan::HOLO_SEASON.store(n, std::sync::atomic::Ordering::Relaxed);
     }

@@ -15,13 +15,15 @@ const BEAM_AT: f32 = 1.1;
 const UNFOLD_AT: f32 = 1.35;
 const OPEN: f32 = 1.9;
 
-/// The past seasons shown (made up: the names are placeholders), the last one first.
-const SEASONS: [(&str, &str); 4] = [
-    ("The Whispers of Skuld", "Oct 7 - Dec 1, 2026"),
-    ("Season of the Drowned Crown", "Aug 12 - Oct 7, 2026"),
-    ("Embers of the Mad God", "Jun 17 - Aug 12, 2026"),
-    ("The Shattered Tide", "Apr 22 - Jun 17, 2026"),
-];
+/// A season the hologram shows (the one running now first, then the past ones, the latest first): its first battle
+/// pass's name, the second's (from half way; none yet), its dates, its caravan (the guild's members with what they
+/// found in it).
+pub(super) struct Era {
+    pub title: String,
+    pub second: Option<String>,
+    pub dates: String,
+    pub members: Vec<CaravanMember>,
+}
 
 pub(super) struct Holo {
     /// When the satellite was clicked (the frame clock, s), and when closing began.
@@ -34,11 +36,13 @@ pub(super) struct Holo {
     switched: f64,
     /// Pictures: the timeline held there.
     fixed: Option<f32>,
+    /// The season whose caravan was clicked (to bring down), until taken.
+    brought: Option<usize>,
 }
 
 impl Holo {
-    pub(super) fn open(now: f64, from: Vec2) -> Self {
-        Holo { opened: now, closing: None, from: Some(from), season: 0, switched: -10.0, fixed: None }
+    pub(super) fn open(now: f64, from: Vec2, season: usize) -> Self {
+        Holo { opened: now, closing: None, from: Some(from), season, switched: -10.0, fixed: None, brought: None }
     }
 
     /// How far the satellite has come down (0 up in the sky, 1 at its spot over the caravan).
@@ -51,6 +55,11 @@ impl Holo {
         self.closing.is_none()
     }
 
+    /// The season clicked to bring down (once).
+    pub(super) fn take_brought(&mut self) -> Option<usize> {
+        self.brought.take()
+    }
+
     pub(super) fn from_view(&self) -> Option<Vec2> {
         self.from
     }
@@ -61,7 +70,7 @@ impl Holo {
     }
 
     pub(super) fn picture(at: f32, season: usize) -> Self {
-        Holo { opened: 0.0, closing: None, from: None, season: season.min(SEASONS.len() - 1), switched: -10.0, fixed: Some(at) }
+        Holo { opened: 0.0, closing: None, from: None, season, switched: -10.0, fixed: Some(at), brought: None }
     }
 
     /// Where along the timeline (0 closed, `OPEN` and over: open).
@@ -96,20 +105,6 @@ fn ellipse(p: &egui::Painter, c: Pos2, rx: f32, ry: f32, fill: Color32) {
 
 fn ring(p: &egui::Painter, c: Pos2, rx: f32, ry: f32, w: f32, col: Color32) {
     p.add(Shape::ellipse_stroke(c, vec2(rx, ry), Stroke::new(w, col)));
-}
-
-/// A season's caravan (made up from the one shown: each season someone else leads, with fewer finds).
-fn season_members(members: &[&CaravanMember], k: usize) -> Vec<CaravanMember> {
-    let n = members.len().max(1);
-    (0..members.len())
-        .map(|i| {
-            let m = members[(i + k) % n];
-            let mut c = m.clone();
-            c.items = m.items.iter().enumerate().filter(|(j, _)| j % (k + 1) == 0).map(|(_, it)| it.clone()).collect();
-            c.total = (m.total / (k as i64 + 1)).max(c.items.len() as i64);
-            c
-        })
-        .collect()
 }
 
 /// A guildmate's character standing, `r` its sprite's square, facing left or right.
@@ -267,7 +262,8 @@ impl Holo {
         icons: &mut crate::icons::Icons,
         data: &GameData,
         weights: &lg_app::server::ScoreWeights,
-        members: &[&CaravanMember],
+        eras: &[Era],
+        era_now: usize,
         vp: Rect,
         gold: Color32,
         phase: f64,
@@ -326,20 +322,38 @@ impl Holo {
         hp.rect_stroke(frame, 6.0, Stroke::new(1.5, HOLO_DIM.gamma_multiply(flick)), StrokeKind::Inside);
         brackets(&hp, frame.shrink(6.0), 22.0 * s, HOLO.gamma_multiply(flick));
         // the season shown and what is in it
+        let n = eras.len().max(1);
+        self.season = self.season.min(n - 1);
         let k = self.season;
-        let sm = season_members(members, k);
+        let empty = Era { title: "This season".into(), second: None, dates: String::new(), members: Vec::new() };
+        let era = eras.get(k).unwrap_or(&empty);
+        let sm = &era.members;
         let riders: Vec<&CaravanMember> = sm.iter().filter(|m| m.total >= WALK_BELOW).collect();
         let items: i64 = sm.iter().map(|m| m.total).sum();
         // its name, its dates, a dot for each season
         let mut y = frame.top() + 16.0 * s;
-        let r = jtext::draw(&hp, pos2(cx, y), Align2::CENTER_TOP, "PAST SEASONS", &text((15.0 * s).max(12.0)), HOLO_DIM);
+        let what = match (k, k == era_now) {
+            (0, true) => "THIS SEASON  ·  ON THE ROAD",
+            (0, false) => "THIS SEASON",
+            (_, true) => "PAST SEASON  ·  ON THE ROAD",
+            _ => "PAST SEASON",
+        };
+        let r = jtext::draw(&hp, pos2(cx, y), Align2::CENTER_TOP, what, &text((15.0 * s).max(12.0)), HOLO_DIM);
         y = r.bottom() + 4.0 * s;
-        let r = jtext::draw(&hp, pos2(cx, y), Align2::CENTER_TOP, &SEASONS[k].0.to_uppercase(), &crate::theme::head(30.0 * s), HOLO);
+        let r = jtext::draw(&hp, pos2(cx, y), Align2::CENTER_TOP, &era.title.to_uppercase(), &crate::theme::head(30.0 * s), HOLO);
         y = r.bottom() + 4.0 * s;
-        let line = format!("{}  ·  {} wagons  ·  {} items", SEASONS[k].1, riders.len(), crate::profile::num(items));
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(two) = &era.second {
+            parts.push(format!("with {two}"));
+        }
+        if !era.dates.is_empty() {
+            parts.push(era.dates.clone());
+        }
+        parts.push(format!("{} wagons", riders.len()));
+        parts.push(format!("{} items", crate::profile::num(items)));
+        let line = parts.join("  ·  ");
         let r = jtext::draw(&hp, pos2(cx, y), Align2::CENTER_TOP, &line, &text((17.0 * s).max(13.0)), HOLO.gamma_multiply(0.8));
         y = r.bottom() + 10.0 * s;
-        let n = SEASONS.len();
         for i in 0..n {
             // the oldest at the left
             let x = cx + (i as f32 - (n as f32 - 1.0) / 2.0) * 16.0 * s;
@@ -493,13 +507,19 @@ impl Holo {
                 self.switched = now;
             }
         }
-        // the caravan pictured: a click brings it down (not built yet)
+        // the caravan pictured: a click brings it down (the hologram closes, the lightning swaps the wagons)
         let pr = ui.interact(pic, ids.with("pic"), Sense::click());
         if pr.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             hp.rect_stroke(pic, 0.0, Stroke::new(2.0, HOLO), StrokeKind::Outside);
         }
-        let _ = pr.on_hover_text("Click: bring this season's caravan down onto the road (not built yet)");
+        let tip = if k == era_now { "Click: back to the road (this caravan is on it)" } else { "Click: bring this season's caravan down onto the road" };
+        if pr.on_hover_text(tip).clicked() {
+            if k != era_now {
+                self.brought = Some(k);
+            }
+            close = true;
+        }
         for (r, tip) in tips {
             let _ = ui.interact(r, ids.with(&tip), Sense::hover()).on_hover_text(tip);
         }

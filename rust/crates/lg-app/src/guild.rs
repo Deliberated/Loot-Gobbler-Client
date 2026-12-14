@@ -74,6 +74,11 @@ pub struct CaravanItem {
 }
 
 impl CaravanItem {
+    /// Whether it was found before `end` (epoch ms, 0: no end), as [`CaravanItem::since`] reads its time.
+    pub fn before(&self, end: i64) -> bool {
+        end <= 0 || !self.since(end)
+    }
+
     /// Whether it was found since `start` (epoch ms, 0: always): by its exact time when known, else by its time,
     /// the player's local time read as UTC (a few hours off at most), as the server counts it.
     pub fn since(&self, start: i64) -> bool {
@@ -86,6 +91,52 @@ impl CaravanItem {
         let utc = crate::localtime::instant(start - start.rem_euclid(1000));
         self.time.as_str() >= utc.trim_end_matches('Z')
     }
+}
+
+/// One of the game's season tracks (a battle pass) as known: the server's list, or the game's own missions.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct KnownSeason {
+    pub id: i64,
+    pub name: String,
+    /// When it ends (epoch ms).
+    pub end: i64,
+}
+
+/// A whole season: the game runs two battle passes in one, the first all season long and the second from half way,
+/// both ending together. Its passes' names and ids (the first pass first: the lower id), when it began (epoch ms: the
+/// season before's end; 0 not known) and when it ends.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SeasonSpan {
+    pub ids: Vec<i64>,
+    pub names: Vec<String>,
+    pub start: i64,
+    pub end: i64,
+}
+
+/// The seasons known (tracks ending at the same moment are one season), the latest first, each with its start;
+/// those over by `now` only when `past`, else all.
+pub fn season_spans(known: &[KnownSeason], now: i64, past: bool) -> Vec<SeasonSpan> {
+    let mut tracks: Vec<&KnownSeason> = known.iter().filter(|s| s.end > 0).collect();
+    tracks.sort_by_key(|s| (s.end, s.id));
+    tracks.dedup_by_key(|s| s.id);
+    let mut spans: Vec<SeasonSpan> = Vec::new();
+    for s in tracks {
+        match spans.last_mut() {
+            Some(last) if last.end == s.end => {
+                last.ids.push(s.id);
+                last.names.push(s.name.clone());
+            }
+            _ => {
+                let start = spans.last().map_or(0, |l| l.end);
+                spans.push(SeasonSpan { ids: vec![s.id], names: vec![s.name.clone()], start, end: s.end });
+            }
+        }
+    }
+    if past {
+        spans.retain(|s| s.end <= now);
+    }
+    spans.reverse();
+    spans
 }
 
 /// The season running now, as the server knows it from the game: its names (the main one first), when it began
@@ -1014,6 +1065,8 @@ pub struct GuildState {
     pub(crate) upe_again: bool,
     /// The guild's drops kept on this PC: the caravan's items once it has caught up.
     pub log: crate::drop_log::DropLog,
+    /// Every season track the server knows (its `/seasons`), as last asked.
+    pub seasons: Vec<KnownSeason>,
 }
 
 fn add_clear(m: &mut QuestMap, c: QuestMapClear) {
@@ -1141,6 +1194,38 @@ fn add_item(c: &mut Caravan, id: i64, ign: &str, item: CaravanItem) {
 
 #[cfg(test)]
 mod tests {
+    use super::{KnownSeason, SeasonSpan, season_spans};
+
+    /// The two battle passes of a season (ending together) are one season; a season starts at the one before's end;
+    /// the first known has no start.
+    #[test]
+    fn a_seasons_two_passes_are_one_season() {
+        let k = |id: i64, name: &str, end: i64| KnownSeason { id, name: name.into(), end };
+        let known = vec![
+            k(59, "Frostbound Trials", 3_000),
+            k(57, "Slithering Trenches", 2_000),
+            k(55, "The Whispers of Skuld", 2_000),
+            // reported twice
+            k(55, "The Whispers of Skuld", 2_000),
+        ];
+        let skuld = SeasonSpan {
+            ids: vec![55, 57],
+            names: vec!["The Whispers of Skuld".into(), "Slithering Trenches".into()],
+            start: 0,
+            end: 2_000,
+        };
+        let frost = SeasonSpan { ids: vec![59], names: vec!["Frostbound Trials".into()], start: 2_000, end: 3_000 };
+        assert_eq!(season_spans(&known, 2_500, false), vec![frost.clone(), skuld.clone()]);
+        assert_eq!(season_spans(&known, 2_500, true), vec![skuld]);
+        // the second pass of the season running now, listed from half way: still one season
+        let mut more = known.clone();
+        more.push(k(61, "Second Pass", 3_000));
+        let all = season_spans(&more, 2_500, false);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].ids, vec![59, 61]);
+        assert_eq!(all[0].start, 2_000);
+    }
+
     use super::*;
 
     #[test]

@@ -1210,6 +1210,21 @@ impl Connection {
                     self.caravan_load();
                 }
             }
+            "seasons_all" => {
+                self.guild.seasons = match j.get("seasons") {
+                    Some(Json::Array(a)) => a
+                        .iter()
+                        .map(|x| crate::guild::KnownSeason {
+                            id: long(x.get("id")),
+                            name: text(x.get("name")),
+                            end: long(x.get("end")),
+                        })
+                        .filter(|x| x.id > 0 && x.end > 0)
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                self.guild.version += 1;
+            }
             "daily" => {
                 self.guild_daily = Some(Ok(crate::playbag::daily_of(&j)));
                 self.daily_version += 1;
@@ -1510,6 +1525,8 @@ impl Connection {
         self.guild.caravan_loading = true;
         let range = if self.caravan_all_time { "all" } else { "season" };
         self.call("GET", &format!("/guild/caravan?range={range}"), None, "caravan");
+        // the seasons known (the past ones' caravans), with each load
+        self.call("GET", "/seasons", None, "seasons_all");
     }
 
     /// The guild's game mode runs, to compare them; asked while loading: once more afterwards.

@@ -56,6 +56,9 @@ pub static HOLO_MOCKUP: std::sync::atomic::AtomicBool = std::sync::atomic::Atomi
 /// Pictures: the hologram open, held this far along its opening (ms; none: `u32::MAX`), on this past season.
 pub static HOLO_PREVIEW: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
 pub static HOLO_SEASON: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Pictures: a change to this season's caravan held this far into its lightning (ms after the hologram folded;
+/// none: `u32::MAX`), as `season * 100_000 + ms`.
+pub static SWAP_PREVIEW: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
 #[path = "caravan_holo.rs"]
 mod holo;
 /// How a balloon is tied to its wagon (each player picks: 0 two ropes, 1 one thick rope to a ring, 2 two chains,
@@ -105,6 +108,126 @@ fn sky(p: &egui::Painter, t: &T, ground: f32, caravan_w: f32, phase: f64, night:
     if night > 0.6 {
         crate::guild::moon(p, t.p(PAD + caravan_w * 0.92, ground - 380.0), t.f);
     }
+}
+
+/// A date as "Dec 1, 2026" (UTC).
+fn day(ms: i64) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let iso = lg_app::localtime::instant(ms);
+    let (y, m, d) = (&iso[0..4], iso[5..7].parse::<usize>().unwrap_or(1), iso[8..10].parse::<u32>().unwrap_or(1));
+    format!("{} {d}, {y}", MONTHS[(m - 1).min(11)])
+}
+
+/// The seasons for the hologram: the one running now (the caravan as the server sent it), then each past one (the
+/// game's two battle passes ending together are one season) with the guild's members and what the drop log has of
+/// theirs from it, the latest first.
+fn eras(
+    guild: &lg_app::guild::GuildState,
+    missions: Option<&[lg_app::missions::Season]>,
+    season: Option<&lg_app::guild::CaravanSeason>,
+    members: &[&CaravanMember],
+    data: &GameData,
+    weights: &lg_app::server::ScoreWeights,
+    now: i64,
+) -> Vec<holo::Era> {
+    use lg_app::guild::KnownSeason;
+    let mut known: Vec<KnownSeason> = guild.seasons.clone();
+    for s in missions.unwrap_or_default() {
+        if s.end_date > 0 {
+            known.push(KnownSeason { id: i64::from(s.id), name: s.name.clone().unwrap_or_default(), end: s.end_date * 1000 });
+        }
+    }
+    if let Some(cs) = season
+        && cs.end > 0
+    {
+        for (id, name) in cs.ids.iter().zip(&cs.names) {
+            known.push(KnownSeason { id: *id, name: name.clone(), end: cs.end });
+        }
+    }
+    // the season before the one running now, when nothing names it (the game no longer lists a season once over)
+    if let Some(cs) = season
+        && cs.start > 0
+        && cs.start <= now
+        && !known.iter().any(|k| k.end == cs.start)
+    {
+        known.push(KnownSeason { id: -1, name: "Last season".into(), end: cs.start });
+    }
+    let spans = lg_app::guild::season_spans(&known, now, false);
+    let running = spans.iter().find(|s| s.end > now);
+    let names = |s: &lg_app::guild::SeasonSpan| (s.names.first().cloned().unwrap_or_default(), s.names.get(1).cloned());
+    let (title, second) = running.map(names).unwrap_or(("This season".into(), None));
+    let start = season.map_or(0, |s| s.start).max(running.map_or(0, |s| s.start));
+    let mut out = vec![holo::Era {
+        title,
+        second,
+        dates: if start > 0 { format!("since {}", day(start)) } else { String::new() },
+        members: members.iter().map(|m| (*m).clone()).collect(),
+    }];
+    for span in spans.iter().filter(|s| s.end <= now) {
+        let mut ms: Vec<CaravanMember> = members
+            .iter()
+            .map(|m| {
+                let mut c = (*m).clone();
+                c.items = guild.log.items(m.id, span.start).into_iter().filter(|i| i.before(span.end)).collect();
+                c.total = c.items.len() as i64;
+                c.by_bag.clear();
+                for i in &c.items {
+                    match c.by_bag.iter_mut().find(|b| b.0 == i.bag) {
+                        Some(b) => b.1 += 1,
+                        None => c.by_bag.push((i.bag.clone(), 1)),
+                    }
+                }
+                c.last_drop = c.items.first().map(|i| i.time.clone());
+                c.tally.clear();
+                c
+            })
+            .filter(|m| m.total > 0)
+            .collect();
+        ms.sort_by(|a, b| score(data, weights, b).total_cmp(&score(data, weights, a)).then(b.total.cmp(&a.total)));
+        let (title, second) = names(span);
+        let dates = if span.start > 0 { format!("{} - {}", day(span.start), day(span.end)) } else { format!("until {}", day(span.end)) };
+        out.push(holo::Era { title, second, dates, members: ms });
+    }
+    out
+}
+
+/// A bolt of lightning from `from` down to `to`, `age` seconds into its 0.4 s (fading), zigzagging anew every few
+/// frames (`seed`); `f` the scene's scale.
+fn lightning(p: &egui::Painter, from: Pos2, to: Pos2, seed: i64, age: f32, f: f32) {
+    let fade = (1.0 - age / 0.4).clamp(0.0, 1.0);
+    if fade <= 0.0 {
+        return;
+    }
+    let mut rnd = lg_app::java::JavaRandom::new(seed);
+    // zigzags as wide as a fair share of its length
+    let jag = ((to - from).length() / 16.0).clamp(10.0, 46.0);
+    let n = 16;
+    let pts: Vec<Pos2> = (0..=n)
+        .map(|k| {
+            let u = k as f32 / n as f32;
+            let q = from + (to - from) * u;
+            if k == 0 || k == n { q } else { q + vec2((rnd.next_int(1000) as f32 / 500.0 - 1.0) * jag, 0.0) }
+        })
+        .collect();
+    // a branch off it, part way down
+    let b0 = pts[n / 2];
+    let side = if rnd.next_int(2) == 0 { -1.0 } else { 1.0 };
+    let branch: Vec<Pos2> = (0..4)
+        .map(|k| b0 + vec2(side * k as f32 * jag * 0.9, k as f32 * jag * 0.8 + (rnd.next_int(100) as f32 / 100.0) * jag * 0.4))
+        .collect();
+    let w = f.clamp(0.8, 1.6);
+    for (width, col) in [
+        (30.0 * w, Color32::from_rgba_unmultiplied(90, 190, 255, (45.0 * fade) as u8)),
+        (14.0 * w, Color32::from_rgba_unmultiplied(130, 220, 255, (110.0 * fade) as u8)),
+        (6.0 * w, Color32::from_rgba_unmultiplied(200, 245, 255, (220.0 * fade) as u8)),
+        (2.5 * w, Color32::from_rgba_unmultiplied(255, 255, 255, (255.0 * fade) as u8)),
+    ] {
+        p.add(egui::Shape::line(pts.clone(), Stroke::new(width, col)));
+        p.add(egui::Shape::line(branch.clone(), Stroke::new(width * 0.6, col)));
+    }
+    // where it strikes: a burst of light
+    p.circle_filled(to, 46.0 * f.max(0.4) * (0.6 + fade * 0.4), Color32::from_rgba_unmultiplied(140, 225, 255, (90.0 * fade) as u8));
+    p.circle_filled(to, 16.0 * f.max(0.4), Color32::from_rgba_unmultiplied(255, 255, 255, (200.0 * fade) as u8));
 }
 
 /// What `draw` paints at scale 1 scaled by `k` about `anchor` (the painter's clip kept): `draw` is given the clip
@@ -429,6 +552,12 @@ pub struct CaravanView {
     /// The scene's point (across, above the road; at scale 1) in the middle of the view when it was clicked: the
     /// view goes back to it on closing.
     holo_back: Option<(f32, f32)>,
+    /// The season whose caravan is on the road (0 the one running now, then the past ones, the latest first), and
+    /// a change of it under way: from, to, when the hologram was told (the frame clock, s).
+    era: usize,
+    swap: Option<(usize, usize, f64)>,
+    /// The seasons (see `eras`), and what they were made from.
+    eras: Option<((u64, usize, usize, usize, i64), Vec<holo::Era>)>,
 }
 
 /// Mockups: the wheels in a style (0 four spokes, 1 six spokes, 2 a solid plank disc, 3 an iron rim with eight spokes)
@@ -1636,6 +1765,73 @@ impl CaravanView {
             self.picked = members.first().map_or(-1, |m| m.id);
         }
         let me = app.server.user.as_ref().map_or(-1, |u| u.id);
+        // mockup: the seasons (made when the hologram or a past season's caravan needs them)
+        let frame_s = ui.input(|i| i.time);
+        let holo_on_now = HOLO_MOCKUP.load(std::sync::atomic::Ordering::Relaxed);
+        if !holo_on_now {
+            (self.era, self.swap) = (0, None);
+        }
+        let held_swap = SWAP_PREVIEW.load(std::sync::atomic::Ordering::Relaxed);
+        if holo_on_now && held_swap != u32::MAX {
+            self.swap = Some((0, (held_swap / 100_000) as usize, frame_s - 1.1 - f64::from(held_swap % 100_000) / 1000.0));
+        }
+        let need_eras = holo_on_now && (self.holo.is_some() || self.era != 0 || self.swap.is_some() || HOLO_PREVIEW.load(std::sync::atomic::Ordering::Relaxed) != u32::MAX);
+        if need_eras {
+            let key = (
+                guild.version,
+                guild.log.drops.len(),
+                guild.seasons.len(),
+                app.missions.defs.as_ref().map_or(0, |d| d.len()),
+                c.now / 3_600_000,
+            );
+            if self.eras.as_ref().is_none_or(|(k, _)| *k != key) {
+                let built = eras(guild, app.missions.defs.as_deref(), caravan.map(|c| &c.season), &members, data, weights, c.now);
+                self.eras = Some((key, built));
+            }
+        }
+        let era_list: &[holo::Era] = match (&self.eras, need_eras) {
+            (Some((_, v)), true) => v,
+            _ => &[],
+        };
+        let era_now = self.era.min(era_list.len().saturating_sub(1));
+        // the members of a season on the road (0: the caravan as it is)
+        let of_era = |k: usize| -> Vec<&CaravanMember> {
+            match era_list.get(k) {
+                Some(e) if k > 0 => e.members.iter().collect(),
+                _ => members.clone(),
+            }
+        };
+        fn split(v: Vec<&CaravanMember>) -> (Vec<&CaravanMember>, Vec<&CaravanMember>) {
+            v.into_iter().partition(|m| m.total >= WALK_BELOW)
+        }
+        // a change of season under way: the hologram folds away, then lightning swaps the wagons one at a time
+        const LEAD: f64 = 1.1;
+        const STEP: f64 = 0.55;
+        let mut strikes: Vec<(usize, f32)> = Vec::new();
+        let (road_riders, road_walkers) = match self.swap {
+            Some((from, to, at)) if !era_list.is_empty() => {
+                let ((rf, wf), (rt, wt)) = (split(of_era(from)), split(of_era(to)));
+                let n = rf.len().max(rt.len());
+                let t = frame_s - at - LEAD;
+                let switched = |i: usize| t >= i as f64 * STEP + 0.08;
+                for i in 0..=n {
+                    let age = t - i as f64 * STEP;
+                    if (0.0..0.4).contains(&age) {
+                        strikes.push((i, age as f32));
+                    }
+                }
+                ui.ctx().request_repaint();
+                if t > n as f64 * STEP + 0.8 && held_swap == u32::MAX {
+                    self.era = to;
+                    self.swap = None;
+                }
+                let riders: Vec<&CaravanMember> =
+                    (0..n).filter_map(|i| if switched(i) { rt.get(i).copied() } else { rf.get(i).copied() }).collect();
+                (riders, if switched(n) { wt } else { wf })
+            }
+            _ => split(of_era(era_now)),
+        };
+        let strikes_n = road_riders.len();
         // the first look after a start: you picked and zoomed in on (not kept as the zoom wanted)
         if self.focus == 0 && FOCUS_ON_START.load(std::sync::atomic::Ordering::Relaxed) && members.iter().any(|m| m.id == me) {
             self.focus = 1;
@@ -1645,7 +1841,11 @@ impl CaravanView {
         let focus_wait = self.focus == 1;
         let focus_apply = self.focus_to.take();
         let mut focus_found: Option<egui::Vec2> = None;
-        let title = caravan.map_or("Loot Caravan".to_string(), |c| format!("Loot Caravan - {}", c.guild));
+        let mut title = caravan.map_or("Loot Caravan".to_string(), |c| format!("Loot Caravan - {}", c.guild));
+        // a past season's caravan on the road
+        if let Some(e) = era_list.get(self.swap.map_or(era_now, |s| s.1)).filter(|_| self.swap.map_or(era_now, |s| s.1) > 0) {
+            title = format!("{title} · {}", e.title);
+        }
         let offline = caravan.is_some() && (guild.caravan_offline || !online);
         let refresh = std::cell::Cell::new(false);
         let toggle_custom = std::cell::Cell::new(false);
@@ -1672,6 +1872,7 @@ impl CaravanView {
         let mut back_now: Option<(f32, f32)> = None;
         let holo_now = ui.input(|i| i.time);
         let mut sat_click: Option<egui::Vec2> = None;
+        let mut brought: Option<usize> = None;
         let mut sat_screen: Option<(Pos2, f32)> = None;
         let mut picked = self.picked;
         let mut new_zoom = None;
@@ -1753,8 +1954,7 @@ impl CaravanView {
                     let x = top.x + 12.0;
                     let w = r.width() - 24.0 - 8.0;
                     let mut y = top.y + 12.0;
-                    let riders: Vec<&CaravanMember> = members.iter().copied().filter(|m| m.total >= WALK_BELOW).collect();
-                    let walkers: Vec<&CaravanMember> = members.iter().copied().filter(|m| m.total < WALK_BELOW).collect();
+                    let (riders, walkers) = (road_riders.clone(), road_walkers.clone());
                     let scene = Scene {
                         data,
                         animal: caravan.map_or(0, |c| c.animal.clamp(0, 3) as usize),
@@ -1954,6 +2154,24 @@ impl CaravanView {
                         if crate::scenery::on() {
                             scaled(&p2, k, anchor, |p| crate::scenery::front(p, land, dist, &light));
                         }
+                        // the lightning from the satellite (up in its place) into each wagon in turn, then the walkers
+                        if !strikes.is_empty() {
+                            let (sx, sh) = satellite_spot(0.0, scene.content_width(&p2), scene.content_height());
+                            let from = t.p(sx, ground - sh);
+                            for (i, age) in &strikes {
+                                let x = if *i < strikes_n {
+                                    PAD + OX_W + BAR + *i as f32 * (WAGON_W + STEP_W + BAR) + WAGON_W / 2.0
+                                } else {
+                                    PAD + OX_W + strikes_n as f32 * (BAR + WAGON_W + STEP_W) + 46.0 + 60.0
+                                };
+                                let to = t.p(x, ground - 70.0);
+                                let seed = (holo_now * 18.0) as i64 * 31 + *i as i64;
+                                lightning(&p2, from, to, seed, *age, t.f);
+                                if *age < 0.1 {
+                                    p2.rect_filled(sr, 0.0, Color32::from_white_alpha(((0.1 - age) * 300.0) as u8));
+                                }
+                            }
+                        }
                         // clicks and tips: a pile item first, then a member
                         let resp = ui.interact(sr, ui.scope_id().with("caravan-scene"), Sense::click());
                         if let Some(pos) = resp.hover_pos() {
@@ -2015,13 +2233,16 @@ impl CaravanView {
                     road_now = Some((out.state.clamped_offset(), out.content_size, f_scale, start_x));
                     // mockup: the satellite clicked comes down and opens the past seasons over the caravan
                     if let Some(from) = sat_click {
-                        holo = Some(holo::Holo::open(holo_now, from));
+                        holo = Some(holo::Holo::open(holo_now, from, if era_now == 0 { 1 } else { 0 }));
                     }
                     if let Some(h) = holo.as_mut()
                         && let Some((at, u)) = sat_screen
-                        && !h.show(ui, icons, data, weights, &members, vp, p.gold, scene.phase, at, u)
+                        && !h.show(ui, icons, data, weights, era_list, era_now, vp, p.gold, scene.phase, at, u)
                     {
                         holo = None;
+                    }
+                    if let Some(k) = holo.as_mut().and_then(|h| h.take_brought()) {
+                        brought = Some(k);
                     }
                     if holo.as_ref().is_some_and(|h| h.closed(holo_now)) {
                         holo = None;
@@ -2189,6 +2410,9 @@ impl CaravanView {
         );
         self.picked = picked;
         self.holo = holo;
+        if let Some(k) = brought {
+            self.swap = Some((self.swap.map_or(self.era, |s| s.1), k, frame_s));
+        }
         // just clicked: where the view was, and (once known) the zoom out
         if self.holo.is_some() && self.holo_back.is_none() {
             self.holo_back = back_now;
