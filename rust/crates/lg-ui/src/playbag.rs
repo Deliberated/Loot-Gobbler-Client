@@ -662,7 +662,9 @@ fn viewpoint(props: &lg_app::properties::Properties) -> usize {
 fn viewpoints(ui: &mut Ui, p: &Palette, props: &lg_app::properties::Properties) {
     const H: f32 = 40.0;
     let on = viewpoint(props);
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), H), Sense::hover());
+    // as the hundreds' bar: the gold part can be dragged (the viewpoint under its middle picked as it goes) and glides
+    // to its place once let go; a click picks the one clicked
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), H), Sense::click_and_drag());
     let painter = ui.painter();
     let round = (H / 2.0) as u8;
     painter.rect_filled(r, round, p.header);
@@ -670,36 +672,59 @@ fn viewpoints(ui: &mut Ui, p: &Palette, props: &lg_app::properties::Properties) 
     let w = r.width() / n as f32;
     let f = text(18.0);
     let cell = |i: usize| egui::Rect::from_min_size(pos2(r.left() + i as f32 * w, r.top()), vec2(w, H));
-    // the lit part, gliding: its edges follow the section on
-    let ctx = ui.ctx();
-    let goal = cell(on).shrink(3.0);
-    let l = ctx.animate_value_with_time(ui.scope_id().with("viewpoint-l"), goal.left() - r.left(), 0.1) + r.left();
-    let rr = ctx.animate_value_with_time(ui.scope_id().with("viewpoint-r"), goal.right() - r.left(), 0.1) + r.left();
-    let lit = egui::Rect::from_min_max(pos2(l, goal.top()), pos2(rr.max(l + 2.0), goal.bottom()));
+    let anim = ui.scope_id().with("viewpoint-thumb");
+    let grab_id = ui.scope_id().with("viewpoint-grab");
+    let shown_x = ui.ctx().animate_value_with_time(anim, on as f32 * w, 0.28);
+    let mut x = shown_x;
     let mut chosen = None;
+    if resp.drag_started()
+        && let Some(q) = resp.interact_pointer_pos()
+    {
+        let rel = q.x - r.left();
+        // held where it was grabbed, or by its middle when grabbed off it
+        let grab = if rel >= shown_x && rel <= shown_x + w { rel - shown_x } else { w / 2.0 };
+        ui.data_mut(|d| d.insert_temp(grab_id, grab));
+    }
+    if resp.dragged()
+        && let Some(q) = resp.interact_pointer_pos()
+    {
+        let grab: f32 = ui.data(|d| d.get_temp(grab_id)).unwrap_or(w / 2.0);
+        x = (q.x - r.left() - grab).clamp(0.0, r.width() - w);
+        ui.ctx().animate_value_with_time(anim, x, 0.0);
+        let k = ((x / w).round() as usize).min(n - 1);
+        if k != on {
+            chosen = Some(k);
+        }
+    } else if resp.clicked()
+        && let Some(q) = resp.interact_pointer_pos()
+    {
+        let k = (((q.x - r.left()) / w).floor().max(0.0) as usize).min(n - 1);
+        if k != on {
+            chosen = Some(k);
+        }
+    }
+    let lit = egui::Rect::from_min_size(pos2(r.left() + x, r.top()), vec2(w, H)).shrink(3.0);
+    let hover = resp.hover_pos().filter(|_| !resp.dragged());
     for i in 0..n {
         let c = cell(i);
-        let resp = ui.interact(c, ui.scope_id().with(("viewpoint", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        if resp.clicked() && i != on {
-            chosen = Some(i);
-        }
-        if i != on && resp.hovered() {
+        if i != on && hover.is_some_and(|q| c.contains(q)) {
             painter.rect_filled(c.shrink(3.0), round, p.gold.gamma_multiply(0.12));
         }
         if i > 0 && i != on && i != on + 1 {
             painter.line_segment([pos2(c.left(), r.top() + 8.0), pos2(c.left(), r.bottom() - 8.0)], egui::Stroke::new(1.0, p.line));
         }
     }
-    painter.rect_filled(lit, round, p.gold);
+    painter.rect_filled(lit, round, if resp.dragged() { p.gold_hover } else { p.gold });
     for (i, name) in VIEWPOINTS.iter().enumerate() {
         let c = cell(i);
         // the words dark where the gold is under them
         let under = ((lit.right().min(c.right()) - lit.left().max(c.left())) / w).clamp(0.0, 1.0);
-        let hovered = ui.rect_contains_pointer(c) && i != on;
+        let hovered = i != on && hover.is_some_and(|q| c.contains(q));
         let ink = crate::radar::mix(if hovered { p.gold_hover } else { p.ink_soft }, p.on_accent, under);
         crate::jtext::draw(painter, c.center(), Align2::CENTER_CENTER, &widgets::fit(painter, name, &f, w - 16.0), &f, ink);
     }
     painter.rect_stroke(r, round, egui::Stroke::new(1.5, p.gold.gamma_multiply(0.6)), egui::StrokeKind::Inside);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     if let Some(i) = chosen {
         crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(VIEWPOINTS_KEY.into(), i.to_string()));
     }
