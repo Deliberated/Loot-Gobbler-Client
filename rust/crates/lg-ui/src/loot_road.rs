@@ -408,7 +408,7 @@ fn draw(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, ro
             if list.len() > 1 {
                 // the mist when any of it was equipped, then up to two more behind, greyed
                 if list.iter().any(|&di| b.drops[di].worn.is_some()) {
-                    widgets::golden_mist(&painter, ir.center() - vec2(2.0, 2.0), ICON * 0.9);
+                    widgets::golden_mist(&painter, ir.center() - vec2(2.0, 2.0), ICON * 0.6);
                 }
                 for (n, &di) in list.iter().filter(|&&di| di != front).take(2).enumerate().collect::<Vec<_>>().into_iter().rev() {
                     let br = ir.translate(-vec2(3.0, 3.0) * (n + 1) as f32);
@@ -544,7 +544,7 @@ fn draw_drop(
 ) {
     let kept = d.kept();
     if mist && d.worn.is_some() {
-        widgets::golden_mist(painter, ir.center(), ir.width() * 0.9);
+        widgets::golden_mist(painter, ir.center(), ir.width() * 0.6);
     }
     // equipped: the mist alone; else a tile, gold framed when kept
     if d.worn.is_none() {
@@ -650,7 +650,9 @@ fn drop_stack_panel(
             area.center() + (from - area.center()) * (1.0 - e) * 0.6,
             vec2(area.width() * (0.5 + 0.5 * e), area.height() * (0.5 + 0.5 * e)),
         );
-        painter.rect(grown, 6.0, p.header, Stroke::new(1.0, p.gold.gamma_multiply(0.6)), egui::StrokeKind::Inside);
+        // solid: nothing of the road under it shows through
+        let ground = Color32::from_rgb(p.header.r(), p.header.g(), p.header.b());
+        painter.rect(grown, 6.0, ground, Stroke::new(1.0, p.gold.gamma_multiply(0.6)), egui::StrokeKind::Inside);
         for (k, (d, stop, lines)) in entries.iter().enumerate() {
             let home = cell_of(k);
             // from near the stack out to its cell
