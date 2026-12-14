@@ -98,6 +98,7 @@ impl Levelling {
     /// An item used (yours): a stat pot is remembered, for the rise it brings to tell a greater one.
     pub fn used(&mut self, data: &GameData, item: i32, now: i64) {
         if let Some((s, greater)) = pot(data, item) {
+            crate::applog::line("levelling", &format!("used a {}pot of {}", if greater { "greater " } else { "" }, STATS[s]));
             self.used.push((now, s, greater));
         }
     }
@@ -108,13 +109,19 @@ impl Levelling {
         if level <= 0 {
             return;
         }
+        let first = !self.last.contains_key(&char_id);
+        if first {
+            crate::applog::line("levelling", &format!("watching character {char_id}: level {level}, base stats {base:?}"));
+        }
         if let Some((was, before)) = self.last.insert(char_id, (level, base)) {
             if level > was {
+                crate::applog::line("levelling", &format!("character {char_id}: level {was} -> {level}"));
                 self.marks.push(Mark { at: now, char_id, fame, kind: Kind::Level(level) });
                 self.dirty = true;
             } else if level == was {
                 for (s, (&b, &n)) in before.iter().zip(base.iter()).enumerate() {
                     if n > b {
+                        crate::applog::line("levelling", &format!("character {char_id}: {} {b} -> {n} at {fame} fame", STATS[s]));
                         let greater = self.used.iter().filter(|u| u.1 == s && u.2).count() as i32;
                         self.used.retain(|u| u.1 != s);
                         self.marks.push(Mark { at: now, char_id, fame, kind: Kind::Stat(s, b, n, greater) });

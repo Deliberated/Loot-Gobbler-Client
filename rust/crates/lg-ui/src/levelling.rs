@@ -323,9 +323,8 @@ fn stat_bars(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icon
         let start = ups.first().map(|u| u.1).or(base.get(s).copied()).unwrap_or(0);
         let then = ups.iter().filter(|u| u.0 <= at).map(|u| u.2).next_back().unwrap_or(start);
         let per = per_pot(s);
-        let need = ((max[s] - start).max(0) + per - 1) / per;
-        let drunk = (((then - start).max(0) + per - 1) / per).min(need);
-        let fill = if need == 0 { 1.0 } else { drunk as f32 / need as f32 };
+        // the stat against its most (pots drunk before the Gobbler watched count too)
+        let fill = if max[s] <= 0 { 1.0 } else { (then as f32 / max[s] as f32).clamp(0.0, 1.0) };
         let maxed = fill >= 1.0;
         // the card itself is the bar: filled from the left as far as its pots go
         painter.rect_filled(cr, 10.0, p.header);
