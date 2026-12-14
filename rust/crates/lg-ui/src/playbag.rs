@@ -769,6 +769,8 @@ fn viewpoints(ui: &mut Ui, p: &Palette, props: &lg_app::properties::Properties) 
         crate::jtext::draw(painter, c.center(), Align2::CENTER_CENTER, &widgets::fit(painter, name, &f, w - 16.0), &f, ink);
     }
     painter.rect_stroke(r, round, egui::Stroke::new(1.5, p.gold.gamma_multiply(0.6)), egui::StrokeKind::Inside);
+    crate::guide::mark(ui, "playbag.viewpoints", r);
+    crate::guide::mark(ui, "playbag.viewpoint.farming", cell(3));
     resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     if let Some(i) = chosen {
         crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(VIEWPOINTS_KEY.into(), i.to_string()));

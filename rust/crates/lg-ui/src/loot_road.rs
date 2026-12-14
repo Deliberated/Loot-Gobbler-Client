@@ -87,7 +87,13 @@ pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::
     };
     let singles = props.get(SINGLES_KEY) == Some("true");
     let all = props.get(ALL_KEY) == Some("true");
+    let chips_top = ui.cursor().min;
     pickers(ui, p, app, icons, &mine, chosen.map(|r| r.char_id), singles, all);
+    crate::guide::mark(
+        ui,
+        "lootroad.chips",
+        egui::Rect::from_min_max(chips_top, pos2(chips_top.x + ui.available_width(), ui.min_rect().bottom())),
+    );
     if road.runs == 0 {
         ui.add_space(10.0);
         widgets::muted(ui, "No dungeons run in the focus.");
@@ -98,7 +104,11 @@ pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::
     let room = ui.available_width();
     // every run in the window's width, however many
     let step = ((room - NAMES_W - END_W) / n as f32).max(0.1);
+    let road_top = ui.cursor().min;
     draw(ui, p, app, icons, road, singles, step, room);
+    // the tour frames the road's start (a long road would not fit the window)
+    let road_bottom = ui.min_rect().bottom().min(road_top.y + 420.0);
+    crate::guide::mark(ui, "lootroad.road", egui::Rect::from_min_max(road_top, pos2(road_top.x + room, road_bottom)));
     ui.add_space(6.0);
     legend(ui, p);
 }
