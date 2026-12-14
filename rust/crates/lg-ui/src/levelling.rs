@@ -38,7 +38,11 @@ pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::
     let data = app.world.data();
     // only the characters the Gobbler tracked here; a dead one for 5 days after its death, or while it is focused
     let now = crate::window::now_ms();
-    let focused = crate::focus::focused_char(app, props).map(|c| c.char_id);
+    // the character in focus as saved, a dead one too (the focus itself only takes living ones)
+    let focused = props
+        .get(crate::focus::KEY)
+        .and_then(|v| v.strip_prefix("char:").or_else(|| v.strip_prefix("run:")))
+        .and_then(|i| i.parse::<i32>().ok());
     let mut chars: Vec<&lg_app::characters::Char> = app
         .characters
         .all()
@@ -295,27 +299,23 @@ fn progress(
         format!("{} fame", thousands(c.fame))
     };
     crate::jtext::draw(&painter, pos2(right + 16.0, bar_y), Align2::LEFT_CENTER, &now, &f, p.gold);
-    // the pots drunk, small below the bar: each in the first of two rows with room for it and its count
-    let mut ends = [f32::NEG_INFINITY; 2];
-    let lane = |ends: &mut [f32; 2], x: f32, w: f32| {
-        let row = ends.iter().position(|e| x - 9.0 > *e + 3.0).unwrap_or_else(|| if ends[0] <= ends[1] { 0 } else { 1 });
-        ends[row] = x + 10.0 + w;
-        row
-    };
-    for (k, m) in marks.iter().enumerate() {
+    // the pots drunk, small below the bar in one row: those drunk close together as one group, a stat's (plain or
+    // greater) once with how many; a group with no room where it was drunk moved right
+    struct Drunk {
+        stat: usize,
+        greater: bool,
+        n: i32,
+        past: bool,
+        tips: Vec<String>,
+    }
+    let mut pots: Vec<(f32, &lg_app::levelling::Mark)> =
+        marks.iter().filter(|m| matches!(m.kind, Kind::Stat(..))).map(|m| (x_of(axis.share(axis.value(m))), *m)).collect();
+    pots.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut groups: Vec<(f32, Vec<Drunk>)> = Vec::new();
+    for (x, m) in pots {
         let Kind::Stat(s, from, to, greater) = m.kind else { continue };
         let v = axis.value(m);
-        let x = x_of(axis.share(v));
         let plain = ((to - from - greater * 2 * per_pot(s)).max(0) + per_pot(s) - 1) / per_pot(s);
-        let n = plain + greater;
-        let lw = painter.layout_no_wrap(format!("×{n}"), small.clone(), p.ink_soft).size().x;
-        let row = lane(&mut ends, x, lw);
-        let ir = Rect::from_center_size(pos2(x, bar_y + 22.0 + row as f32 * 20.0), vec2(18.0, 18.0));
-        let tint = if v <= at { Color32::WHITE } else { Color32::from_white_alpha(90) };
-        if let Some(t) = lg_app::levelling::pot_item(data, s, greater > 0).and_then(|id| icons.object(ui.ctx(), data, id, 18)) {
-            painter.image(t.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
-        }
-        crate::jtext::draw(&painter, pos2(ir.right() + 1.0, ir.center().y), Align2::LEFT_CENTER, &format!("×{n}"), &small, p.ink_soft);
         let what = match (plain, greater) {
             (0, 1) => format!("Greater Potion of {}", STATS[s]),
             (1, 0) => format!("Potion of {}", STATS[s]),
@@ -324,7 +324,55 @@ fn progress(
             (n, g) => format!("{} pots of {} ({g} greater)", n + g, STATS[s]),
         };
         let tip = format!("Drank {what}: {from} to {to}\n{}, {}", axis.say(v), app.zone.local_date_time(m.at));
-        widgets::quick_tip(ui, ir.expand2(vec2(lw / 2.0, 0.0)), ("levelling-pot", k), &tip);
+        if !groups.last().is_some_and(|g| x - g.0 < 20.0) {
+            groups.push((x, Vec::new()));
+        }
+        let g = &mut groups.last_mut().expect("just pushed").1;
+        match g.iter_mut().find(|d| d.stat == s && d.greater == (greater > 0)) {
+            Some(d) => {
+                d.n += plain + greater;
+                d.past &= v <= at;
+                d.tips.push(tip);
+            }
+            None => g.push(Drunk { stat: s, greater: greater > 0, n: plain + greater, past: v <= at, tips: vec![tip] }),
+        }
+    }
+    // groups that would run into the next merged into it (their counts added up), until all fit where they were drunk
+    let width = |g: &Vec<Drunk>| -> f32 {
+        g.iter().map(|d| 18.0 + 1.0 + painter.layout_no_wrap(format!("×{}", d.n), small.clone(), p.ink_soft).size().x + 4.0).sum()
+    };
+    loop {
+        let hit = groups.windows(2).position(|w| w[1].0 - 9.0 < w[0].0 - 9.0 + width(&w[0].1) + 4.0);
+        let Some(i) = hit else { break };
+        let (_, next) = groups.remove(i + 1);
+        for d in next {
+            match groups[i].1.iter_mut().find(|e| e.stat == d.stat && e.greater == d.greater) {
+                Some(e) => {
+                    e.n += d.n;
+                    e.past &= d.past;
+                    e.tips.extend(d.tips);
+                }
+                None => groups[i].1.push(d),
+            }
+        }
+    }
+    let mut end = f32::NEG_INFINITY;
+    for (k, (x, group)) in groups.iter().enumerate() {
+        let mut cx = (x - 9.0).max(end + 8.0);
+        for (j, d) in group.iter().enumerate() {
+            let label = format!("×{}", d.n);
+            let lw = painter.layout_no_wrap(label.clone(), small.clone(), p.ink_soft).size().x;
+            let ir = Rect::from_min_size(pos2(cx, bar_y + 13.0), vec2(18.0, 18.0));
+            let tint = if d.past { Color32::WHITE } else { Color32::from_white_alpha(90) };
+            if let Some(t) = lg_app::levelling::pot_item(data, d.stat, d.greater).and_then(|id| icons.object(ui.ctx(), data, id, 18)) {
+                painter.image(t.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
+            }
+            crate::jtext::draw(&painter, pos2(ir.right() + 1.0, ir.center().y), Align2::LEFT_CENTER, &label, &small, p.ink_soft);
+            let hit = Rect::from_min_max(ir.min, pos2(ir.right() + 1.0 + lw, ir.max.y));
+            widgets::quick_tip(ui, hit, ("levelling-pot", k, j), &d.tips.join("\n\n"));
+            cx = hit.right() + 4.0;
+        }
+        end = cx - 4.0;
     }
     // where pots were got, above the bar: the dungeon (its portal) or the player traded with, then the pots got there
     let mut got: Vec<(i64, i64, bool, &str, Vec<(usize, i32, i32)>)> = Vec::new();
