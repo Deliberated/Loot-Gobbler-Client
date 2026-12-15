@@ -620,8 +620,21 @@ impl QuestsView {
                     };
                     claimable.sort_by(order);
                     rest.sort_by(order);
-                    // room left of the list for a lane of arrows per tracked mission
-                    let lanes_w = chains.len() as f32 * LANE_W + if chains.is_empty() { 0.0 } else { 10.0 + BOW };
+                    // a lane of arrows left of the list only for a tracked mission with an arrow to draw (two of its
+                    // chain listed, one needing the other), numbered from the list outward with no gaps: the more
+                    // missions tracked, the further out the lanes would go otherwise
+                    let listed: std::collections::HashSet<String> =
+                        claimable.iter().chain(&rest).map(|v| format!("{}:{}", v.season.id, v.mission.id)).collect();
+                    let lanes: Vec<&(std::collections::BTreeSet<String>, Color32)> = chains
+                        .iter()
+                        .filter(|(chain, _)| {
+                            chain.iter().any(|k| {
+                                listed.contains(k)
+                                    && parents.get(k).into_iter().flatten().any(|pk| chain.contains(pk) && listed.contains(pk))
+                            })
+                        })
+                        .collect();
+                    let lanes_w = lanes.len() as f32 * LANE_W + if lanes.is_empty() { 0.0 } else { 10.0 + BOW };
                     let x0 = (mid - ROW_W / 2.0).max(top.x + lanes_w);
                     list_x.set(x0);
                     let mut rows = 0;
@@ -651,7 +664,7 @@ impl QuestsView {
                     // the arrows: in each tracked mission's lane and colour, from every mission of its chain into the
                     // missions that need it
                     let placed = placed.borrow();
-                    for (i, (chain, color)) in chains.iter().enumerate() {
+                    for (i, (chain, color)) in lanes.iter().enumerate() {
                         let color = *color;
                         let lx = x0 - 8.0 - (i as f32 + 0.5) * LANE_W;
                         for k in chain {
