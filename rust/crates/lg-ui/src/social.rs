@@ -23,6 +23,11 @@ fn channel_color(c: Channel) -> Color32 {
 #[derive(Default)]
 pub struct SocialView {
     pub page: usize,
+    /// Discord: a webhook being added (its name and URL as typed, and what is wrong with them).
+    adding: bool,
+    draft_name: String,
+    draft_url: String,
+    draft_error: String,
 }
 
 /// Java `PixelCheckBoxIcon`: a square, gold with a darker core when ticked.
@@ -37,19 +42,6 @@ pub fn pixel_check(painter: &egui::Painter, p: &Palette, at: egui::Pos2, on: boo
     r
 }
 
-/// Java `UnderConstruction`: the notice above a page that is drawn greyed out; gives the page's rect and draws
-/// the wash once `page` has painted.
-fn under_construction(ui: &mut Ui, p: &Palette, r: Rect, message: &str, page: impl FnOnce(&mut Ui, Rect)) {
-    let painter = ui.painter().clone();
-    let f = text(18.0);
-    let h = jtext::height(&painter, &f) + 20.0;
-    jtext::draw_bold(&painter, pos2(r.center().x, r.top() + h / 2.0), Align2::CENTER_CENTER, message, &f, fixed::GOLD);
-    let pr = Rect::from_min_max(pos2(r.left(), r.top() + h), r.max);
-    page(ui, pr);
-    let bg = p.sand;
-    painter.rect_filled(pr, 0.0, Color32::from_rgba_unmultiplied(bg.r(), bg.g(), bg.b(), 170));
-}
-
 impl SocialView {
     pub fn show(&mut self, ui: &mut Ui, c: &mut Ctx) {
         let p = *c.p;
@@ -62,9 +54,7 @@ impl SocialView {
         let ui = &mut slid;
         match self.page {
             0 => chat(ui, c, body.shrink(8.0)),
-            _ => under_construction(ui, &p, body, "Discord webhooks are under construction - nothing is posted for now.", |ui, r| {
-                discord(ui, &p, r.shrink(8.0))
-            }),
+            _ => self.discord(ui, c, body.shrink(8.0)),
         }
     }
 }
@@ -174,45 +164,189 @@ fn chat(ui: &mut Ui, c: &mut Ctx, r: Rect) {
     );
 }
 
-/// The Discord page (Java `DiscordPanel`) with no webhooks saved: the intro and "+ Add another webhook".
-fn discord(ui: &mut Ui, p: &Palette, r: Rect) {
-    widgets::section(
-        ui,
-        p,
-        r,
-        "Webhooks",
-        fixed::PURPLE,
-        |ui, head| {
-            let painter = ui.painter();
-            let aw = jtext::width(painter, "+ ADD WEBHOOK", &small()) + 32.0;
-            let ar = Rect::from_min_size(pos2(head.right() - aw, head.top()), vec2(aw, head.height()));
-            painter.rect(ar, 0.0, p.gold, Stroke::new(1.5, Color32::BLACK), StrokeKind::Inside);
-            jtext::draw(painter, ar.center(), Align2::CENTER_CENTER, "+ ADD WEBHOOK", &small(), p.on_accent);
-            let tw = jtext::width(painter, "SEND TEST LOOT", &small()) + 32.0;
-            crate::inventory::button(
-                ui,
-                p,
-                Rect::from_min_size(pos2(ar.left() - 6.0 - tw, head.top()), vec2(tw, head.height())),
-                "Send test loot",
-                false,
-                "test-loot",
-            );
-        },
-        |ui, b| {
-            let painter = ui.painter();
-            let f = text(18.0);
-            let x = b.left() - 1.0 + 12.0;
-            let mut y = b.top() - 1.0 + 10.0;
-            for line in [
-                "Each UT or ST item that drops for you is posted as a rendered loot card to every webhook below.",
-                "In Discord: Edit Channel -> Integrations -> Webhooks -> New Webhook -> Copy Webhook URL, then paste it into a row and Save. Add an optional name to identify the Discord.",
-            ] {
-                jtext::draw(painter, pos2(x, y), Align2::LEFT_TOP, line, &f, p.ink);
-                y += jtext::height(painter, &f);
+/// How a webhook's URL is shown: its start and its number, the secret part hidden.
+fn masked(url: &str) -> String {
+    let parts: Vec<&str> = url.trim().trim_end_matches('/').rsplitn(3, '/').collect();
+    match parts.as_slice() {
+        [_, id, rest] => format!("{rest}/{id}/\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}"),
+        _ => url.to_string(),
+    }
+}
+
+impl SocialView {
+    /// The Discord page (Java `DiscordPanel`): the webhooks loot cards are posted to (each checked: its name in
+    /// Discord, or what is wrong), one added by name and URL, one removed (asked first), and a test post. Nothing is
+    /// posted by itself: the Share this bag overlay posts a bag when clicked.
+    fn discord(&mut self, ui: &mut Ui, c: &mut Ctx, r: Rect) {
+        use crate::discord_state::{self as ds, Check, Post};
+        use crate::window::{Ask, DiscordAsk};
+        let p = *c.p;
+        let now = c.now;
+        let hooks = lg_app::discord::hooks(c.props);
+        let asks = &mut *c.asks;
+        // each webhook checked once (its name in Discord, or that it does not work)
+        for h in &hooks {
+            if ds::check(&h.url).is_none() && lg_app::discord::is_webhook_url(&h.url) {
+                ds::set_check(&h.url, Check::Checking);
+                asks.push(Ask::Discord(DiscordAsk::Check(h.url.clone())));
             }
-            y += 10.0;
-            let w = b.right() + 1.0 - 12.0 - x;
-            crate::inventory::button(ui, p, Rect::from_min_size(pos2(x, y), vec2(w, 36.0)), "+ Add another webhook", false, "add-hook");
-        },
-    );
+        }
+        let mut add = false;
+        let mut test = false;
+        let mut remove: Option<usize> = None;
+        let mut save = false;
+        let mut cancel = false;
+        let adding = self.adding;
+        let (name, url, error) = (&mut self.draft_name, &mut self.draft_url, &mut self.draft_error);
+        widgets::section(
+            ui,
+            &p,
+            r,
+            "Webhooks",
+            fixed::PURPLE,
+            |ui, head| {
+                let painter = ui.painter();
+                let aw = jtext::width(painter, "+ ADD WEBHOOK", &small()) + 32.0;
+                let ar = Rect::from_min_size(pos2(head.right() - aw, head.top()), vec2(aw, head.height()));
+                add = crate::inventory::button(ui, &p, ar, "+ Add webhook", false, "add-hook") && !adding;
+                let tw = jtext::width(painter, "SEND TEST LOOT", &small()) + 32.0;
+                let tr = Rect::from_min_size(pos2(ar.left() - 6.0 - tw, head.top()), vec2(tw, head.height()));
+                test = crate::inventory::button(ui, &p, tr, "Send test loot", false, "test-loot");
+                // how the test went
+                let (t, col) = match ds::test() {
+                    Post::Sending(_) => ("Sending...".to_string(), p.ink_muted),
+                    Post::Sent { at, .. } if now - at < 8_000 => ("Test loot posted".to_string(), Color32::from_rgb(0x4C, 0xAF, 0x50)),
+                    Post::Failed { at, why, .. } if now - at < 15_000 => (why, fixed::RED),
+                    _ => (String::new(), p.ink_muted),
+                };
+                if !t.is_empty() {
+                    jtext::draw(ui.painter(), pos2(tr.left() - 12.0, head.center().y), Align2::RIGHT_CENTER, &t, &text(17.0), col);
+                }
+            },
+            |ui, b| {
+                let painter = ui.painter().clone();
+                let f = text(18.0);
+                let fh = jtext::height(&painter, &f);
+                let x = b.left() - 1.0 + 12.0;
+                let w = b.right() + 1.0 - 12.0 - x;
+                let mut y = b.top() - 1.0 + 10.0;
+                for line in [
+                    "Nothing is posted by itself. Switch on the Share this bag overlay (Battles > Overlay): when a white or orange bag drops for you, it shows the bag, and a click posts it as a loot card to every webhook below.",
+                    "In Discord: Edit Channel -> Integrations -> Webhooks -> New Webhook -> Copy Webhook URL, then add it here. A name is optional, to tell your webhooks apart.",
+                ] {
+                    for l in widgets::wrap(&painter, line, &f, w) {
+                        jtext::draw(&painter, pos2(x, y), Align2::LEFT_TOP, &l, &f, p.ink);
+                        y += fh;
+                    }
+                    y += 4.0;
+                }
+                y += 8.0;
+                // the webhooks saved
+                for (k, h) in hooks.iter().enumerate() {
+                    let row = Rect::from_min_size(pos2(x, y), vec2(w, 56.0));
+                    painter.rect(row, 0.0, p.paper, Stroke::new(1.0, p.line), StrokeKind::Inside);
+                    let check = ds::check(&h.url);
+                    let title = if !h.name.trim().is_empty() {
+                        h.name.trim().to_string()
+                    } else if let Some(Check::Connected(n)) = &check {
+                        n.clone()
+                    } else {
+                        "Discord webhook".to_string()
+                    };
+                    jtext::draw_bold(&painter, pos2(row.left() + 12.0, row.top() + 7.0), Align2::LEFT_TOP, &title, &f, p.ink);
+                    jtext::draw(
+                        &painter,
+                        pos2(row.left() + 12.0, row.top() + 7.0 + fh),
+                        Align2::LEFT_TOP,
+                        &masked(&h.url),
+                        &text(15.0),
+                        p.ink_muted,
+                    );
+                    let (state, col) = match &check {
+                        _ if !lg_app::discord::is_webhook_url(&h.url) => ("Not a Discord webhook URL".to_string(), fixed::RED),
+                        Some(Check::Connected(n)) => (format!("Connected: {n}"), Color32::from_rgb(0x4C, 0xAF, 0x50)),
+                        Some(Check::Failed(e)) => (e.clone(), fixed::RED),
+                        _ => ("Checking...".to_string(), p.ink_muted),
+                    };
+                    let rw = jtext::width(&painter, "REMOVE", &small()) + 32.0;
+                    let rr = Rect::from_min_size(pos2(row.right() - 10.0 - rw, row.center().y - 16.0), vec2(rw, 32.0));
+                    if crate::inventory::button(ui, &p, rr, "Remove", true, &format!("hook-remove-{k}")) {
+                        remove = Some(k);
+                    }
+                    jtext::draw(&painter, pos2(rr.left() - 14.0, row.center().y), Align2::RIGHT_CENTER, &state, &text(17.0), col);
+                    y += 56.0 + 6.0;
+                }
+                if hooks.is_empty() && !adding {
+                    jtext::draw(&painter, pos2(x, y), Align2::LEFT_TOP, "No webhook yet.", &f, p.ink_muted);
+                    y += fh + 10.0;
+                }
+                // a webhook being added: its name and URL, saved or not
+                if adding {
+                    let nw = 220.0;
+                    let bw = 110.0;
+                    let nr = Rect::from_min_size(pos2(x, y), vec2(nw, 36.0));
+                    widgets::search_field(ui, &p, nr, name, "Name (optional)", "hook-name");
+                    let ur = Rect::from_min_max(pos2(nr.right() + 8.0, y), pos2(x + w - 2.0 * (bw + 8.0), y + 36.0));
+                    widgets::search_field(ui, &p, ur, url, "https://discord.com/api/webhooks/...", "hook-url");
+                    save = crate::inventory::button(
+                        ui,
+                        &p,
+                        Rect::from_min_size(pos2(ur.right() + 8.0, y), vec2(bw, 36.0)),
+                        "Save",
+                        false,
+                        "hook-save",
+                    );
+                    cancel = crate::inventory::button(
+                        ui,
+                        &p,
+                        Rect::from_min_size(pos2(ur.right() + 16.0 + bw, y), vec2(bw, 36.0)),
+                        "Cancel",
+                        false,
+                        "hook-cancel",
+                    );
+                    y += 36.0 + 6.0;
+                    if !error.is_empty() {
+                        jtext::draw(&painter, pos2(x, y), Align2::LEFT_TOP, error, &text(17.0), fixed::RED);
+                    }
+                }
+            },
+        );
+        if add {
+            self.adding = true;
+            self.draft_name.clear();
+            self.draft_url.clear();
+            self.draft_error.clear();
+        }
+        if cancel {
+            self.adding = false;
+        }
+        if save {
+            let u = self.draft_url.trim().to_string();
+            if !lg_app::discord::is_webhook_url(&u) {
+                self.draft_error = "That is not a Discord webhook URL (it starts with https://discord.com/api/webhooks/).".into();
+            } else if hooks.iter().any(|h| h.url.trim() == u) {
+                self.draft_error = "That webhook is saved already.".into();
+            } else {
+                let mut all = hooks.clone();
+                all.push(lg_app::discord::Hook { url: u, name: self.draft_name.trim().to_string() });
+                asks.push(Ask::Set(lg_app::discord::KEY.into(), lg_app::discord::hooks_value(&all)));
+                self.adding = false;
+            }
+        }
+        if test {
+            asks.push(Ask::Discord(DiscordAsk::Test));
+        }
+        if let Some(k) = remove {
+            let mut left = hooks.clone();
+            let gone = left.remove(k);
+            let what = if gone.name.trim().is_empty() { "this webhook".to_string() } else { format!("\"{}\"", gone.name.trim()) };
+            asks.push(Ask::Confirm {
+                title: "Remove webhook".into(),
+                text: format!("Remove {what}? Loot is no longer posted to it.\nThis cannot be undone."),
+                yes: "Remove".into(),
+                no: "Cancel".into(),
+                then: Box::new(Ask::Set(lg_app::discord::KEY.into(), lg_app::discord::hooks_value(&left))),
+            });
+        }
+    }
 }
