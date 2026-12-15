@@ -25,7 +25,6 @@ const RULE: Rgb = [0x3F, 0x3F, 0x46];
 const DIM: Rgb = [0x71, 0x71, 0x7A];
 const UT: Rgb = [0xC0, 0x84, 0xFC];
 const ST: Rgb = [0xFB, 0x92, 0x3C];
-const ENCHANT: Rgb = [0x7D, 0xD3, 0xFC];
 
 /// What a card shows: its headline, the line under it, the small line under that, the bag (its object type) and the
 /// items.
@@ -49,7 +48,6 @@ const RARITY: [&str; 5] = ["Common", "Uncommon", "Rare", "Legendary", "Divine"];
 const RARITY_C: [Rgb; 5] = [[0x9C, 0xA3, 0xAF], [0x4C, 0xD1, 0x5A], [0x3F, 0xB6, 0xF2], [0xB0, 0x5C, 0xF0], [0xF2, 0xC2, 0x32]];
 const SHINY: Rgb = [0xF9, 0xA8, 0xD4];
 const SPARKLE: Rgb = [0xFF, 0xD8, 0x5A];
-const GLOW: Rgb = [0xC8, 0x8A, 0x2A];
 
 fn count(n: usize) -> String {
     format!("{n} item{}", if n == 1 { "" } else { "s" })
@@ -331,7 +329,7 @@ pub fn png(icons: &mut Icons, data: &GameData, card: &Card) -> Vec<u8> {
                 for xx in bx..bx + ICON_BOX {
                     let d = (((xx as f32 + 0.5 - cx) / half).powi(2) + ((yy as f32 + 0.5 - cy) / half).powi(2)).sqrt();
                     if d < 1.0 {
-                        cv.blend(xx, yy, GLOW, 0.16 * (1.0 - d).powf(1.5));
+                        cv.blend(xx, yy, SPARKLE, 0.30 * (1.0 - d).powf(0.9));
                     }
                 }
             }
@@ -380,12 +378,10 @@ pub fn png(icons: &mut Icons, data: &GameData, card: &Card) -> Vec<u8> {
             text(&mut cv, &body, 22.0, lx, (y + 44) as f32, t, *c);
             lx += width(&body, 22.0, t) + 10.0;
         }
-        // its enchantments, by name (else what it is about)
-        let names = &it.enchants;
-        let line = if names.is_empty() { item.map_or(String::new(), |i| i.description.clone()) } else { names.join(", ") };
-        let c = if names.is_empty() { GRAY } else { ENCHANT };
+        // what it is about (no enchantment names: the stone tells its rarity)
+        let line = item.map_or(String::new(), |i| i.description.clone());
         for (j, l) in wrap(&body, 20.0, &line, tw, 1).iter().enumerate() {
-            text(&mut cv, &body, 20.0, tx, (y + 72 + 20 * j as i32) as f32, l, c);
+            text(&mut cv, &body, 20.0, tx, (y + 72 + 20 * j as i32) as f32, l, GRAY);
         }
     }
     cv.png()
