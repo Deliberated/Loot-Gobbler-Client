@@ -19,7 +19,6 @@ const BAG_ICON: u32 = 72;
 type Rgb = [u8; 3];
 const BG: Rgb = [0x18, 0x18, 0x1B];
 const PANEL: Rgb = [0x23, 0x23, 0x29];
-const ICON_BG: Rgb = [0x1C, 0x1C, 0x20];
 const WHITE: Rgb = [0xF4, 0xF4, 0xF5];
 const GRAY: Rgb = [0x9C, 0xA3, 0xAF];
 const RULE: Rgb = [0x3F, 0x3F, 0x46];
@@ -324,20 +323,16 @@ pub fn png(icons: &mut Icons, data: &GameData, card: &Card) -> Vec<u8> {
         cv.rect(x, y, WIDTH as i32 - 2 * PAD, ROW_H, PANEL);
         let bx = x + (ROW_H - ICON_BOX) / 2;
         let by = y + (ROW_H - ICON_BOX) / 2;
-        cv.rect(bx, by, ICON_BOX, ICON_BOX, ICON_BG);
         let shiny = data.items.item(id).is_some_and(|i| i.is_shiny());
-        // a shiny one glows: warm light rising toward the box's edges, a thin golden frame
+        // a shiny one glows: a faint round golden mist behind it, fading out before the row's edges
         if shiny {
             let (cx, cy, half) = (bx as f32 + ICON_BOX as f32 / 2.0, by as f32 + ICON_BOX as f32 / 2.0, ICON_BOX as f32 / 2.0);
             for yy in by..by + ICON_BOX {
                 for xx in bx..bx + ICON_BOX {
                     let d = (((xx as f32 + 0.5 - cx) / half).powi(2) + ((yy as f32 + 0.5 - cy) / half).powi(2)).sqrt();
-                    cv.blend(xx, yy, GLOW, 0.10 + 0.22 * d.min(1.4).powf(1.6));
-                }
-            }
-            for k in 0..ICON_BOX {
-                for (xx, yy) in [(bx + k, by), (bx + k, by + ICON_BOX - 1), (bx, by + k), (bx + ICON_BOX - 1, by + k)] {
-                    cv.blend(xx, yy, SPARKLE, 0.55);
+                    if d < 1.0 {
+                        cv.blend(xx, yy, GLOW, 0.16 * (1.0 - d).powf(1.5));
+                    }
                 }
             }
         }
@@ -352,11 +347,9 @@ pub fn png(icons: &mut Icons, data: &GameData, card: &Card) -> Vec<u8> {
                 star(&mut cv, bx as f32 + b * sx, by as f32 + b * sy, r);
             }
         }
-        // its rarity's stone in the box's corner, as on the app's items (Common has none); a shiny one's at the left,
-        // its star at the right
+        // its rarity's stone in the box's corner, as on the app's items (Common has none)
         if let Some(stone) = it.rarity.and_then(stone) {
-            let sx = if shiny { bx + 4 } else { bx + ICON_BOX - 4 - stone.w as i32 };
-            cv.image(&stone, sx, by + ICON_BOX - 4 - stone.h as i32);
+            cv.image(&stone, bx + ICON_BOX - 4 - stone.w as i32, by + ICON_BOX - 4 - stone.h as i32);
         }
         let item = data.items.item(id);
         let tx = (bx + ICON_BOX + 16) as f32;
