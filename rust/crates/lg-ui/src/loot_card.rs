@@ -49,6 +49,7 @@ pub struct CardItem {
 const RARITY: [&str; 5] = ["Common", "Uncommon", "Rare", "Legendary", "Divine"];
 const RARITY_C: [Rgb; 5] = [[0x9C, 0xA3, 0xAF], [0x4C, 0xD1, 0x5A], [0x3F, 0xB6, 0xF2], [0xB0, 0x5C, 0xF0], [0xF2, 0xC2, 0x32]];
 const SHINY: Rgb = [0xF9, 0xA8, 0xD4];
+const SPARKLE: Rgb = [0xFF, 0xE0, 0x6A];
 
 fn count(n: usize) -> String {
     format!("{n} item{}", if n == 1 { "" } else { "s" })
@@ -256,6 +257,41 @@ fn wrap(font: &FontRef, px: f32, s: &str, w: f32, max: usize) -> Vec<String> {
     lines
 }
 
+/// A four-pointed sparkle at `x`, `y`: arms `len` long thinning out, a white heart.
+fn sparkle(cv: &mut Canvas, x: i32, y: i32, len: i32, c: Rgb) {
+    for d in 1..=len {
+        let a = 1.0 - (d - 1) as f32 / len as f32;
+        for (dx, dy) in [(d, 0), (-d, 0), (0, d), (0, -d)] {
+            cv.blend(x + dx, y + dy, c, a);
+        }
+        // the arms a pixel thicker near the heart
+        if d <= len / 3 {
+            for (dx, dy) in [(d, 1), (d, -1), (-d, 1), (-d, -1), (1, d), (-1, d), (1, -d), (-1, -d)] {
+                cv.blend(x + dx, y + dy, c, a * 0.6);
+            }
+        }
+    }
+    for (dx, dy) in [(1, 1), (-1, 1), (1, -1), (-1, -1)] {
+        cv.blend(x + dx, y + dy, c, 0.7);
+    }
+    cv.blend(x, y, [0xFF, 0xFF, 0xFF], 1.0);
+}
+
+/// A rarity's stone (1 Uncommon .. 4 Divine), twice its size.
+fn stone(rarity: usize) -> Option<Image> {
+    let bytes: &[u8] = match rarity {
+        1 => include_bytes!("../../../assets/rarity/uncommon.png"),
+        2 => include_bytes!("../../../assets/rarity/rare.png"),
+        3 => include_bytes!("../../../assets/rarity/legendary.png"),
+        4.. => include_bytes!("../../../assets/rarity/divine.png"),
+        _ => return None,
+    };
+    let im = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let (w, h) = (im.width() * 2, im.height() * 2);
+    let big = image::imageops::resize(&im, w, h, image::imageops::FilterType::Nearest);
+    Some(Image { w, h, rgba: big.into_raw() })
+}
+
 /// The card as a PNG.
 pub fn png(icons: &mut Icons, data: &GameData, card: &Card) -> Vec<u8> {
     let head = FontRef::try_from_slice(include_bytes!("../../../assets/fonts/Jersey10-Regular.ttf")).expect("font");
@@ -286,6 +322,16 @@ pub fn png(icons: &mut Icons, data: &GameData, card: &Card) -> Vec<u8> {
         if let Some(im) = icons.object_image(data, id) {
             let o = outlined(&im, ICON);
             cv.image(&o, bx + (ICON_BOX - o.w as i32) / 2, by + (ICON_BOX - o.h as i32) / 2);
+        }
+        // a shiny one sparkles: stars at its corners, as the app's twinkle caught still
+        if data.items.item(id).is_some_and(|i| i.is_shiny()) {
+            for (sx, sy, len) in [(12, 12, 10), (ICON_BOX - 13, 15, 7), (ICON_BOX - 10, ICON_BOX / 2 + 6, 5), (13, ICON_BOX - 24, 6)] {
+                sparkle(&mut cv, bx + sx, by + sy, len, SPARKLE);
+            }
+        }
+        // its rarity's stone in the box's corner, as on the app's items (Common has none)
+        if let Some(stone) = it.rarity.and_then(stone) {
+            cv.image(&stone, bx + ICON_BOX - 4 - stone.w as i32, by + ICON_BOX - 4 - stone.h as i32);
         }
         let item = data.items.item(id);
         let tx = (bx + ICON_BOX + 16) as f32;
