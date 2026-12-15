@@ -14,6 +14,7 @@ lg-gamedata = { path = "../lg-gamedata" }
 lg-world = { path = "../lg-world" }
 # pictures of the window without showing it (bin/ui-shot), to compare with the Java app's
 egui_kittest = { version = "0.37", features = ["wgpu", "snapshot"] }
+ab_glyph = "0.2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
 # the overlays as layered windows (Windows): the only way there to make them see-through

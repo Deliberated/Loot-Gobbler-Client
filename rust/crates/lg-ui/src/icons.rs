@@ -675,6 +675,11 @@ impl Icons {
     }
 
     /// An object's outlined icon at a size (Java `CharactersView.sprite`), None without a sprite.
+    /// An object's sprite as it is (for pictures drawn off the window, e.g. the Discord loot card).
+    pub fn object_image(&mut self, data: &GameData, id: i32) -> Option<Image> {
+        if id <= 0 { None } else { self.sprites.object(data, id) }
+    }
+
     pub fn object(&mut self, ctx: &egui::Context, data: &GameData, id: i32, size: u32) -> Option<TextureHandle> {
         if id <= 0 {
             return None;
