@@ -11,6 +11,7 @@ pub mod char_list;
 pub mod characters;
 pub mod chat;
 pub mod collection;
+pub mod discord;
 pub mod dps_history;
 pub mod drop_log;
 pub mod dungeon_visits;
@@ -138,6 +139,8 @@ pub struct App {
     pub updated_exalts: bool,
     /// Java `LootGUI.update`: the exaltations came, so the loot boxes show (and ping).
     pub loot_shown: bool,
+    /// The latest white or orange bag that dropped for you, until shared (the "Share this bag" overlay).
+    pub share_bag: Option<discord::ShareBag>,
     pub friends_asked: i64,
     pub missions: missions::Missions,
     pub zone: localtime::Zone,
@@ -293,6 +296,7 @@ impl App {
             token: None,
             updated_exalts: false,
             loot_shown: false,
+            share_bag: None,
             friends_asked: 0,
             missions: java_data.map(missions::Missions::import).unwrap_or_default(),
             zone: localtime::Zone::system(),
@@ -829,10 +833,22 @@ impl App {
                     self.loot_events.object_status(&mut r, id, &status.stats);
                 }
                 Event::BagDropped { map, bag, seasonal } => {
-                    let items = (0..8).map(|i| bag.value(lg_world::stats::INVENTORY_0 + i).unwrap_or(-1)).collect();
+                    let items: Vec<i32> = (0..8).map(|i| bag.value(lg_world::stats::INVENTORY_0 + i).unwrap_or(-1)).collect();
                     let enchants =
                         bag.text(lg_world::stats::UNIQUE_DATA).map_or_else(Vec::new, |t| t.split(',').map(str::to_string).collect());
                     let shown = self.loot_shown && self.world.me().is_some();
+                    if discord::SHARE_BAGS.contains(&bag.object_type) {
+                        let me = self.world.me();
+                        self.share_bag = Some(discord::ShareBag {
+                            at: now,
+                            bag: bag.object_type,
+                            items: items.clone(),
+                            enchants: enchants.clone(),
+                            map: map.clone(),
+                            who: me.and_then(|m| m.text(lg_world::stats::NAME)).unwrap_or_default().to_string(),
+                            shared: false,
+                        });
+                    }
                     self.heard.push(Heard::Bag { object_type: bag.object_type, items, enchants, shown });
                     let mut r = records!(self, &time, false);
                     self.loot_events.bag_dropped(&mut r, &map, &bag, seasonal);
