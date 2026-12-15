@@ -47,6 +47,7 @@ pub struct CardItem {
 const RARITY: [&str; 5] = ["Common", "Uncommon", "Rare", "Legendary", "Divine"];
 const RARITY_C: [Rgb; 5] = [[0x9C, 0xA3, 0xAF], [0x4C, 0xD1, 0x5A], [0x3F, 0xB6, 0xF2], [0xB0, 0x5C, 0xF0], [0xF2, 0xC2, 0x32]];
 const SHINY: Rgb = [0xF9, 0xA8, 0xD4];
+const MIST: Rgb = [0xF2, 0xDC, 0xA0];
 const SPARKLE: Rgb = [0xFF, 0xD8, 0x5A];
 
 fn count(n: usize) -> String {
@@ -322,14 +323,24 @@ pub fn png(icons: &mut Icons, data: &GameData, card: &Card) -> Vec<u8> {
         let bx = x + (ROW_H - ICON_BOX) / 2;
         let by = y + (ROW_H - ICON_BOX) / 2;
         let shiny = data.items.item(id).is_some_and(|i| i.is_shiny());
-        // a shiny one glows: a faint round golden mist behind it, fading out before the row's edges
+        // a shiny one glows, as in the game: a faint warm tint in the box and a wide, soft bloom of light around each
+        // of its stars (behind the item)
+        const STARS: [(f32, f32, f32); 4] = [(0.16, 0.15, 19.0), (0.85, 0.12, 10.0), (0.92, 0.48, 7.0), (0.85, 0.85, 20.0)];
         if shiny {
-            let (cx, cy, half) = (bx as f32 + ICON_BOX as f32 / 2.0, by as f32 + ICON_BOX as f32 / 2.0, ICON_BOX as f32 / 2.0);
-            for yy in by..by + ICON_BOX {
-                for xx in bx..bx + ICON_BOX {
-                    let d = (((xx as f32 + 0.5 - cx) / half).powi(2) + ((yy as f32 + 0.5 - cy) / half).powi(2)).sqrt();
-                    if d < 1.0 {
-                        cv.blend(xx, yy, SPARKLE, 0.30 * (1.0 - d).powf(0.9));
+            let b = ICON_BOX as f32;
+            let (cx, cy, half) = (bx as f32 + b / 2.0, by as f32 + b / 2.0, b / 2.0);
+            for yy in (by - 24).max(y)..(by + ICON_BOX + 24).min(y + ROW_H) {
+                for xx in (bx - 24).max(x)..bx + ICON_BOX + 24 {
+                    let (px, py) = (xx as f32 + 0.5, yy as f32 + 0.5);
+                    let d = (((px - cx) / half).powi(2) + ((py - cy) / half).powi(2)).sqrt();
+                    let mut a: f32 = 0.10 * (1.0 - d * 0.75).max(0.0).powi(2);
+                    for (sx, sy, r) in STARS {
+                        let (dx, dy) = (px - (bx as f32 + b * sx), py - (by as f32 + b * sy));
+                        let sigma = r * 1.1;
+                        a += 0.36 * (-(dx * dx + dy * dy) / (2.0 * sigma * sigma)).exp();
+                    }
+                    if a > 0.004 {
+                        cv.blend(xx, yy, MIST, a.min(0.45));
                     }
                 }
             }
@@ -341,7 +352,7 @@ pub fn png(icons: &mut Icons, data: &GameData, card: &Card) -> Vec<u8> {
         // and shines: soft glowing stars, big at two corners, small at the right
         if shiny {
             let b = ICON_BOX as f32;
-            for (sx, sy, r) in [(0.16, 0.15, 19.0), (0.85, 0.12, 10.0), (0.92, 0.48, 7.0), (0.85, 0.85, 20.0)] {
+            for (sx, sy, r) in STARS {
                 star(&mut cv, bx as f32 + b * sx, by as f32 + b * sy, r);
             }
         }
