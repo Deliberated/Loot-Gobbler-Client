@@ -1,24 +1,22 @@
-v0.2.7: Levelling and exaltations
+v0.2.8: Loot by kind and fixes
+
+**Loot by kind (Playbag):** 
+- Weapons, abilities and armor are grouped by their type (staffs, daggers, robes...), labelled by name
+- The kinds in a fixed order: weapons, abilities, armor, rings, equippables
+- Icons in every cell, bigger in the bigger ones
+- Forge materials sit apart from the equippables, and small groups stay visible
 
 **Levelling and 8/8 (Playbag, beta):** 
-- A new viewpoint in place of Levelling progress and Getting 8/8: each character's way as one bar, its level-ups up to 20 (along the time you play it), then along its fame up to 8/8
-- The stat pots you drink sit below the bar, greater pots told apart; above it, where you got them: the dungeon's portal, or the character of the player who traded them to you
-- Where you levelled up shows as dungeon portals above the bar, the hard dungeons on their own row
-- Slide along the bar to see your 8 stats at that point, as cards like the game's (value and pots left, or maxed)
-- Recorded from now on while you play; only the characters the Gobbler has watched are listed, dead ones for 5 days (or while in focus)
+- A stat reading dipping while gear changes no longer counts as pots drunk, so no pots show past 8/8 any more; such marks already recorded are removed
 
 **Exaltations (Playbag, beta):** 
-- Each class's exaltations as one line over the time you played it, rising with every exaltation, its pot and dungeon on each step
-- Your characters of the class along the bottom, deaths dashed, the way to 20 and 8/8 shaded where it is known
-- Built from the exaltation progress your dungeon runs already recorded; new ones are recorded as the game reports them
+- The pots on the steps are bigger and kept apart; no dashed lines at deaths
 
-**Loot road:** 
-- A drop you still hold counts as kept, also when it was moved on another PC
-- With a character in focus, only its road shows
-
-**Playbag:** 
-- Playbag now comes right after Overview
-- With a character in focus, the Characters tab and Levelling open on it
+**Dungeon runs:** 
+- A run is given to the character played during it, also when you switched characters right before it
 
 **Loot Caravan:** 
-- Dragged past the top or the bottom, the sky and the ground go on there too
+- Sounds for the satellite: the hologram coming up, choosing a season and each lightning strike
+
+**Window:** 
+- The window can be dragged by its title bar right after opening, also when it opened behind another program
