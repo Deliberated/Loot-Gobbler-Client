@@ -108,7 +108,12 @@ pub fn show(ui: &mut Ui, c: &mut Ctx, body: Rect) {
                     let tx = head.left() + 10.0 - 1.0 + 8.0 + 8.0 + jtext::width(painter, &title.to_uppercase(), &crate::theme::head(17.0)) + 14.0;
                     jtext::draw_bold(painter, pos2(tx, head.center().y), Align2::LEFT_CENTER, if on { "ON" } else { "OFF" }, &f, if on { Color32::from_rgb(0x4C, 0xAF, 0x50) } else { fixed::MUTED });
                     let sw = widgets::segmented_width(painter, &["Off", "On"], true);
-                    if let Some(i) = widgets::segmented(ui, &p, pos2(head.right() - 6.0 - sw, head.top()), head.height(), &["Off", "On"], usize::from(on), true, &[]) {
+                    // each overlay's switch its own (the same labels would share one state: one switched, the others
+                    // showed the change)
+                    let picked = ui
+                        .push_id(o.id, |ui| widgets::segmented(ui, &p, pos2(head.right() - 6.0 - sw, head.top()), head.height(), &["Off", "On"], usize::from(on), true, &[]))
+                        .inner;
+                    if let Some(i) = picked {
                         asks.borrow_mut().push(crate::window::Ask::Set(key(o, "On"), (i == 1).to_string()));
                     }
                 },
