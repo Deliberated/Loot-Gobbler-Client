@@ -3,6 +3,7 @@
 //! An answer is read as Java reads it, line by line with the line ends dropped; an HTTP error or no connection is
 //! a refusal (Java prints the error and returns null).
 
+pub mod discord;
 pub mod server;
 pub mod updater;
 
