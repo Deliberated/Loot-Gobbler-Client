@@ -49,7 +49,8 @@ pub struct CardItem {
 const RARITY: [&str; 5] = ["Common", "Uncommon", "Rare", "Legendary", "Divine"];
 const RARITY_C: [Rgb; 5] = [[0x9C, 0xA3, 0xAF], [0x4C, 0xD1, 0x5A], [0x3F, 0xB6, 0xF2], [0xB0, 0x5C, 0xF0], [0xF2, 0xC2, 0x32]];
 const SHINY: Rgb = [0xF9, 0xA8, 0xD4];
-const SPARKLE: Rgb = [0xFF, 0xE0, 0x6A];
+const SPARKLE: Rgb = [0xFF, 0xD8, 0x5A];
+const GLOW: Rgb = [0xC8, 0x8A, 0x2A];
 
 fn count(n: usize) -> String {
     format!("{n} item{}", if n == 1 { "" } else { "s" })
@@ -257,24 +258,29 @@ fn wrap(font: &FontRef, px: f32, s: &str, w: f32, max: usize) -> Vec<String> {
     lines
 }
 
-/// A four-pointed sparkle at `x`, `y`: arms `len` long thinning out, a white heart.
-fn sparkle(cv: &mut Canvas, x: i32, y: i32, len: i32, c: Rgb) {
-    for d in 1..=len {
-        let a = 1.0 - (d - 1) as f32 / len as f32;
-        for (dx, dy) in [(d, 0), (-d, 0), (0, d), (0, -d)] {
-            cv.blend(x + dx, y + dy, c, a);
-        }
-        // the arms a pixel thicker near the heart
-        if d <= len / 3 {
-            for (dx, dy) in [(d, 1), (d, -1), (-d, 1), (-d, -1), (1, d), (-1, d), (1, -d), (-1, -d)] {
-                cv.blend(x + dx, y + dy, c, a * 0.6);
+/// A glowing four-pointed star at `x`, `y`, `r` across from its middle: thin arms thinning out to their tips, a soft
+/// halo, white at the heart turning golden outward.
+fn star(cv: &mut Canvas, x: f32, y: f32, r: f32) {
+    let (x0, y0) = ((x - r).floor() as i32, (y - r).floor() as i32);
+    for py in y0..=(y + r).ceil() as i32 {
+        for px in x0..=(x + r).ceil() as i32 {
+            let (dx, dy) = (px as f32 + 0.5 - x, py as f32 + 0.5 - y);
+            let d = (dx * dx + dy * dy).sqrt();
+            if d > r {
+                continue;
             }
+            let arms = 1.4 * (1.0 - d / r).powf(0.8) * (1.6 / (1.6 + (dx * dy).abs()));
+            let halo = 0.45 * (-(d * d) / (2.0 * (r * 0.16).powi(2))).exp();
+            let a = (arms + halo).min(1.0);
+            let k = (d / r * 2.2).min(1.0);
+            let c = [
+                (255.0 + (f32::from(SPARKLE[0]) - 255.0) * k) as u8,
+                (255.0 + (f32::from(SPARKLE[1]) - 255.0) * k) as u8,
+                (255.0 + (f32::from(SPARKLE[2]) - 255.0) * k) as u8,
+            ];
+            cv.blend(px, py, c, a);
         }
     }
-    for (dx, dy) in [(1, 1), (-1, 1), (1, -1), (-1, -1)] {
-        cv.blend(x + dx, y + dy, c, 0.7);
-    }
-    cv.blend(x, y, [0xFF, 0xFF, 0xFF], 1.0);
 }
 
 /// A rarity's stone (1 Uncommon .. 4 Divine), twice its size.
@@ -319,19 +325,38 @@ pub fn png(icons: &mut Icons, data: &GameData, card: &Card) -> Vec<u8> {
         let bx = x + (ROW_H - ICON_BOX) / 2;
         let by = y + (ROW_H - ICON_BOX) / 2;
         cv.rect(bx, by, ICON_BOX, ICON_BOX, ICON_BG);
+        let shiny = data.items.item(id).is_some_and(|i| i.is_shiny());
+        // a shiny one glows: warm light rising toward the box's edges, a thin golden frame
+        if shiny {
+            let (cx, cy, half) = (bx as f32 + ICON_BOX as f32 / 2.0, by as f32 + ICON_BOX as f32 / 2.0, ICON_BOX as f32 / 2.0);
+            for yy in by..by + ICON_BOX {
+                for xx in bx..bx + ICON_BOX {
+                    let d = (((xx as f32 + 0.5 - cx) / half).powi(2) + ((yy as f32 + 0.5 - cy) / half).powi(2)).sqrt();
+                    cv.blend(xx, yy, GLOW, 0.10 + 0.22 * d.min(1.4).powf(1.6));
+                }
+            }
+            for k in 0..ICON_BOX {
+                for (xx, yy) in [(bx + k, by), (bx + k, by + ICON_BOX - 1), (bx, by + k), (bx + ICON_BOX - 1, by + k)] {
+                    cv.blend(xx, yy, SPARKLE, 0.55);
+                }
+            }
+        }
         if let Some(im) = icons.object_image(data, id) {
             let o = outlined(&im, ICON);
             cv.image(&o, bx + (ICON_BOX - o.w as i32) / 2, by + (ICON_BOX - o.h as i32) / 2);
         }
-        // a shiny one sparkles: stars at its corners, as the app's twinkle caught still
-        if data.items.item(id).is_some_and(|i| i.is_shiny()) {
-            for (sx, sy, len) in [(12, 12, 10), (ICON_BOX - 13, 15, 7), (ICON_BOX - 10, ICON_BOX / 2 + 6, 5), (13, ICON_BOX - 24, 6)] {
-                sparkle(&mut cv, bx + sx, by + sy, len, SPARKLE);
+        // and shines: soft glowing stars, big at two corners, small at the right
+        if shiny {
+            let b = ICON_BOX as f32;
+            for (sx, sy, r) in [(0.16, 0.15, 19.0), (0.85, 0.12, 10.0), (0.92, 0.48, 7.0), (0.85, 0.85, 20.0)] {
+                star(&mut cv, bx as f32 + b * sx, by as f32 + b * sy, r);
             }
         }
-        // its rarity's stone in the box's corner, as on the app's items (Common has none)
+        // its rarity's stone in the box's corner, as on the app's items (Common has none); a shiny one's at the left,
+        // its star at the right
         if let Some(stone) = it.rarity.and_then(stone) {
-            cv.image(&stone, bx + ICON_BOX - 4 - stone.w as i32, by + ICON_BOX - 4 - stone.h as i32);
+            let sx = if shiny { bx + 4 } else { bx + ICON_BOX - 4 - stone.w as i32 };
+            cv.image(&stone, sx, by + ICON_BOX - 4 - stone.h as i32);
         }
         let item = data.items.item(id);
         let tx = (bx + ICON_BOX + 16) as f32;
@@ -364,11 +389,7 @@ pub fn png(icons: &mut Icons, data: &GameData, card: &Card) -> Vec<u8> {
         }
         // its enchantments, by name (else what it is about)
         let names = &it.enchants;
-        let line = if names.is_empty() {
-            item.map_or(String::new(), |i| i.description.clone())
-        } else {
-            format!("Enchanted: {}", names.join(", "))
-        };
+        let line = if names.is_empty() { item.map_or(String::new(), |i| i.description.clone()) } else { names.join(", ") };
         let c = if names.is_empty() { GRAY } else { ENCHANT };
         for (j, l) in wrap(&body, 20.0, &line, tw, 1).iter().enumerate() {
             text(&mut cv, &body, 20.0, tx, (y + 72 + 20 * j as i32) as f32, l, c);
