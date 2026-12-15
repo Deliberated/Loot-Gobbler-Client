@@ -60,6 +60,11 @@ impl Holo {
         self.closing.is_none() && self.at(now) >= OPEN
     }
 
+    /// Whether it hums: from the beam opening until closing begins (not in pictures).
+    pub(super) fn humming(&self, now: f64) -> bool {
+        self.fixed.is_none() && self.closing.is_none() && self.at(now) >= BEAM_AT
+    }
+
     /// The season clicked to bring down (once).
     pub(super) fn take_brought(&mut self) -> Option<usize> {
         self.brought.take()
@@ -563,6 +568,7 @@ impl Holo {
             if can && hit.on_hover_text(tip).clicked() {
                 self.season = if older_one { k + 1 } else { k - 1 };
                 self.switched = now;
+                crate::window::ask_later(ui.ctx(), crate::window::Ask::Play("holo_select.wav".into()));
             }
         }
         // the caravan pictured: a click brings it down (the hologram closes, the lightning swaps the wagons)

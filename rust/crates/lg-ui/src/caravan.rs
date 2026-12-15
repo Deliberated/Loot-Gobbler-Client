@@ -587,6 +587,8 @@ pub struct CaravanView {
     /// a change of it under way: from, to, when the hologram was told (the frame clock, s).
     era: usize,
     swap: Option<Swap>,
+    /// The strikes of the change under way already heard (by when it was told, and their numbers).
+    zapped: (u64, Vec<usize>),
     /// The seasons (see `eras`), and what they were made from.
     eras: Option<((u64, usize, usize, usize, i64), Vec<holo::Era>)>,
 }
@@ -1865,6 +1867,14 @@ impl CaravanView {
                     let age = t - s0;
                     if (0.0..0.4).contains(&age) {
                         strikes.push((k, age as f32));
+                        // each strike heard as it hits (one of three, by turns)
+                        if self.zapped.0 != sw.at.to_bits() {
+                            self.zapped = (sw.at.to_bits(), Vec::new());
+                        }
+                        if !self.zapped.1.contains(&k) {
+                            self.zapped.1.push(k);
+                            crate::window::ask_later(ui.ctx(), Ask::Play(format!("holo_zap_{}.wav", k % 3 + 1)));
+                        }
                     }
                 }
                 let done = last + 0.6;
@@ -2379,6 +2389,12 @@ impl CaravanView {
                     // mockup: the satellite clicked comes down and opens the past seasons over the caravan
                     if let Some(from) = sat_click {
                         holo = Some(holo::Holo::open(holo_now, from, era_now));
+                        crate::window::ask_later(ui.ctx(), Ask::Play("holo_open.wav".into()));
+                    }
+                    // open: a light hum, for as long as it is (asked for each frame; it stops by itself after)
+                    if holo.as_ref().is_some_and(|h| h.humming(holo_now)) {
+                        crate::window::ask_later(ui.ctx(), Ask::Play("loop:holo_hum.wav".into()));
+                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
                     }
                     if let Some(h) = holo.as_mut()
                         && let Some((at, u)) = sat_screen
