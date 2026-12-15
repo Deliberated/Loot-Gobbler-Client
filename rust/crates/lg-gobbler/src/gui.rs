@@ -277,7 +277,15 @@ impl Gui {
                 });
                 return;
             }
-            DiscordAsk::Test => (lg_ui::loot_card::test(self.app.world.data(), now as u64), 0, true),
+            DiscordAsk::Test => {
+                // by turns a bag of four, a single orange one and a single shiny one, as yours from where you were
+                static TURN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+                let n = TURN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let who = self.app.characters.player_name.clone().unwrap_or_default();
+                let v = &self.app.dungeon_visits;
+                let place = v.current.as_ref().or(v.visits.last()).map_or(String::new(), |v| v.dungeon.clone());
+                (lg_ui::loot_card::test(self.app.world.data(), now as u64, n, &who, &place), 0, true)
+            }
             DiscordAsk::Share => {
                 let Some(b) = self.app.share_bag.as_ref().filter(|b| b.ready(now)) else { return };
                 if matches!(ds::share(), Post::Sending(k) | Post::Sent { bag: k, .. } if k == b.at) {

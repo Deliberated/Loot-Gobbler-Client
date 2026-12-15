@@ -23,22 +23,53 @@ const ICON_BG: Rgb = [0x1C, 0x1C, 0x20];
 const WHITE: Rgb = [0xF4, 0xF4, 0xF5];
 const GRAY: Rgb = [0x9C, 0xA3, 0xAF];
 const RULE: Rgb = [0x3F, 0x3F, 0x46];
+const DIM: Rgb = [0x71, 0x71, 0x7A];
 const UT: Rgb = [0xC0, 0x84, 0xFC];
 const ST: Rgb = [0xFB, 0x92, 0x3C];
 const ENCHANT: Rgb = [0x7D, 0xD3, 0xFC];
 
 /// What a card shows: its headline, the line under it, the small line under that, the bag (its object type) and the
-/// items (id and enchantment code).
+/// items.
 pub struct Card {
     pub title: String,
     pub subtitle: String,
     pub meta: String,
     pub bag: i32,
-    pub items: Vec<(i32, String)>,
+    pub items: Vec<CardItem>,
 }
+
+/// An item on a card: its id, its rarity (by its enchantments: 0 Common .. 4 Divine; none for one that can never be
+/// enchanted) and its enchantments' names.
+pub struct CardItem {
+    pub id: i32,
+    pub rarity: Option<usize>,
+    pub enchants: Vec<String>,
+}
+
+const RARITY: [&str; 5] = ["Common", "Uncommon", "Rare", "Legendary", "Divine"];
+const RARITY_C: [Rgb; 5] = [[0x9C, 0xA3, 0xAF], [0x4C, 0xD1, 0x5A], [0x3F, 0xB6, 0xF2], [0xB0, 0x5C, 0xF0], [0xF2, 0xC2, 0x32]];
+const SHINY: Rgb = [0xF9, 0xA8, 0xD4];
 
 fn count(n: usize) -> String {
     format!("{n} item{}", if n == 1 { "" } else { "s" })
+}
+
+/// The item with its enchantment code as it dropped.
+fn card_item(data: &GameData, id: i32, code: &str) -> CardItem {
+    let code = Some(code).filter(|c| !c.is_empty() && *c != "AAIE_f_9__3__f8=");
+    // the enchantments it has (an empty slot, -1, counts for nothing)
+    let ids: Vec<i32> = lg_gamedata::enchants::enchant_ids(code).into_iter().filter(|e| *e >= 0).collect();
+    let enchants =
+        ids.iter().filter_map(|e| i16::try_from(*e).ok().and_then(|e| data.enchants.get(&e)).and_then(|e| e.name.clone())).collect();
+    let can = data.items.item(id).is_some_and(|i| i.enchant_slots.is_some());
+    CardItem { id, rarity: can.then(|| ids.len().min(4)), enchants }
+}
+
+/// "<who> got a white bag".
+fn the_bag(colour: &str, who: &str) -> String {
+    let who = if who.is_empty() { "Someone" } else { who };
+    let article = if colour.starts_with(['A', 'E', 'I', 'O', 'U']) { "an" } else { "a" };
+    format!("{who} got {article} {} bag", colour.to_lowercase())
 }
 
 /// A bag that dropped for you: its collectible items (all it held when none is).
@@ -52,38 +83,61 @@ pub fn of_bag(data: &GameData, b: &lg_app::discord::ShareBag) -> Card {
         .collect();
     let tops: Vec<(i32, String)> =
         all.iter().filter(|(id, _)| data.items.item(*id).is_some_and(|it| it.is_collectible())).cloned().collect();
-    let items = if tops.is_empty() { all } else { tops };
+    let items: Vec<CardItem> = if tops.is_empty() { all } else { tops }.iter().map(|(id, code)| card_item(data, *id, code)).collect();
     let colour = b.colour();
-    let who = if b.who.is_empty() { "Someone".to_string() } else { b.who.clone() };
-    let article = if colour.starts_with(['A', 'E', 'I', 'O', 'U']) { "an" } else { "a" };
     Card {
         title: format!("{} BAG DROP", colour.to_uppercase()),
-        subtitle: format!("{who} got {article} {} bag", colour.to_lowercase()),
+        subtitle: the_bag(colour, &b.who),
         meta: format!("{}  ·  {}", if b.map.is_empty() { "Somewhere" } else { &b.map }, count(items.len())),
         bag: b.bag,
         items,
     }
 }
 
-/// A sample white bag (the Discord page's "Send test loot"): up to four collectible items picked by `seed`.
-pub fn test(data: &GameData, seed: u64) -> Card {
-    let pool = &data.items.collectible;
-    let mut items = Vec::new();
+/// A sample bag (the Discord page's "Send test loot"), as yours (`who`) from where you were (`place`); by turns (`n`)
+/// a white bag of four, an orange bag of one, and a white bag of one shiny item; the items and their rarities
+/// picked by `seed`.
+pub fn test(data: &GameData, seed: u64, n: usize, who: &str, place: &str) -> Card {
     let mut s = seed | 1;
-    for _ in 0..pool.len().min(4) {
+    let mut next = move || {
         s ^= s << 13;
         s ^= s >> 7;
         s ^= s << 17;
-        let id = pool[(s % pool.len() as u64) as usize];
-        if !items.iter().any(|(i, _)| *i == id) {
-            items.push((id, String::new()));
+        s as usize
+    };
+    let item = |id: i32| data.items.item(id);
+    let pool: Vec<i32> = data.items.collectible.iter().copied().filter(|id| item(*id).is_some_and(|i| i.slot_type != 10)).collect();
+    let of = |f: &dyn Fn(&lg_gamedata::items::Item) -> bool| -> Vec<i32> {
+        pool.iter().copied().filter(|id| item(*id).is_some_and(f)).collect()
+    };
+    let (bag, ids): (i32, Vec<i32>) = match n % 3 {
+        0 => (1292, (0..4).filter_map(|_| pool.get(next() % pool.len().max(1)).copied()).collect()),
+        1 => {
+            let st = of(&|i| i.is_st() || i.labels.contains("TAB_ST"));
+            (1295, st.get(next() % st.len().max(1)).copied().into_iter().collect())
         }
+        _ => {
+            let shiny = of(&|i| i.is_shiny());
+            (1292, shiny.get(next() % shiny.len().max(1)).copied().into_iter().collect())
+        }
+    };
+    let names: Vec<String> = data.enchants.values().filter_map(|e| e.name.clone()).collect();
+    let mut items: Vec<CardItem> = Vec::new();
+    for id in ids {
+        if items.iter().any(|i| i.id == id) {
+            continue;
+        }
+        let slots = item(id).is_some_and(|i| i.enchant_slots.is_some());
+        let k = if slots { next() % 5 } else { 0 };
+        let enchants = (0..k).filter_map(|_| names.get(next() % names.len().max(1)).cloned()).collect();
+        items.push(CardItem { id, rarity: slots.then_some(k), enchants });
     }
+    let colour = if bag == 1292 { "White" } else { "Orange" };
     Card {
-        title: "TEST  ·  WHITE BAG".into(),
-        subtitle: "A white bag dropped".into(),
-        meta: format!("Loot Gobbler test  ·  {}", count(items.len())),
-        bag: 1292,
+        title: format!("TEST  ·  {} BAG", colour.to_uppercase()),
+        subtitle: the_bag(colour, who),
+        meta: format!("{}  ·  {}", if place.is_empty() { "Somewhere" } else { place }, count(items.len())),
+        bag,
         items,
     }
 }
@@ -221,41 +275,49 @@ pub fn png(icons: &mut Icons, data: &GameData, card: &Card) -> Vec<u8> {
     text(&mut cv, &body, 28.0, PAD as f32, 58.0, &sub, WHITE);
     text(&mut cv, &body, 22.0, PAD as f32, 88.0, &card.meta, GRAY);
     cv.rect(PAD - 6, HEAD_H - 12, WIDTH as i32 - 2 * PAD + 6, 1, RULE);
-    for (k, (id, code)) in card.items.iter().enumerate() {
+    for (k, it) in card.items.iter().enumerate() {
+        let id = it.id;
         let y = HEAD_H + k as i32 * (ROW_H + ROW_GAP);
         let x = PAD;
         cv.rect(x, y, WIDTH as i32 - 2 * PAD, ROW_H, PANEL);
         let bx = x + (ROW_H - ICON_BOX) / 2;
         let by = y + (ROW_H - ICON_BOX) / 2;
         cv.rect(bx, by, ICON_BOX, ICON_BOX, ICON_BG);
-        if let Some(im) = icons.object_image(data, *id) {
+        if let Some(im) = icons.object_image(data, id) {
             let o = outlined(&im, ICON);
             cv.image(&o, bx + (ICON_BOX - o.w as i32) / 2, by + (ICON_BOX - o.h as i32) / 2);
         }
-        let item = data.items.item(*id);
+        let item = data.items.item(id);
         let tx = (bx + ICON_BOX + 16) as f32;
         let tw = (x + WIDTH as i32 - 2 * PAD) as f32 - tx - 12.0;
-        let name = item.map_or(format!("Item {id}"), |i| i.name.clone());
+        let name = item.map_or(format!("Item {id}"), |i| {
+            if i.is_shiny() && !i.name.contains("Shiny") { format!("{} (Shiny)", i.name) } else { i.name.clone() }
+        });
         let name = wrap(&head, 32.0, &name, tw, 1).concat();
         text(&mut cv, &head, 32.0, tx, (y + 10) as f32, &name, WHITE);
-        // its kind: UT or ST, and what it is
-        let (tag, tag_c) = match item {
-            Some(i) if i.labels.contains("ST") => ("ST", ST),
-            Some(i) if i.labels.contains("UT") => ("UT", UT),
-            _ => ("", GRAY),
-        };
-        let kind = item.map_or("", |i| i.slot_name());
-        let mut lx = tx;
-        if !tag.is_empty() {
-            text(&mut cv, &body, 22.0, lx, (y + 44) as f32, tag, tag_c);
-            lx += width(&body, 22.0, tag) + 10.0;
+        // its kind: UT or ST (and shiny), what it is, and its rarity
+        let has = |l: &str| item.is_some_and(|i| i.labels.contains(l));
+        let mut parts: Vec<(String, Rgb)> = Vec::new();
+        if has("ST") || has("TAB_ST") {
+            parts.push(("ST".into(), ST));
+        } else if has("UT") || has("TAB_UT") {
+            parts.push(("UT".into(), UT));
         }
-        text(&mut cv, &body, 22.0, lx, (y + 44) as f32, kind, GRAY);
-        // its enchantments, by name
-        let names: Vec<String> = lg_gamedata::enchants::enchant_ids(Some(code.as_str()).filter(|c| !c.is_empty()))
-            .iter()
-            .filter_map(|e| i16::try_from(*e).ok().and_then(|e| data.enchants.get(&e)).and_then(|e| e.name.clone()))
-            .collect();
+        if item.is_some_and(|i| i.is_shiny()) {
+            parts.push(("SHINY".into(), SHINY));
+        }
+        parts.push((item.map_or("", |i| i.slot_name()).to_string(), GRAY));
+        if let Some(r) = it.rarity {
+            parts.push(("·".into(), DIM));
+            parts.push((RARITY[r.min(4)].into(), RARITY_C[r.min(4)]));
+        }
+        let mut lx = tx;
+        for (t, c) in &parts {
+            text(&mut cv, &body, 22.0, lx, (y + 44) as f32, t, *c);
+            lx += width(&body, 22.0, t) + 10.0;
+        }
+        // its enchantments, by name (else what it is about)
+        let names = &it.enchants;
         let line = if names.is_empty() {
             item.map_or(String::new(), |i| i.description.clone())
         } else {
