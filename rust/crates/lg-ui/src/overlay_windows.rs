@@ -15,8 +15,27 @@ use std::collections::HashMap;
 /// cut flat).
 const PAD: f32 = 2.0;
 
-const OVERLAYS: [(&str, &str); 4] =
-    [("dungeon", "Not in a dungeon"), ("mana", "No character"), ("dps", "No boss fight"), ("buffs", "No cooldowns running")];
+const OVERLAYS: [(&str, &str); 5] =
+    [("dungeon", "Not in a dungeon"), ("mana", "No character"), ("dps", "No boss fight"), ("buffs", "No cooldowns running"), ("share", "")];
+
+/// A press moved this far is a drag (the share overlay: less is a click, which shares).
+const CLICK_SLOP: f32 = 4.0;
+
+/// The Share this bag overlay's bag (a white or orange one not shared yet) and what it says.
+pub fn share_now(app: &App, now: i64) -> (Option<i32>, overlays::ShareNote) {
+    use crate::discord_state::Post;
+    use overlays::ShareNote;
+    let bag = app.share_bag.as_ref().filter(|b| b.ready(now));
+    let post = crate::discord_state::share();
+    match (bag, post) {
+        (Some(b), Post::Sending(k)) if k == b.at => (Some(b.bag), ShareNote::Sending),
+        (Some(b), Post::Sent { bag: k, .. }) if k == b.at => (None, ShareNote::Empty),
+        (Some(b), Post::Failed { bag: k, at, .. }) if k == b.at && now - at < 8_000 => (Some(b.bag), ShareNote::Failed),
+        (Some(b), _) => (Some(b.bag), ShareNote::Ready),
+        (None, Post::Sent { at, .. }) if now - at < 4_000 => (None, ShareNote::Shared),
+        (None, _) => (None, ShareNote::Empty),
+    }
+}
 const MATRIX_COOLDOWN_MS: i64 = 180_000;
 
 /// What each overlay window last was: its size (to keep its middle, for the centred one).
@@ -200,6 +219,11 @@ fn content(
             let max_share = b.players.first().map_or(1.0, |x| share(x.damage).max(0.001));
             Some(overlays::dps_overlay(painter, at, b.name.as_deref().unwrap_or(""), &lines, max_share))
         }
+        "share" => {
+            let (bag, note) = share_now(app, now);
+            let hot = ctx.input(|i| i.pointer.hover_pos()).is_some();
+            Some(overlays::share_bag(painter, ctx, icons, data, at, bag, note, hot))
+        }
         _ => {
             let mut tiles = Vec::new();
             let last = app.amulet_saves.saves.iter().rev().find(|s| !s.removed).map_or(0, |s| s.t);
@@ -280,6 +304,7 @@ impl OverlayWindows {
                 .with_inner_size(size);
             let mut new_size = size;
             let mut released: Option<Pos2> = None;
+            let mut share_click = false;
             ctx.show_viewport_immediate(vid, builder, |ui, _| {
                 let vctx = ui.ctx().clone();
                 let mut painter = ui.painter().clone();
@@ -295,14 +320,32 @@ impl OverlayWindows {
                 // the system moves it from the press on, so it stays where it was grabbed (from the drag's start it
                 // lagged the few pixels moved before)
                 // any press in it: the whole window is the overlay (hover from the frame before could miss it)
-                if vctx.input(|i| i.pointer.primary_pressed()) {
+                if *id == "share" {
+                    // the share overlay is a button: a click shares, a press moved a few pixels moves it
+                    let press = ui.scope_id().with("press");
+                    let pointer = vctx.input(|i| i.pointer.interact_pos());
+                    if vctx.input(|i| i.pointer.primary_pressed()) {
+                        vctx.data_mut(|d| d.insert_temp(press, pointer));
+                    }
+                    let start: Option<Option<Pos2>> = vctx.data(|d| d.get_temp(press));
+                    if let (Some(Some(s)), Some(p)) = (start, pointer)
+                        && vctx.input(|i| i.pointer.primary_down())
+                        && (p - s).length() > CLICK_SLOP
+                    {
+                        vctx.data_mut(|d| d.remove::<Option<Pos2>>(press));
+                        vctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    } else if start.is_some() && vctx.input(|i| i.pointer.primary_released()) {
+                        vctx.data_mut(|d| d.remove::<Option<Pos2>>(press));
+                        share_click = true;
+                    }
+                } else if vctx.input(|i| i.pointer.primary_pressed()) {
                     vctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
                 if resp.drag_stopped() || resp.clicked() {
                     released = vctx.input(|i| i.viewport().outer_rect).map(|r| r.min);
                 }
                 if resp.hovered() {
-                    vctx.set_cursor_icon(egui::CursorIcon::Move);
+                    vctx.set_cursor_icon(if *id == "share" { egui::CursorIcon::PointingHand } else { egui::CursorIcon::Move });
                 }
                 if (new_size - size).length() > 0.5 {
                     vctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(new_size));
@@ -312,6 +355,9 @@ impl OverlayWindows {
                 }
             });
             self.sizes.insert(id, new_size);
+            if share_click {
+                asks.push(Ask::Discord(crate::window::DiscordAsk::Share));
+            }
             #[cfg(windows)]
             {
                 let n = self.native.entry(id).or_default();

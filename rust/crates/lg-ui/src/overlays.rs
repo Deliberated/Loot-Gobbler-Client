@@ -523,3 +523,65 @@ pub fn buffs(
     }
     size
 }
+
+/// What the Share this bag overlay says under its bag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareNote {
+    /// Nothing to share: an empty bag.
+    Empty,
+    /// A bag to share: click it.
+    Ready,
+    Sending,
+    Shared,
+    Failed,
+}
+
+/// The Share this bag overlay: a tile with the bag to share (a white or orange one), or an empty bag's outline; under
+/// it what a click does or did. `hot`: the pointer is on it.
+pub fn share_bag(
+    painter: &Painter,
+    ctx: &egui::Context,
+    icons: &mut Icons,
+    data: &GameData,
+    at: Pos2,
+    bag: Option<i32>,
+    note: ShareNote,
+    hot: bool,
+) -> egui::Vec2 {
+    let size = vec2(76.0, 76.0);
+    let r = Rect::from_min_size(at, size - vec2(1.0, 1.0));
+    let ready = bag.is_some() && note != ShareNote::Shared;
+    let gold = Color32::from_rgb(0xFF, 0xC2, 0x0E);
+    let bg = if ready && hot {
+        Color32::from_rgba_unmultiplied(0x2A, 0x22, 0x10, 220)
+    } else {
+        Color32::from_rgba_unmultiplied(0x14, 0x10, 0x0C, 200)
+    };
+    painter.rect_filled(r, 8.0, bg);
+    let edge = match note {
+        ShareNote::Failed => Color32::from_rgb(0xE0, 0x5A, 0x4E),
+        ShareNote::Shared => Color32::from_rgb(0x4C, 0xAF, 0x50),
+        _ if ready => gold,
+        _ => Color32::from_rgb(0x5A, 0x54, 0x48),
+    };
+    painter.rect_stroke(r, 8.0, Stroke::new(if ready { 2.0 } else { 1.5 }, edge), egui::StrokeKind::Inside);
+    // the bag (an empty one: a white bag's shape, faint)
+    let shown = if ready { bag.unwrap_or(1292) } else { 1292 };
+    let s = 40.0;
+    if let Some(tx) = icons.object(ctx, data, shown, 40) {
+        let tint = if ready { Color32::WHITE } else { Color32::from_white_alpha(40) };
+        painter.image(tx.id(), Rect::from_min_size(pos2(r.center().x - s / 2.0, r.top() + 8.0), vec2(s, s)), crate::detail::uv(), tint);
+    }
+    let (t, c) = match note {
+        ShareNote::Empty => ("NO BAG", Color32::from_rgb(0x8A, 0x82, 0x72)),
+        ShareNote::Ready => ("SHARE", gold),
+        ShareNote::Sending => ("SENDING", TEXT),
+        ShareNote::Shared => ("SHARED", Color32::from_rgb(0x6C, 0xCF, 0x70)),
+        ShareNote::Failed => ("FAILED", Color32::from_rgb(0xF0, 0x7A, 0x6E)),
+    };
+    let f = font(16.0);
+    let p = pos2(r.center().x, r.bottom() - 5.0);
+    jtext::draw_bold(painter, p + vec2(1.0, 1.0), Align2::CENTER_BOTTOM, t, &f, Color32::from_black_alpha(200));
+    jtext::draw_bold(painter, p, Align2::CENTER_BOTTOM, t, &f, c);
+    size
+}

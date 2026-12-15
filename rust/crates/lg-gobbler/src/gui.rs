@@ -255,6 +255,62 @@ impl Gui {
         }
     }
 
+    /// Social > Discord and the Share this bag overlay: a webhook checked, the test loot or your bag posted to every
+    /// webhook, each off this thread (what happens is told in `discord_state`).
+    fn discord(&mut self, ctx: &egui::Context, d: lg_ui::window::DiscordAsk) {
+        use lg_ui::discord_state::{self as ds, Check, Post};
+        use lg_ui::window::DiscordAsk;
+        let now = now_ms();
+        let hooks: Vec<String> =
+            lg_app::discord::hooks(&self.window.props).into_iter().map(|h| h.url).filter(|u| lg_app::discord::is_webhook_url(u)).collect();
+        let (card, bag, test) = match d {
+            DiscordAsk::Check(url) => {
+                ds::set_check(&url, Check::Checking);
+                let ctx = ctx.clone();
+                std::thread::spawn(move || {
+                    let c = match lg_net::discord::fetch_name(&url) {
+                        Ok(name) => Check::Connected(name),
+                        Err(e) => Check::Failed(e),
+                    };
+                    ds::set_check(&url, c);
+                    ctx.request_repaint();
+                });
+                return;
+            }
+            DiscordAsk::Test => (lg_ui::loot_card::test(self.app.world.data(), now as u64), 0, true),
+            DiscordAsk::Share => {
+                let Some(b) = self.app.share_bag.as_ref().filter(|b| b.ready(now)) else { return };
+                if matches!(ds::share(), Post::Sending(k) | Post::Sent { bag: k, .. } if k == b.at) {
+                    return;
+                }
+                (lg_ui::loot_card::of_bag(self.app.world.data(), b), b.at, false)
+            }
+        };
+        let set = move |p: Post| if test { ds::set_test(p) } else { ds::set_share(p) };
+        if hooks.is_empty() {
+            set(Post::Failed { bag, at: now, why: "No webhook saved yet (Social > Discord)".into() });
+            return;
+        }
+        let png = lg_ui::loot_card::png(&mut self.window.icons, self.app.world.data(), &card);
+        let content = if test { String::new() } else { format!("**{}**", card.subtitle) };
+        set(Post::Sending(bag));
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let failed = hooks.iter().filter_map(|u| lg_net::discord::post_image(u, &png, "loot.png", &content).err()).next();
+            let at = now_ms();
+            // what went wrong is logged without the webhook's URL (it holds its secret)
+            lg_app::applog::line(
+                "discord",
+                &failed.as_ref().map_or_else(|| "loot card posted".to_string(), |e| format!("post failed: {e}")),
+            );
+            set(match failed {
+                None => Post::Sent { bag, at },
+                Some(why) => Post::Failed { bag, at, why },
+            });
+            ctx.request_repaint();
+        });
+    }
+
     fn set(&mut self, key: &str, value: &str) {
         let logging = [lg_app::applog::ENABLED_KEY, lg_app::applog::DIR_KEY, lg_app::applog::KEEP_KEY].contains(&key);
         if let Err(e) = self.window.props.set(key, value, now_ms(), &self.app.zone) {
@@ -974,6 +1030,7 @@ impl eframe::App for Gui {
         for ask in self.window.take_asks() {
             match ask {
                 lg_ui::window::Ask::Set(k, v) => self.set(&k, &v),
+                lg_ui::window::Ask::Discord(d) => self.discord(ui.ctx(), d),
                 lg_ui::window::Ask::ClearChat => self.app.chat.clear(),
                 // what changes records: those shown (another account's, when one is viewed)
                 lg_ui::window::Ask::HideVisit(start) => self.shown_mut().dungeon_visits.remove(start),
@@ -1047,7 +1104,7 @@ impl eframe::App for Gui {
         }
         // Java `Overlay.toggleAll`: hide those on (and remember which), or show those again (the dungeon one if none)
         if self.window.shell.clicked_overlay {
-            let ids = ["dungeon", "mana", "dps", "buffs"];
+            let ids = ["dungeon", "mana", "dps", "buffs", "share"];
             let on_key = |id: &str| lg_ui::overlay_page::key_of(id, "On");
             let on: Vec<&str> = ids.iter().copied().filter(|id| self.window.props.get(&on_key(id)) == Some("true")).collect();
             if !on.is_empty() {

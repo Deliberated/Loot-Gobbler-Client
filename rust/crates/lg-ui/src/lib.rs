@@ -17,6 +17,7 @@ pub mod damage_graph;
 pub mod detail;
 pub mod dialogs;
 pub mod difficulty_filter;
+pub mod discord_state;
 pub mod dps;
 pub mod exalt_road;
 pub mod fame_bonuses;

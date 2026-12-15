@@ -72,6 +72,8 @@ pub enum Ask {
     RefreshMissions,
     /// Info > Logs: a log file saved elsewhere (its path).
     ExportLog(String),
+    /// Social > Discord and the Share this bag overlay.
+    Discord(DiscordAsk),
     /// CHECK UPDATES (the status bar, About).
     CheckUpdates,
     /// Info > About's "Check for updates": checks now and answers in a message.
@@ -189,6 +191,17 @@ pub fn after(ctx: &egui::Context, secs: f64, step: Step) {
 }
 
 /// Asks after this frame, from helpers deep in a view without its context (see [`open_later`]).
+/// What the Discord page and the Share this bag overlay ask for.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DiscordAsk {
+    /// A webhook looked up (does it work, and its name).
+    Check(String),
+    /// A sample bag posted to every webhook.
+    Test,
+    /// The latest white or orange bag posted to every webhook.
+    Share,
+}
+
 pub fn ask_later(ctx: &egui::Context, ask: Ask) {
     ctx.data_mut(|d| d.get_temp_mut_or_default::<Vec<Ask>>(egui::Id::unique("lg-asks")).push(ask));
 }

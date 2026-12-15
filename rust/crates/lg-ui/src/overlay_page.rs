@@ -14,7 +14,7 @@ struct Overlay {
     description: &'static str,
 }
 
-const OVERLAYS: [Overlay; 4] = [
+const OVERLAYS: [Overlay; 5] = [
     Overlay {
         id: "dungeon",
         title: "Dungeon",
@@ -30,6 +30,11 @@ const OVERLAYS: [Overlay; 4] = [
         id: "buffs",
         title: "Buffs",
         description: "Your item cooldowns while they run: the Coral Juice Refinery, the Miniature Alien Generator, the Protective Matrix and the Amulet of Restoration after it saved you. Behind each item a golden circle runs out until it can be used again, with the time left on it. While none runs, an empty grey circle.",
+    },
+    Overlay {
+        id: "share",
+        title: "Share this bag",
+        description: "When a white or orange bag drops for you, it shows the bag: click it to post it as a loot card to your Discord webhooks (Social > Discord). Nothing is posted without the click.",
     },
 ];
 
@@ -202,6 +207,7 @@ fn stage_height(painter: &egui::Painter, id: &str) -> f32 {
         "dungeon" => jtext::height(painter, &text(17.0)) + 4.0 + 2.0 * jtext::height(painter, &text(15.5)) + 8.0,
         "mana" => 22.0,
         "dps" => 100.0,
+        "share" => 76.0,
         _ => 46.0,
     };
     look + 32.0
@@ -265,6 +271,15 @@ fn samples(
                 DpsLine { place: 5, name: "Moru".into(), damage: 298_114, share: 13.1, me: false },
             ];
             overlays::dps_overlay(painter, at, "Main boss", &lines, 24.0);
+        }
+        "share" => {
+            // empty, then a white and an orange bag to share
+            use overlays::ShareNote;
+            let mut x = at.x;
+            for (bag, note) in [(None, ShareNote::Empty), (Some(1292), ShareNote::Ready), (Some(1295), ShareNote::Ready)] {
+                let s = overlays::share_bag(painter, ctx, icons, data, pos2(x, at.y), bag, note, false);
+                x += s.x + 16.0;
+            }
         }
         _ => {
             let tiles = [
