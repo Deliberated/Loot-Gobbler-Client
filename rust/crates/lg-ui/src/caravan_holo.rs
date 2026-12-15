@@ -60,11 +60,6 @@ impl Holo {
         self.closing.is_none() && self.at(now) >= OPEN
     }
 
-    /// Whether it hums: from the beam opening until closing begins (not in pictures).
-    pub(super) fn humming(&self, now: f64) -> bool {
-        self.fixed.is_none() && self.closing.is_none() && self.at(now) >= BEAM_AT
-    }
-
     /// The season clicked to bring down (once).
     pub(super) fn take_brought(&mut self) -> Option<usize> {
         self.brought.take()

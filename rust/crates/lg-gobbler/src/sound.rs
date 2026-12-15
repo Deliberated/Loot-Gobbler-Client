@@ -60,7 +60,6 @@ bundled!(
     "matrix_break_reactor.wav",
     "uh_oh_2.wav",
     "holo_open.wav",
-    "holo_hum.wav",
     "holo_select.wav",
     "holo_zap_1.wav",
     "holo_zap_2.wav",
@@ -158,60 +157,6 @@ pub fn play(name_or_file: &str, volume: i32) {
     });
 }
 
-/// The sound looping now (a bundled one): its name, and when it was last asked for (ms).
-type Looping = (String, std::sync::Arc<std::sync::atomic::AtomicI64>);
-
-/// A looped sound stops once not asked for this long (asked for each frame while it should go on).
-const LOOP_KEEP_MS: i64 = 400;
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
-}
-
-/// Keeps a bundled sound looping at a volume: started when not going yet, and going on while this is called again
-/// within [`LOOP_KEEP_MS`] (it fades out by itself after). One loop at a time: another one asked for takes over.
-pub fn keep_looping(name: &str, volume: i32) {
-    use std::sync::atomic::Ordering;
-    static NOW: OnceLock<std::sync::Mutex<Option<Looping>>> = OnceLock::new();
-    let Ok(mut now) = NOW.get_or_init(Default::default).lock() else { return };
-    let t = now_ms();
-    if let Some((n, asked)) = now.as_ref() {
-        let alive = t - asked.load(Ordering::Relaxed) < LOOP_KEEP_MS;
-        if alive && n == name {
-            asked.store(t, Ordering::Relaxed);
-            return;
-        }
-        // another one: the one going fades out
-        asked.store(i64::MIN / 2, Ordering::Relaxed);
-    }
-    let (Some(pcm), true) = (sound(name), volume > 0) else { return };
-    let gain = f64::from(volume.min(100)) / 100.0;
-    let samples: Vec<i16> = pcm.samples.iter().map(|s| (f64::from(*s) * gain).round() as i16).collect();
-    let asked = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(t));
-    *now = Some((name.to_string(), asked.clone()));
-    let rate = pcm.rate;
-    std::thread::spawn(move || {
-        let alive = || now_ms() - asked.load(Ordering::Relaxed) < LOOP_KEEP_MS;
-        if let Err(e) = output::play_loop(rate, &samples, &alive) {
-            lg_app::applog::err(&format!("cannot play a sound: {e}"));
-        }
-    });
-}
-
-/// A loop cut into pieces of about 0.1 s (played one after another, round and round).
-#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
-fn loop_pieces(rate: u32, samples: &[i16]) -> Vec<Vec<i16>> {
-    let n = (rate as usize / 10).max(1);
-    samples.chunks(n).map(<[i16]>::to_vec).collect()
-}
-
-/// A piece faded out to silence (a loop's end, from where it got to).
-#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
-fn fade_out(piece: &[i16]) -> Vec<i16> {
-    let n = piece.len().max(1) as f64;
-    piece.iter().enumerate().map(|(i, s)| (f64::from(*s) * (1.0 - i as f64 / n)).round() as i16).collect()
-}
-
 #[cfg(target_os = "linux")]
 mod output {
     use libloading::{Library, Symbol};
@@ -263,20 +208,6 @@ mod output {
             }
             drain(pcm);
             close(pcm);
-        }
-        Ok(())
-    }
-
-    /// A loop, piece by piece, while `alive`; then a fade out.
-    pub fn play_loop(rate: u32, samples: &[i16], alive: &dyn Fn() -> bool) -> Result<(), String> {
-        let pieces = super::loop_pieces(rate, samples);
-        let mut k = 0;
-        while alive() && !pieces.is_empty() {
-            play(rate, &pieces[k])?;
-            k = (k + 1) % pieces.len();
-        }
-        if let Some(p) = pieces.get(k) {
-            play(rate, &super::fade_out(p))?;
         }
         Ok(())
     }
@@ -367,104 +298,11 @@ mod output {
         }
         Ok(())
     }
-
-    /// A loop while `alive`: its pieces queued a few ahead on one output (no gaps), each queued again once played;
-    /// then a fade out from where it got to.
-    pub fn play_loop(rate: u32, samples: &[i16], alive: &dyn Fn() -> bool) -> Result<(), String> {
-        const WAVE_MAPPER: u32 = u32::MAX;
-        const WHDR_DONE: u32 = 1;
-        const AHEAD: usize = 3;
-        let pieces = super::loop_pieces(rate, samples);
-        if pieces.len() <= AHEAD {
-            return Ok(());
-        }
-        let mut bufs: Vec<Vec<u8>> = pieces.iter().map(|p| p.iter().flat_map(|s| s.to_le_bytes()).collect()).collect();
-        let l = lib()?;
-        unsafe {
-            let open: Symbol<unsafe extern "system" fn(*mut *mut c_void, u32, *const WaveFormatEx, usize, usize, u32) -> u32> =
-                l.get(b"waveOutOpen").map_err(|e| e.to_string())?;
-            let prepare: Symbol<unsafe extern "system" fn(*mut c_void, *mut WaveHdr, u32) -> u32> =
-                l.get(b"waveOutPrepareHeader").map_err(|e| e.to_string())?;
-            let write: Symbol<unsafe extern "system" fn(*mut c_void, *mut WaveHdr, u32) -> u32> =
-                l.get(b"waveOutWrite").map_err(|e| e.to_string())?;
-            let unprepare: Symbol<unsafe extern "system" fn(*mut c_void, *mut WaveHdr, u32) -> u32> =
-                l.get(b"waveOutUnprepareHeader").map_err(|e| e.to_string())?;
-            let close: Symbol<unsafe extern "system" fn(*mut c_void) -> u32> = l.get(b"waveOutClose").map_err(|e| e.to_string())?;
-            let fmt = WaveFormatEx {
-                format_tag: 1,
-                channels: 1,
-                samples_per_sec: rate,
-                avg_bytes_per_sec: rate * 2,
-                block_align: 2,
-                bits_per_sample: 16,
-                size: 0,
-            };
-            let mut out: *mut c_void = std::ptr::null_mut();
-            let r = open(&mut out, WAVE_MAPPER, &fmt, 0, 0, 0);
-            if r != 0 {
-                return Err(format!("waveOutOpen: {r}"));
-            }
-            let hsize = std::mem::size_of::<WaveHdr>() as u32;
-            fn header(b: &mut [u8]) -> WaveHdr {
-                WaveHdr {
-                    data: b.as_mut_ptr(),
-                    buffer_length: b.len() as u32,
-                    bytes_recorded: 0,
-                    user: 0,
-                    flags: 0,
-                    loops: 0,
-                    next: std::ptr::null_mut(),
-                    reserved: 0,
-                }
-            }
-            fn wait(h: *const WaveHdr) {
-                // SAFETY: the header lives until the output is closed; the system sets its done flag
-                while unsafe { std::ptr::read_volatile(&(*h).flags) } & WHDR_DONE == 0 {
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-            }
-            let mut hdrs: Vec<WaveHdr> = bufs.iter_mut().map(|b| header(b)).collect();
-            for h in hdrs.iter_mut() {
-                prepare(out, h, hsize);
-            }
-            let n = hdrs.len();
-            for h in hdrs.iter_mut().take(AHEAD) {
-                write(out, h, hsize);
-            }
-            // k: the oldest piece queued
-            let mut k = 0;
-            while alive() {
-                wait(&hdrs[k]);
-                let next = (k + AHEAD) % n;
-                write(out, &mut hdrs[next], hsize);
-                k = (k + 1) % n;
-            }
-            // the pieces still queued play out, then the next one faded
-            for i in 0..AHEAD {
-                wait(&hdrs[(k + i) % n]);
-            }
-            let mut fade: Vec<u8> = super::fade_out(&pieces[(k + AHEAD) % n]).iter().flat_map(|s| s.to_le_bytes()).collect();
-            let mut fh = header(&mut fade);
-            prepare(out, &mut fh, hsize);
-            write(out, &mut fh, hsize);
-            wait(&fh);
-            unprepare(out, &mut fh, hsize);
-            for h in hdrs.iter_mut() {
-                unprepare(out, h, hsize);
-            }
-            close(out);
-        }
-        Ok(())
-    }
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
 mod output {
     pub fn play(_rate: u32, _samples: &[i16]) -> Result<(), String> {
-        Err("no sound on this system yet".into())
-    }
-
-    pub fn play_loop(_rate: u32, _samples: &[i16], _alive: &dyn Fn() -> bool) -> Result<(), String> {
         Err("no sound on this system yet".into())
     }
 }
@@ -483,7 +321,6 @@ mod tests {
             "refinery_bubble.wav",
             "goblin-cackle.wav",
             "holo_open.wav",
-            "holo_hum.wav",
             "holo_select.wav",
             "holo_zap_1.wav",
             "holo_zap_2.wav",
@@ -518,17 +355,6 @@ mod audible {
     fn audible() {
         let pcm = super::sound("whitebag.wav").expect("sound");
         super::output::play(pcm.rate, &pcm.samples).expect("played");
-    }
-
-    /// `cargo test -p lg-gobbler -- --ignored looped`: the hum, kept up a second, then fading out by itself.
-    #[test]
-    #[ignore]
-    fn looped() {
-        let pcm = super::sound("holo_hum.wav").expect("sound");
-        let start = std::time::Instant::now();
-        let alive = || start.elapsed().as_millis() < 1000;
-        super::output::play_loop(pcm.rate, &pcm.samples, &alive).expect("played");
-        assert!(start.elapsed().as_millis() < 1800, "{:?}", start.elapsed());
     }
 }
 

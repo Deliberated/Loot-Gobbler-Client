@@ -2391,11 +2391,6 @@ impl CaravanView {
                         holo = Some(holo::Holo::open(holo_now, from, era_now));
                         crate::window::ask_later(ui.ctx(), Ask::Play("holo_open.wav".into()));
                     }
-                    // open: a light hum, for as long as it is (asked for each frame; it stops by itself after)
-                    if holo.as_ref().is_some_and(|h| h.humming(holo_now)) {
-                        crate::window::ask_later(ui.ctx(), Ask::Play("loop:holo_hum.wav".into()));
-                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
-                    }
                     if let Some(h) = holo.as_mut()
                         && let Some((at, u)) = sat_screen
                         && !h.show(ui, icons, data, weights, era_list, era_now, vp, p.gold, scene.phase, at, u, me)

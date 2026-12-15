@@ -1034,8 +1034,6 @@ impl eframe::App for Gui {
                         Some(("item", key)) => s.item(key),
                         Some(("startup", id)) => s.startup(id),
                         Some(("dupe", _)) => s.dupe_alert(),
-                        // a sound looped while asked for each frame
-                        Some(("loop", name)) => crate::sound::keep_looping(name, s.volume()),
                         Some(("ping", key)) => s.ping(match key {
                             "pingSound.enchant" => crate::sound::Ping::Enchant,
                             "pingSound.dungeon" => crate::sound::Ping::Dungeon,
