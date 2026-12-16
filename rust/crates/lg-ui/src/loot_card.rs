@@ -58,7 +58,7 @@ fn the_bag(colour: &str, who: &str) -> String {
     format!("{who} got {article} {} bag", colour.to_lowercase())
 }
 
-/// A bag that dropped for you: its collectible items (all it held when none is).
+/// A bag that dropped for you: its shareable items (all it held when none is).
 pub fn of_bag(data: &GameData, b: &lg_app::discord::ShareBag) -> Card {
     let all: Vec<(i32, String)> = b
         .items
@@ -67,8 +67,7 @@ pub fn of_bag(data: &GameData, b: &lg_app::discord::ShareBag) -> Card {
         .filter(|(_, id)| **id > 0)
         .map(|(i, id)| (*id, b.enchants.get(i).cloned().unwrap_or_default()))
         .collect();
-    let tops: Vec<(i32, String)> =
-        all.iter().filter(|(id, _)| data.items.item(*id).is_some_and(|it| it.is_collectible())).cloned().collect();
+    let tops: Vec<(i32, String)> = all.iter().filter(|(id, _)| data.items.item(*id).is_some_and(|it| it.is_shareable())).cloned().collect();
     let items: Vec<CardItem> = if tops.is_empty() { all } else { tops }.iter().map(|(id, code)| card_item(data, *id, code)).collect();
     let colour = b.colour();
     Card { bag: b.bag, items, place: b.map.clone(), who: b.who.clone(), look: b.look, subtitle: the_bag(colour, &b.who) }
@@ -365,6 +364,12 @@ pub fn png(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card) -> Vec<
         "White" => ink,
         "Red" => RED,
         "Cyan" => CYAN,
+        "Purple" => UT,
+        "Blue" => [0x60, 0xA5, 0xFA],
+        "Gold" => [0xFA, 0xCC, 0x15],
+        "Pink" => [0xF4, 0x72, 0xB6],
+        "Brown" => [0xC0, 0x8A, 0x5A],
+        "Egg" | "Soulbound" => ink,
         _ => ST,
     };
     let st = |cv: &mut Canvas, f: &FontRef, px: f32, x: f32, y: f32, s: &str, c: Rgb| {

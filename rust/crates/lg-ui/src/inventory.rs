@@ -1787,7 +1787,7 @@ impl InventoryView {
                     || (used_up && (name.starts_with("vial of") || name.ends_with(" rune") || name.ends_with("incantation")))
             })
         };
-        let is_forge = |id: i32| data.items.item(id).is_some_and(is_forge_material);
+        let is_forge = |id: i32| data.items.item(id).is_some_and(lg_gamedata::items::Item::is_forge_material);
         let wanted = |id: i32| if forge { is_forge(id) } else { is_key(id) };
         let living: HashMap<i32, bool> = app.characters.living().iter().map(|l| (l.char_id, l.seasonal)).collect();
         // all of them, whichever character is in focus, and those in your pets' saddlebags
@@ -1804,7 +1804,7 @@ impl InventoryView {
             let mut ids: Vec<i32> = copies.keys().copied().collect();
             ids.sort();
             for id in ids {
-                let (base, n) = forge_stack(&full_name(id));
+                let (base, n) = lg_gamedata::items::forge_stack(&full_name(id));
                 // a shiny one its own card (the same name as the normal one)
                 let shiny = data.items.item(id).is_some_and(|i| i.is_shiny());
                 let rep = *first.entry(format!("{base}{}", if shiny { "#shiny" } else { "" })).or_insert(id);
@@ -1821,7 +1821,7 @@ impl InventoryView {
             if !forge {
                 return full_name(id);
             }
-            let base = forge_stack(&full_name(id)).0;
+            let base = lg_gamedata::items::forge_stack(&full_name(id)).0;
             let shiny = data.items.item(id).is_some_and(|i| i.is_shiny()) && !base.to_lowercase().contains("shiny");
             if shiny { format!("{base} (Shiny)") } else { base }
         };
@@ -3662,26 +3662,10 @@ type Cards = Vec<(i32, Vec<lg_app::loadout::Held>)>;
 const FORGE_KINDS: [&str; 8] =
     ["Essences", "Set Tokens", "Shards", "Engravings", "Blueprints", "Ores, Sulphur and Nildrops", "Marks", "Other Materials"];
 
-/// A forge material: what the game keeps in the forge's storage (its FORGESTORE label), the vials (not the ambrosia
-/// ones, pet food), and the stacks
-/// the game gives no labels at all ("Retrowinds Weapon Token x10", "Blood Ritual Shard x2"; not the skin tokens).
-fn is_forge_material(i: &lg_gamedata::items::Item) -> bool {
-    let n = i.name.to_lowercase();
-    // the ambrosia vials are pet food, not for the forge
-    if n.starts_with("vial of") && n.contains("ambrosia") {
-        return false;
-    }
-    if i.labels.contains("FORGESTORE") || n.starts_with("vial of") {
-        return true;
-    }
-    let base = forge_stack(&n).0;
-    i.labels.is_empty() && !base.contains("skin") && (base.ends_with(" token") || base.ends_with(" shard"))
-}
-
 /// Which of [`FORGE_KINDS`] a forge material is (`n`: its name, lower case).
 fn forge_kind(data: &lg_gamedata::GameData, id: i32, n: &str) -> usize {
     let has = |l: &str| data.items.item(id).is_some_and(|i| i.labels.contains(l));
-    let base = forge_stack(n).0;
+    let base = lg_gamedata::items::forge_stack(n).0;
     if has("ALIEN_ESSENCE") || base.ends_with("essence") || base.starts_with("vial of") {
         0
     } else if base.ends_with(" token") {
@@ -3701,18 +3685,6 @@ fn forge_kind(data: &lg_gamedata::GameData, id: i32, n: &str) -> usize {
     }
 }
 
-/// A forge stack's name without its amount, and the amount: "Agents of Oryx Shard x15" is ("Agents of Oryx Shard",
-/// 15); others count one.
-fn forge_stack(name: &str) -> (String, usize) {
-    if let Some((base, n)) = name.rsplit_once(" x")
-        && let Ok(n) = n.parse::<usize>()
-        && n > 0
-    {
-        return (base.to_string(), n);
-    }
-    (name.to_string(), 1)
-}
-
 /// A forge material clicked: its name, how many you hold, and what the game says of it.
 fn forge_details(ui: &Ui, p: &Palette, app: &lg_app::App, id: i32, n: usize, at: egui::Pos2, w: f32) -> f32 {
     let painter = ui.painter();
@@ -3721,7 +3693,7 @@ fn forge_details(ui: &Ui, p: &Palette, app: &lg_app::App, id: i32, n: usize, at:
     let (f18, f16) = (text(18.0), text(16.0));
     let (lh, lh16) = (jtext::height(painter, &f18), jtext::height(painter, &f16));
     let (x, mut y) = (at.x, at.y);
-    let name = widgets::fit(painter, &forge_stack(&item.name).0, &f18, w);
+    let name = widgets::fit(painter, &lg_gamedata::items::forge_stack(&item.name).0, &f18, w);
     jtext::draw(painter, pos2(x, y), Align2::LEFT_TOP, &name, &f18, p.gold);
     y += lh + 4.0;
     jtext::draw(painter, pos2(x, y), Align2::LEFT_TOP, &format!("You hold {n}"), &f16, p.ink);

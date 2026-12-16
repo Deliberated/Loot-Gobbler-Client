@@ -139,7 +139,7 @@ pub struct App {
     pub updated_exalts: bool,
     /// Java `LootGUI.update`: the exaltations came, so the loot boxes show (and ping).
     pub loot_shown: bool,
-    /// The latest white, orange, red or cyan bag that dropped for you, until shared (the "Share this bag" overlay).
+    /// The latest bag with something shareable that dropped for you, until shared (the "Share this bag" overlay).
     pub share_bag: Option<discord::ShareBag>,
     pub friends_asked: i64,
     pub missions: missions::Missions,
@@ -837,7 +837,8 @@ impl App {
                     let enchants =
                         bag.text(lg_world::stats::UNIQUE_DATA).map_or_else(Vec::new, |t| t.split(',').map(str::to_string).collect());
                     let shown = self.loot_shown && self.world.me().is_some();
-                    if discord::SHARE_BAGS.contains(&bag.object_type) {
+                    // shareable: a bag with something the inventory tracks, a forge material or a rune
+                    if items.iter().any(|id| self.world.data().items.item(*id).is_some_and(lg_gamedata::items::Item::is_shareable)) {
                         let me = self.world.me();
                         self.share_bag = Some(discord::ShareBag {
                             at: now,

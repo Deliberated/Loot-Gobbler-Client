@@ -1,4 +1,4 @@
-//! Sharing loot to Discord (Java `Webhooks`, `DiscordAlerts`): the webhooks saved, and the latest white, orange, red or cyan
+//! Sharing loot to Discord (Java `Webhooks`, `DiscordAlerts`): the webhooks saved, and the latest shareable
 //! bag that dropped for you, kept until it is shared (nothing is posted by itself).
 
 use crate::properties::Properties;
@@ -76,16 +76,13 @@ pub fn hooks_value(hooks: &[Hook]) -> String {
     .write()
 }
 
-/// The bags that can be shared: white (UT), orange (ST) and red, boosted or not.
-pub const SHARE_BAGS: [i32; 8] = [1292, 1296, 1295, 1727, 1708, 1728, 1289, 1725];
-
-/// A shareable bag's colour: "White", "Orange", "Red" or "Cyan".
+/// A bag's colour: "White", "Orange", "Red", "Cyan", "Blue", "Purple"... (a boosted bag as its plain one).
 pub fn bag_colour(bag: i32) -> &'static str {
-    match bag {
-        1292 | 1296 => "White",
-        1708 | 1728 => "Red",
-        1289 | 1725 => "Cyan",
-        _ => "Orange",
+    let name = lg_gamedata::LOOT_BAGS.iter().find(|(id, _)| *id == bag).map_or("Loot", |(_, n)| *n);
+    match name.trim_start_matches("B.") {
+        "Teal" => "Cyan",
+        "Egg Basket" | "Egg" => "Egg",
+        n => n,
     }
 }
 
@@ -95,7 +92,7 @@ pub struct ShareBag {
     pub at: i64,
     /// The bag's object id in the world: it can be shared while it lies there.
     pub id: i32,
-    /// Its object type (one of [`SHARE_BAGS`]).
+    /// Its object type (a loot bag).
     pub bag: i32,
     /// What was in it (item ids) and their enchantment codes.
     pub items: Vec<i32>,

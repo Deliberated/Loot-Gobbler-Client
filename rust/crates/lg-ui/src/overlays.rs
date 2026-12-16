@@ -536,7 +536,7 @@ pub enum ShareNote {
     Failed,
 }
 
-/// The Share this bag overlay: a tile with the bag to share (a white, orange, red or cyan one), or an empty bag's outline; under
+/// The Share this bag overlay: a tile with the bag to share (one with something shareable), or an empty bag's outline; under
 /// it what a click does or did. `hot`: the pointer is on it.
 pub fn share_bag(
     painter: &Painter,

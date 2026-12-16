@@ -88,6 +88,17 @@ pub struct Item {
 }
 
 const LOOT_ACCELERATORS: [&str; 4] = ["DROPLOOTBOOST", "TIEREDLOOTBOOST", "ITEMSLOTCHANCE", "DROPDUSTVOLUMEBOOST"];
+/// A stack's name split: "blood ritual shard x2" is ("blood ritual shard", 2); no " xN" tail is one.
+pub fn forge_stack(name: &str) -> (String, usize) {
+    if let Some((base, n)) = name.rsplit_once(" x")
+        && let Ok(n) = n.parse::<usize>()
+        && n > 0
+    {
+        return (base.to_string(), n);
+    }
+    (name.to_string(), 1)
+}
+
 const FORGE_DROPS: [&str; 3] = ["Concentrated Soul Fire", "SpecPen Upgrade Token", "SpecPen Upgrade Token Shiny"];
 
 impl Item {
@@ -146,6 +157,32 @@ impl Item {
         (ut_st && ((self.slot_type != 0 && self.slot_type != 10) || self.quickslot_only))
             || self.is_top_tier()
             || FORGE_DROPS.contains(&self.key.as_str())
+    }
+
+    /// A forge material: what the game keeps in the forge's storage (its FORGESTORE label), the vials (not the
+    /// ambrosia ones, pet food), and the stacks the game gives no labels at all ("Retrowinds Weapon Token x10",
+    /// "Blood Ritual Shard x2"; not the skin tokens).
+    pub fn is_forge_material(&self) -> bool {
+        let n = self.name.to_lowercase();
+        // the ambrosia vials are pet food, not for the forge
+        if n.starts_with("vial of") && n.contains("ambrosia") {
+            return false;
+        }
+        if self.labels.contains("FORGESTORE") || n.starts_with("vial of") {
+            return true;
+        }
+        let base = forge_stack(&n).0;
+        self.labels.is_empty() && !base.contains("skin") && (base.ends_with(" token") || base.ends_with(" shard"))
+    }
+
+    /// Worth sharing from a bag: what the inventory tracks (UT, ST, the top tiers), the forge materials and the
+    /// runes; never the tarot cards.
+    pub fn is_shareable(&self) -> bool {
+        let n = self.name.to_lowercase();
+        if n.contains("tarot card") {
+            return false;
+        }
+        self.is_collectible() || self.is_forge_material() || forge_stack(&n).0.ends_with(" rune")
     }
 
     pub fn tier_tag(&self) -> String {

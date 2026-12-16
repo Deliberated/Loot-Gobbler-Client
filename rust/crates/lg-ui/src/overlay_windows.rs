@@ -21,7 +21,7 @@ const OVERLAYS: [(&str, &str); 5] =
 /// A press moved this far is a drag (the share overlay: less is a click, which shares).
 const CLICK_SLOP: f32 = 4.0;
 
-/// The Share this bag overlay's bag (a white, orange, red or cyan one not shared yet) and what it says.
+/// The Share this bag overlay's bag (one with something shareable, not shared yet) and what it says.
 pub fn share_now(app: &App, now: i64) -> (Option<i32>, overlays::ShareNote) {
     use crate::discord_state::Post;
     use overlays::ShareNote;
