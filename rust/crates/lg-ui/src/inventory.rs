@@ -1838,10 +1838,10 @@ impl InventoryView {
         };
         // a row each: the incantations, the runes, the vials (both sides), then the keys by side
         let kind = |id: i32| {
-            let n = name(id).to_lowercase();
             if forge {
-                return forge_kind(data, id, &n);
+                return data.items.item(id).map_or(7, lg_gamedata::items::Item::forge_kind);
             }
+            let n = name(id).to_lowercase();
             if n.ends_with("incantation") {
                 0
             } else if n.ends_with(" rune") {
@@ -3661,29 +3661,6 @@ type Cards = Vec<(i32, Vec<lg_app::loadout::Held>)>;
 /// The Forge page's rows, in order.
 const FORGE_KINDS: [&str; 8] =
     ["Essences", "Set Tokens", "Shards", "Engravings", "Blueprints", "Ores, Sulphur and Nildrops", "Marks", "Other Materials"];
-
-/// Which of [`FORGE_KINDS`] a forge material is (`n`: its name, lower case).
-fn forge_kind(data: &lg_gamedata::GameData, id: i32, n: &str) -> usize {
-    let has = |l: &str| data.items.item(id).is_some_and(|i| i.labels.contains(l));
-    let base = lg_gamedata::items::forge_stack(n).0;
-    if has("ALIEN_ESSENCE") || base.ends_with("essence") || base.starts_with("vial of") {
-        0
-    } else if base.ends_with(" token") {
-        1
-    } else if base.contains("shard") {
-        2
-    } else if has("ENGRAVING") || base.ends_with("engraving") {
-        3
-    } else if base.contains("blueprint") {
-        4
-    } else if base.ends_with(" ore") || base.ends_with("sulphur") || base.ends_with("nildrop") {
-        5
-    } else if has("MARK") {
-        6
-    } else {
-        7
-    }
-}
 
 /// A forge material clicked: its name, how many you hold, and what the game says of it.
 fn forge_details(ui: &Ui, p: &Palette, app: &lg_app::App, id: i32, n: usize, at: egui::Pos2, w: f32) -> f32 {

@@ -1435,7 +1435,7 @@ Click it and watch it come down onto the road.",
         steps: vec![
             step(
                 "Share your loot",
-                "New overlay: Share this bag. Switch it on, and when a bag with a UT, ST or top-tier item, a forge material or a rune drops for you, it shows that bag.
+                "New overlay: Share this bag. Switch it on, and when a bag with a UT, ST or top-tier item, an essence, a set token or an engraving drops for you, it shows that bag.
 
 One click posts it to Discord as a loot card. Nothing is ever posted without your click.",
                 Some("Battles:overlay"),

@@ -837,7 +837,7 @@ impl App {
                     let enchants =
                         bag.text(lg_world::stats::UNIQUE_DATA).map_or_else(Vec::new, |t| t.split(',').map(str::to_string).collect());
                     let shown = self.loot_shown && self.world.me().is_some();
-                    // shareable: a bag with something the inventory tracks, a forge material or a rune
+                    // shareable: a bag with an equippable the inventory tracks, an essence, a set token or an engraving
                     if items.iter().any(|id| self.world.data().items.item(*id).is_some_and(lg_gamedata::items::Item::is_shareable)) {
                         let me = self.world.me();
                         // your name as the damage tables have it (without the name stat's ",<id>" tail; the one

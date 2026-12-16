@@ -175,14 +175,39 @@ impl Item {
         self.labels.is_empty() && !base.contains("skin") && (base.ends_with(" token") || base.ends_with(" shard"))
     }
 
-    /// Worth sharing from a bag: what the inventory tracks (UT, ST, the top tiers), the forge materials and the
-    /// runes; never the tarot cards.
-    pub fn is_shareable(&self) -> bool {
+    /// A forge material's kind, as the Forge page rows it: 0 essences, 1 set tokens, 2 shards, 3 engravings,
+    /// 4 blueprints, 5 ores, sulphur and nildrops, 6 marks, 7 other materials.
+    pub fn forge_kind(&self) -> usize {
         let n = self.name.to_lowercase();
-        if n.contains("tarot card") {
+        let has = |l: &str| self.labels.contains(l);
+        let base = forge_stack(&n).0;
+        if has("ALIEN_ESSENCE") || base.ends_with("essence") || base.starts_with("vial of") {
+            0
+        } else if base.ends_with(" token") {
+            1
+        } else if base.contains("shard") {
+            2
+        } else if has("ENGRAVING") || base.ends_with("engraving") {
+            3
+        } else if base.contains("blueprint") {
+            4
+        } else if base.ends_with(" ore") || base.ends_with("sulphur") || base.ends_with("nildrop") {
+            5
+        } else if has("MARK") {
+            6
+        } else {
+            7
+        }
+    }
+
+    /// Worth sharing from a bag: the equippables the inventory tracks (UT, ST, the top tiers), and of the forge
+    /// materials the essences, set tokens and engravings; never the tarot cards.
+    pub fn is_shareable(&self) -> bool {
+        if self.name.to_lowercase().contains("tarot card") {
             return false;
         }
-        self.is_collectible() || self.is_forge_material() || forge_stack(&n).0.ends_with(" rune")
+        let equippable = self.is_collectible() && self.slot_type != 0 && self.slot_type != 10;
+        equippable || (self.is_forge_material() && matches!(self.forge_kind(), 0 | 1 | 3))
     }
 
     pub fn tier_tag(&self) -> String {
