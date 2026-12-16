@@ -34,7 +34,7 @@ const OVERLAYS: [Overlay; 5] = [
     Overlay {
         id: "share",
         title: "Share this bag",
-        description: "When a white or orange bag drops for you, it shows the bag: click it to post it as a loot card to your Discord webhooks (Social > Discord). Nothing is posted without the click.",
+        description: "When a white, orange or red bag drops for you, it shows the bag: click it to post it as a loot card to your Discord webhooks (Social > Discord). Nothing is posted without the click.",
     },
 ];
 

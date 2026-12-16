@@ -1,4 +1,4 @@
-//! Sharing loot to Discord (Java `Webhooks`, `DiscordAlerts`): the webhooks saved, and the latest white or orange
+//! Sharing loot to Discord (Java `Webhooks`, `DiscordAlerts`): the webhooks saved, and the latest white, orange or red
 //! bag that dropped for you, kept until it is shared (nothing is posted by itself).
 
 use crate::properties::Properties;
@@ -60,8 +60,17 @@ pub fn hooks_value(hooks: &[Hook]) -> String {
     .write()
 }
 
-/// The bags that can be shared: white (UT) and orange (ST), boosted or not.
-pub const SHARE_BAGS: [i32; 4] = [1292, 1296, 1295, 1727];
+/// The bags that can be shared: white (UT), orange (ST) and red, boosted or not.
+pub const SHARE_BAGS: [i32; 6] = [1292, 1296, 1295, 1727, 1708, 1728];
+
+/// A shareable bag's colour: "White", "Orange" or "Red".
+pub fn bag_colour(bag: i32) -> &'static str {
+    match bag {
+        1292 | 1296 => "White",
+        1708 | 1728 => "Red",
+        _ => "Orange",
+    }
+}
 
 /// A bag waits to be shared this long.
 pub const SHARE_MS: i64 = 30 * 60_000;
@@ -83,9 +92,9 @@ pub struct ShareBag {
 }
 
 impl ShareBag {
-    /// "White" or "Orange".
+    /// "White", "Orange" or "Red".
     pub fn colour(&self) -> &'static str {
-        if matches!(self.bag, 1292 | 1296) { "White" } else { "Orange" }
+        bag_colour(self.bag)
     }
 
     /// Whether it can be shared now: not yet, and not too long ago.

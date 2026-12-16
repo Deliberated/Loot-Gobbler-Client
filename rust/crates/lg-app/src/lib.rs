@@ -139,7 +139,7 @@ pub struct App {
     pub updated_exalts: bool,
     /// Java `LootGUI.update`: the exaltations came, so the loot boxes show (and ping).
     pub loot_shown: bool,
-    /// The latest white or orange bag that dropped for you, until shared (the "Share this bag" overlay).
+    /// The latest white, orange or red bag that dropped for you, until shared (the "Share this bag" overlay).
     pub share_bag: Option<discord::ShareBag>,
     pub friends_asked: i64,
     pub missions: missions::Missions,
