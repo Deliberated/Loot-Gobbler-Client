@@ -843,6 +843,8 @@ impl App {
                         self.share_bag = Some(discord::ShareBag {
                             at: now,
                             id: bag.id,
+                            map_seed: self.world.map.as_ref().map_or(-1, |m| m.seed),
+                            pos: bag.pos.map(|p| (p.x, p.y)),
                             gone: false,
                             bag: bag.object_type,
                             items: items.clone(),
@@ -872,9 +874,22 @@ impl App {
             }
             self.vault_changes();
         }
-        // the bag to share: only while it still lies there
+        // the bag to share: only while it still lies there. Out of sight (you far from it) it may still: only gone
+        // while you are near it, or once the map is left.
+        const SIGHT: f32 = 12.0;
         if let Some(b) = self.share_bag.as_mut().filter(|b| !b.gone) {
-            b.gone = !self.world.entities.get(&b.id).is_some_and(|e| e.object_type == b.bag);
+            let seed = self.world.map.as_ref().map_or(-1, |m| m.seed);
+            if seed != b.map_seed {
+                b.gone = true;
+            } else if let Some(e) = self.world.entities.get(&b.id).filter(|e| e.object_type == b.bag) {
+                if let Some(p) = e.pos {
+                    b.pos = Some((p.x, p.y));
+                }
+            } else {
+                let me = self.world.me().and_then(|m| m.pos);
+                let far = matches!((me, b.pos), (Some(m), Some((x, y))) if (m.x - x).hypot(m.y - y) > SIGHT);
+                b.gone = !far;
+            }
         }
     }
 

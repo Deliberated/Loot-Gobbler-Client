@@ -92,6 +92,10 @@ pub struct ShareBag {
     pub at: i64,
     /// The bag's object id in the world: it can be shared while it lies there.
     pub id: i32,
+    /// The map it lies on (its seed): leaving it ends the sharing.
+    pub map_seed: i32,
+    /// Where it was last seen, in tiles: gone from the world while you are far from there, it is only out of sight.
+    pub pos: Option<(f32, f32)>,
     /// Its object type (a loot bag).
     pub bag: i32,
     /// What was in it (item ids) and their enchantment codes.
@@ -104,7 +108,7 @@ pub struct ShareBag {
     pub look: (i32, i32, i32),
     /// Shared already.
     pub shared: bool,
-    /// Gone from the world (emptied, vanished, out of sight or the map left): no longer shared.
+    /// Gone from the world (emptied, vanished or the map left; not just out of sight): no longer shared.
     pub gone: bool,
 }
 
