@@ -779,6 +779,7 @@ fn main() {
                     created_at: 1_795_000_000_000 + id * 3_600_000,
                     guild: Some(if id == 9 { "Other Guild" } else { "Gobblers" }.into()),
                     last_login_at: (id != 4).then_some(1_795_200_000_000 + id * 60_000),
+                    last_seen_at: (id != 4 && id != 7).then_some(1_797_800_000_000 - id * id * 4 * 86_400_000),
                     client: match id {
                         4 => String::new(),
                         _ if id % 2 == 1 => "Rust v0.0.1".into(),

@@ -59,6 +59,9 @@ pub struct User {
     pub root: bool,
     pub created_at: i64,
     pub last_login_at: Option<i64>,
+    /// In the admins' user list: when their Gobbler last used the server (their session's last use, kept to the
+    /// hour); None: no session left.
+    pub last_seen_at: Option<i64>,
     /// In the admins' user list: the app of the session used last, e.g. "Rust v0.0.1" ("" if not known).
     pub client: String,
     /// In the admins' user list: their guild as their profile has it ("": in none); None: no profile synced yet.
@@ -135,6 +138,7 @@ pub fn user_of(j: &Json) -> User {
         root: boolean(j.get("root")),
         created_at: long(j.get("createdAt")),
         last_login_at: j.get("lastLoginAt").filter(|v| !matches!(v, Json::Null)).map(|v| long(Some(v))),
+        last_seen_at: Some(long(j.get("lastSeenAt"))).filter(|t| *t > 0),
         client: text(j.get("client")),
         guild: j.get("guild").map(|g| text(Some(g)).trim().to_string()),
     }

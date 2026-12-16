@@ -183,6 +183,19 @@ fn date(zone: &lg_app::localtime::Zone, ms: i64) -> String {
     format!("{d} {} {y}, {h:02}:{mi:02}", MONTHS[(m - 1) as usize])
 }
 
+/// How long ago, for the members' last use: "today", "3 days ago", "2 weeks ago", "5 months ago", "1 year ago".
+fn ago(now: i64, ms: i64) -> String {
+    let days = (now - ms).max(0) / 86_400_000;
+    let (n, unit) = match days {
+        0 => return "today".to_string(),
+        1..=13 => (days, "day"),
+        14..=59 => (days / 7, "week"),
+        60..=364 => (days / 30, "month"),
+        _ => (days / 365, "year"),
+    };
+    format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
+}
+
 fn time(zone: &lg_app::localtime::Zone, ms: i64) -> String {
     let (_, _, _, h, mi, s) = zone.fields(ms);
     format!("{h:02}:{mi:02}:{s:02}")
@@ -638,9 +651,10 @@ pub fn show(ui: &mut Ui, c: &mut Ctx) {
                             buttons.push(("Reset password", Style::Plain, 2));
                             buttons.push(("Remove", Style::Danger, 3));
                         }
-                        let mut sub = match u.last_login_at {
-                            Some(l) => format!("{} - last login {}", u.role_name(), date(zone, l)),
-                            None => format!("{} - never logged in", u.role_name()),
+                        // when their Gobbler last used the server (no session left: their last login)
+                        let mut sub = match u.last_seen_at.or(u.last_login_at) {
+                            Some(l) => format!("{} - last used {} ({})", u.role_name(), date(zone, l), ago(c.now, l)),
+                            None => format!("{} - never used", u.role_name()),
                         };
                         if !u.client.is_empty() {
                             // the Java app sent "Loot Gobbler v0.7.27" before the server named it "Java v0.7.27"
