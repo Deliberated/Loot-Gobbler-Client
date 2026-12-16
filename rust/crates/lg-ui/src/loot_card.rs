@@ -408,8 +408,14 @@ pub fn png(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card) -> Vec<
     // a line before the loot
     cv.rect(pad, head_h - 14, w - 2 * pad, 2, inner);
 
-    // the items as the character card's gear tiles
-    for (k, it) in card.items.iter().enumerate() {
+    // the items as the character card's gear tiles: shiny ones first, then by rarity, the highest first (the bag's
+    // order otherwise)
+    let mut items: Vec<&CardItem> = card.items.iter().collect();
+    items.sort_by_key(|it| {
+        let shiny = data.items.item(it.id).is_some_and(|i| i.is_shiny());
+        (std::cmp::Reverse(shiny), std::cmp::Reverse(it.rarity))
+    });
+    for (k, it) in items.into_iter().enumerate() {
         let id = it.id;
         let y = head_h + k as i32 * (row_h + gap);
         let (bx, by) = (pad, y + (row_h - tile) / 2);
