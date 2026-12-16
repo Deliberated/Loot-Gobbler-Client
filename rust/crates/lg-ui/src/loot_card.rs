@@ -3,7 +3,9 @@
 //! app's own fonts), so it needs no window: the overlay's button can post it while the game is in front.
 
 use crate::icons::{Icons, outlined};
+use crate::theme::Palette;
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
+use egui::Color32;
 use lg_gamedata::GameData;
 use lg_gamedata::sprites::Image;
 
@@ -253,6 +255,21 @@ fn star(cv: &mut Canvas, x: f32, y: f32, r: f32) {
     }
 }
 
+/// How far below a line's top (as [`text`] places it) its highest drawn pixel is.
+fn ink_top(font: &FontRef, px: f32, s: &str) -> f32 {
+    let sf = font.as_scaled(PxScale::from(px));
+    s.chars()
+        .filter_map(|ch| font.outline_glyph(sf.glyph_id(ch).with_scale_and_position(PxScale::from(px), point(0.0, sf.ascent()))))
+        .map(|o| o.px_bounds().min.y)
+        .fold(f32::MAX, f32::min)
+        .min(px)
+}
+
+/// The first row of a picture with anything drawn in it.
+fn first_row(im: &Image) -> Option<i32> {
+    (0..im.h).find(|y| (0..im.w).any(|x| im.rgba[((y * im.w + x) * 4 + 3) as usize] > 0)).map(|y| y as i32)
+}
+
 /// A rarity's stone (1 Uncommon .. 4 Divine), twice its size.
 fn stone(rarity: usize) -> Option<Image> {
     let bytes: &[u8] = match rarity {
@@ -271,15 +288,21 @@ fn stone(rarity: usize) -> Option<Image> {
 /// The card as a PNG, in the character card's look (a warm box, a gold edge, its top right corner cut off): the bag
 /// big at the left, its colour's name and "from [the dungeon's portal]" beside it, the character that got it at the
 /// right with its name under it; a line, then a gear tile per item with its name, kind and rarity and what it is about.
-pub fn png(icons: &mut Icons, data: &GameData, card: &Card) -> Vec<u8> {
-    const TOP: Rgb = [0x4A, 0x37, 0x1C];
-    const BOTTOM: Rgb = [0x3C, 0x2C, 0x19];
-    const EDGE: Rgb = [0xE5, 0xB2, 0x3A];
-    const INNER: Rgb = [0x7B, 0x61, 0x2D];
-    const TILE: Rgb = [0x19, 0x11, 0x0B];
-    const TILE_LINE: Rgb = [0x6B, 0x4E, 0x2E];
-    const CREAM: Rgb = [0xF3, 0xE6, 0xC8];
-    const TAN: Rgb = [0xB9, 0xA2, 0x7A];
+pub fn png(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card) -> Vec<u8> {
+    // the theme's colours, as the character card takes them: the box a gradient of the paper toward the accent, the
+    // accent's edge, a lighter line inside it, the gear tiles in the sand; a text shadow on dark themes only
+    let rgb = |c: Color32| -> Rgb { [c.r(), c.g(), c.b()] };
+    let toward = |a: Color32, b: Color32, t: f64| rgb(crate::theme::mix(b, a, t));
+    let dark = (0.2126 * f64::from(p.paper.r()) + 0.7152 * f64::from(p.paper.g()) + 0.0722 * f64::from(p.paper.b())) / 255.0 < 0.5;
+    let (top, bottom) = (toward(p.paper, p.gold, 0.16), toward(p.paper, p.gold, 0.07));
+    let edge = rgb(p.gold);
+    let a = 80.0 / 255.0;
+    let inner = [0, 1, 2].map(|k| (f32::from(top[k]) * (1.0 - a) + f32::from(rgb(p.gold_hover)[k]) * a).round() as u8);
+    let tile_bg = if dark { toward(p.sand, Color32::BLACK, 0.3) } else { toward(p.sand, p.line, 0.25) };
+    let tile_line = rgb(p.line);
+    let ink = rgb(p.ink);
+    let muted = rgb(p.ink_muted);
+    let shadow: Option<Rgb> = dark.then_some([0, 0, 0]);
     const CUT: i32 = 36;
     let head = FontRef::try_from_slice(include_bytes!("../../../assets/fonts/Jersey10-Regular.ttf")).expect("font");
     let body = FontRef::try_from_slice(include_bytes!("../../../assets/fonts/Jersey15-Regular.ttf")).expect("font");
@@ -287,10 +310,10 @@ pub fn png(icons: &mut Icons, data: &GameData, card: &Card) -> Vec<u8> {
     let head_h = 178;
     let n = card.items.len() as i32;
     let h = head_h + n * (row_h + gap) - gap + pad;
-    let mut cv = Canvas::new(w as u32, h as u32, TOP);
+    let mut cv = Canvas::new(w as u32, h as u32, top);
     for y in 0..h {
         let t = y as f32 / h as f32;
-        let c = [0, 1, 2].map(|k| (f32::from(TOP[k]) + (f32::from(BOTTOM[k]) - f32::from(TOP[k])) * t) as u8);
+        let c = [0, 1, 2].map(|k| (f32::from(top[k]) + (f32::from(bottom[k]) - f32::from(top[k])) * t) as u8);
         cv.rect(0, y, w, 1, c);
     }
     // the edge, a lighter line inside it, the corner cut off
@@ -306,8 +329,8 @@ pub fn png(icons: &mut Icons, data: &GameData, card: &Card) -> Vec<u8> {
             }
         }
     };
-    frame(&mut cv, 0, 3, EDGE, CUT);
-    frame(&mut cv, 6, 1, INNER, CUT - 2);
+    frame(&mut cv, 0, 3, edge, CUT);
+    frame(&mut cv, 6, 1, inner, CUT - 2);
     for y in 0..CUT {
         for x in w - CUT + y + 1..w {
             let i = ((y * w + x) * 4) as usize;
@@ -318,18 +341,20 @@ pub fn png(icons: &mut Icons, data: &GameData, card: &Card) -> Vec<u8> {
     let colour = lg_app::discord::bag_colour(card.bag);
     let title = format!("{colour} Bag");
     let tc = match colour {
-        "White" => CREAM,
+        "White" => ink,
         "Red" => RED,
         _ => ST,
     };
-    fn st(cv: &mut Canvas, f: &FontRef, px: f32, x: f32, y: f32, s: &str, c: Rgb) {
-        let o = (px / 24.0).max(1.0);
-        text(cv, f, px, x + o, y + o, s, [0, 0, 0]);
+    let st = |cv: &mut Canvas, f: &FontRef, px: f32, x: f32, y: f32, s: &str, c: Rgb| {
+        if let Some(sh) = shadow {
+            let o = (px / 24.0).max(1.0);
+            text(cv, f, px, x + o, y + o, s, sh);
+        }
         text(cv, f, px, x, y, s, c);
-    }
-    fn mid(cv: &mut Canvas, f: &FontRef, px: f32, cx: f32, y: f32, s: &str, c: Rgb) {
+    };
+    let mid = |cv: &mut Canvas, f: &FontRef, px: f32, cx: f32, y: f32, s: &str, c: Rgb| {
         st(cv, f, px, cx - width(f, px, s) / 2.0, y, s, c);
-    }
+    };
     let portal = crate::fame_bonuses::portal_id(data, &card.place);
     let (who, look) = (card.who.as_str(), card.look);
     let bag_im = |icons: &mut Icons, size: u32| icons.object_image(data, card.bag).map(|im| outlined(&im, size));
@@ -339,22 +364,24 @@ pub fn png(icons: &mut Icons, data: &GameData, card: &Card) -> Vec<u8> {
     if let Some(o) = bag_im(icons, 104) {
         cv.image(&o, pad - 4, 40);
     }
+    // the character's picture first: the title's top goes level with the top of what it shows
+    let cx = w - pad - 14 - 56;
+    let sk = (look.0 > 0).then(|| skin(icons, 88));
+    let char_top = 30 + sk.as_ref().and_then(first_row).unwrap_or(0);
     let tx = (pad + 112) as f32;
-    st(&mut cv, &head, 54.0, tx, 36.0, &title, tc);
+    st(&mut cv, &head, 54.0, tx, char_top as f32 - ink_top(&head, 54.0, &title), &title, tc);
     if let Some(o) = portal_im(icons, 48) {
-        st(&mut cv, &body, 28.0, tx, 114.0, "from", TAN);
+        st(&mut cv, &body, 28.0, tx, 114.0, "from", muted);
         cv.image(&o, (tx + width(&body, 28.0, "from") + 10.0) as i32, 94);
     }
     // the character that got it at the right, its name under it (its name a little left of the middle: the
     // weapon in its hand widens it to the right)
-    let cx = w - pad - 14 - 56;
-    if look.0 > 0 {
-        let sk = skin(icons, 88);
-        cv.image(&sk, cx - 44, 30);
+    if let Some(sk) = &sk {
+        cv.image(sk, cx - 44, 30);
     }
-    mid(&mut cv, &body, 28.0, cx as f32 - 6.0, 122.0, who, EDGE);
+    mid(&mut cv, &body, 28.0, cx as f32 - 6.0, 122.0, who, edge);
     // a line before the loot
-    cv.rect(pad, head_h - 14, w - 2 * pad, 2, INNER);
+    cv.rect(pad, head_h - 14, w - 2 * pad, 2, inner);
 
     // the items as the character card's gear tiles
     for (k, it) in card.items.iter().enumerate() {
@@ -368,7 +395,7 @@ pub fn png(icons: &mut Icons, data: &GameData, card: &Card) -> Vec<u8> {
                     continue;
                 }
                 let line = ex < 2 || ey < 2;
-                cv.blend(xx, yy, if line { TILE_LINE } else { TILE }, 1.0);
+                cv.blend(xx, yy, if line { tile_line } else { tile_bg }, 1.0);
             }
         }
         let shiny = data.items.item(id).is_some_and(|i| i.is_shiny());
@@ -407,8 +434,7 @@ pub fn png(icons: &mut Icons, data: &GameData, card: &Card) -> Vec<u8> {
         let tw = (w - pad - 12) as f32 - tx;
         let name = item.map_or(format!("Item {id}"), |i| i.name.clone());
         let name = wrap(&head, 32.0, &name, tw, 1).concat();
-        text(&mut cv, &head, 32.0, tx + 1.0, (y + 9) as f32, &name, [0, 0, 0]);
-        text(&mut cv, &head, 32.0, tx, (y + 8) as f32, &name, CREAM);
+        st(&mut cv, &head, 32.0, tx, (y + 8) as f32, &name, ink);
         let mut parts: Vec<(String, Rgb)> = Vec::new();
         if let Some(i) = item {
             if i.is_st() || i.labels.contains("TAB_ST") {
@@ -430,7 +456,7 @@ pub fn png(icons: &mut Icons, data: &GameData, card: &Card) -> Vec<u8> {
         }
         let line = item.map_or(String::new(), |i| i.description.clone());
         let l = wrap(&body, 20.0, &line, tw, 1).concat();
-        text(&mut cv, &body, 20.0, tx, (y + 68) as f32, &l, TAN);
+        text(&mut cv, &body, 20.0, tx, (y + 68) as f32, &l, muted);
     }
     cv.png()
 }

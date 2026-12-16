@@ -309,7 +309,7 @@ impl Gui {
             set(Post::Failed { bag, at: now, why: "No webhook saved yet (Social > Discord)".into() });
             return;
         }
-        let png = lg_ui::loot_card::png(&mut self.window.icons, self.app.world.data(), &card);
+        let png = lg_ui::loot_card::png(&mut self.window.icons, self.app.world.data(), &self.window.palette, &card);
         let content = if test { String::new() } else { format!("**{}**", card.subtitle) };
         set(Post::Sending(bag));
         let ctx = ctx.clone();
