@@ -677,10 +677,10 @@ fn tile(
         if current { fixed::GOLD } else { fixed::MUTED },
     );
     let top_y = rr.bottom().max(y + jtext::height(painter, &text(18.0))) + 6.0;
-    // the loot bags on top, the exaltation potions below them (on top when there was no loot)
+    // the loot bags on top, the exaltation potions always in the row below them (also when there was no loot)
     let drops = visit_drops(app, v, current);
     let by = top_y;
-    let py = if drops.is_empty() { top_y } else { top_y + BAG + 1.0 };
+    let py = top_y + BAG + 1.0;
     let mut per_stat: Vec<(i32, i32)> = Vec::new();
     for e in merged(v) {
         let n = (e.after - e.before).max(1);
