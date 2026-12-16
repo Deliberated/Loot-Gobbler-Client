@@ -2974,28 +2974,36 @@ fn under_road(p: &egui::Painter, r: Rect, dist: f32, night: f32) {
     let verge = Rect::from_min_max(pos2(r.left(), pave.bottom() + 3.0), r.max);
     p.rect_filled(verge, 0.0, lit(rgb(0x22301C), rgb(0x4E7A36)));
     p.rect_filled(Rect::from_min_size(verge.min, vec2(r.width(), 2.0)), 0.0, lit(rgb(0x2E3E22), rgb(0x66944A)));
-    // bushes and tufts in a pattern repeating every 640 px
+    // bushes and tufts in a pattern repeating every 640 px across and every 170 px down (a taller window shows more of
+    // it, nothing stretched), each band down shifted along so the bands do not line up
     const PERIOD: f32 = 640.0;
+    const BAND: f32 = 170.0;
     let mut rnd = lg_app::java::JavaRandom::new(11);
     let things: Vec<(f32, f32, i32)> =
         (0..22).map(|_| (rnd.next_int(640) as f32, rnd.next_int(1000) as f32 / 1000.0, rnd.next_int(10))).collect();
     let (bush, bush_lit, tuft) = (lit(rgb(0x1E3A22), rgb(0x3F7A3A)), lit(rgb(0x2C4E2C), rgb(0x5A9A4E)), lit(rgb(0x3A5228), rgb(0x7AB050)));
-    let mut base = r.left() - PERIOD + (dist * 1.25).rem_euclid(PERIOD);
-    while base < r.right() + 60.0 {
-        for (x0, fy, kind) in &things {
-            let (x, y) = (base + x0, verge.top() + 12.0 + fy * (verge.height() - 26.0).max(0.0));
-            if *kind < 3 {
-                let s = 9.0 + *kind as f32 * 3.0;
-                p.circle_filled(pos2(x, y), s, bush);
-                p.circle_filled(pos2(x + s * 0.9, y + 2.0), s * 0.8, bush);
-                p.circle_filled(pos2(x - s * 0.3, y - s * 0.3), s * 0.45, bush_lit);
-            } else {
-                for (dx, h) in [(-3.0, 6.0), (0.0, 9.0), (3.0, 6.0)] {
-                    p.line_segment([pos2(x + dx * 0.4, y + 4.0), pos2(x + dx, y + 4.0 - h)], Stroke::new(2.0, tuft));
+    let bands = ((verge.height() - 14.0) / BAND).ceil().max(1.0) as i32;
+    for band in 0..bands {
+        let mut base = r.left() - PERIOD + (dist * 1.25 + band as f32 * PERIOD * 0.382).rem_euclid(PERIOD);
+        while base < r.right() + 60.0 {
+            for (x0, fy, kind) in &things {
+                let (x, y) = (base + x0, verge.top() + 12.0 + band as f32 * BAND + fy * (BAND - 14.0));
+                if y > verge.bottom() - 10.0 {
+                    continue;
+                }
+                if *kind < 3 {
+                    let s = 9.0 + *kind as f32 * 3.0;
+                    p.circle_filled(pos2(x, y), s, bush);
+                    p.circle_filled(pos2(x + s * 0.9, y + 2.0), s * 0.8, bush);
+                    p.circle_filled(pos2(x - s * 0.3, y - s * 0.3), s * 0.45, bush_lit);
+                } else {
+                    for (dx, h) in [(-3.0, 6.0), (0.0, 9.0), (3.0, 6.0)] {
+                        p.line_segment([pos2(x + dx * 0.4, y + 4.0), pos2(x + dx, y + 4.0 - h)], Stroke::new(2.0, tuft));
+                    }
                 }
             }
+            base += PERIOD;
         }
-        base += PERIOD;
     }
 }
 
