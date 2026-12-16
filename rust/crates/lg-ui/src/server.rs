@@ -810,8 +810,7 @@ pub fn show(ui: &mut Ui, c: &mut Ctx) {
                 y += widgets::section_box(ui, &p, pos2(x, y), w, "Discord", fixed::PURPLE, |_, _| {}, |ui, r| {
                     let mut rw = rows(ui, r);
                     let rw_w = r.width() - 2.0;
-                    rw.muted("The guild's Discord webhooks: when a member shares a bag (the Share this bag overlay), its loot card");
-                    rw.muted("is posted to them too, so members need not set up any of their own (Social > Discord). At most 5.");
+                    rw.muted("Changing the webhook by an admin, will also add this webhook to any user signed under him.");
                     rw.y += 6.0;
                     if hooks.is_empty() {
                         rw.muted("None yet.");
