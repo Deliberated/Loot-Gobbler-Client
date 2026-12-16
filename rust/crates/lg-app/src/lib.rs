@@ -840,6 +840,14 @@ impl App {
                     // shareable: a bag with something the inventory tracks, a forge material or a rune
                     if items.iter().any(|id| self.world.data().items.item(*id).is_some_and(lg_gamedata::items::Item::is_shareable)) {
                         let me = self.world.me();
+                        // your name as the damage tables have it (without the name stat's ",<id>" tail; the one
+                        // kept when the game has not sent it yet), else the one saved
+                        let who = me
+                            .and_then(|m| lg_world::fight::name(self.world.data(), m).ok().flatten())
+                            .map(|n| n.trim().to_string())
+                            .filter(|n| !n.is_empty())
+                            .or_else(|| self.characters.player_name.clone())
+                            .unwrap_or_default();
                         self.share_bag = Some(discord::ShareBag {
                             at: now,
                             id: bag.id,
@@ -850,15 +858,7 @@ impl App {
                             items: items.clone(),
                             enchants: enchants.clone(),
                             map: map.clone(),
-                            // the name stat can carry a ",<id>" tail (as in chat): the name alone
-                            who: me
-                                .and_then(|m| m.text(lg_world::stats::NAME))
-                                .unwrap_or_default()
-                                .split(',')
-                                .next()
-                                .unwrap_or("")
-                                .trim()
-                                .to_string(),
+                            who,
                             look: me.map_or((0, 0, 0), |m| {
                                 let skin = m.value(lg_world::stats::SKIN_ID).unwrap_or(0);
                                 let tex = |k| m.value(k).unwrap_or(0);
