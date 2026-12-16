@@ -310,6 +310,11 @@ fn stone(rarity: usize) -> Option<Image> {
 /// big at the left, its colour's name and "from [the dungeon's portal]" beside it, the character that got it at the
 /// right with its name under it; a line, then a gear tile per item with its name, kind and rarity and what it is about.
 pub fn png(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card) -> Vec<u8> {
+    png_tiles(icons, data, p, card, false)
+}
+
+/// MOCK: [`png`], with `soft` the items without a tile: the background darkening softly in a square around each.
+pub fn png_tiles(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card, soft: bool) -> Vec<u8> {
     // the theme's colours, as the character card takes them: the box a gradient of the paper toward the accent, the
     // accent's edge, a lighter line inside it, the gear tiles in the sand; a text shadow on dark themes only
     let rgb = |c: Color32| -> Rgb { [c.r(), c.g(), c.b()] };
@@ -394,7 +399,7 @@ pub fn png(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card) -> Vec<
     st(&mut cv, &head, 54.0, tx, char_top as f32 - ink_top(&head, 54.0, &title), &title, tc);
     if let Some(o) = portal_im(icons, 60) {
         st(&mut cv, &body, 28.0, tx, 114.0, "from", muted);
-        let ox = (tx + width(&body, 28.0, "from") + 10.0) as i32;
+        let ox = (tx + width(&body, 28.0, "from") + 18.0) as i32;
         cv.shadow(&o, ox, 86, 2.0, dark);
         cv.image(&o, ox, 86);
     }
@@ -419,17 +424,35 @@ pub fn png(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card) -> Vec<
         let id = it.id;
         let y = head_h + k as i32 * (row_h + gap);
         let (bx, by) = (pad, y + (row_h - tile) / 2);
-        for yy in by..by + tile {
-            for xx in bx..bx + tile {
-                // the character card's tile: corners rounded by 8, a 2 wide border
-                const R: f32 = 8.0;
-                let (ex, ey) = ((xx - bx).min(bx + tile - 1 - xx) as f32 + 0.5, (yy - by).min(by + tile - 1 - yy) as f32 + 0.5);
-                let d = if ex < R && ey < R { R - ((R - ex).powi(2) + (R - ey).powi(2)).sqrt() } else { ex.min(ey) };
-                if d <= 0.0 {
-                    continue;
+        if soft {
+            // a soft square of shade in the card's own colour, deepened: darkest under the item, fading out well past
+            // the square's edges into the card
+            const F: f32 = 26.0;
+            let deep = [0, 1, 2].map(|k| (f32::from(top[k]) * if dark { 0.35 } else { 0.62 }) as u8);
+            let (cx, cy, half) = (bx as f32 + tile as f32 / 2.0, by as f32 + tile as f32 / 2.0, tile as f32 / 2.0 - 10.0);
+            for yy in by - F as i32..by + tile + F as i32 {
+                for xx in (bx - F as i32).max(8)..bx + tile + F as i32 {
+                    let (dx, dy) = (((xx as f32 + 0.5 - cx).abs() - half).max(0.0), ((yy as f32 + 0.5 - cy).abs() - half).max(0.0));
+                    let d = (dx * dx + dy * dy).sqrt() / (F + 10.0);
+                    if d < 1.0 {
+                        let t = 1.0 - d;
+                        cv.blend(xx, yy, deep, 0.85 * t * t * (3.0 - 2.0 * t));
+                    }
                 }
-                let cover = d.min(1.0);
-                cv.blend(xx, yy, if d < 2.0 { tile_line } else { tile_bg }, cover);
+            }
+        } else {
+            for yy in by..by + tile {
+                for xx in bx..bx + tile {
+                    // the character card's tile: corners rounded by 8, a 2 wide border
+                    const R: f32 = 8.0;
+                    let (ex, ey) = ((xx - bx).min(bx + tile - 1 - xx) as f32 + 0.5, (yy - by).min(by + tile - 1 - yy) as f32 + 0.5);
+                    let d = if ex < R && ey < R { R - ((R - ex).powi(2) + (R - ey).powi(2)).sqrt() } else { ex.min(ey) };
+                    if d <= 0.0 {
+                        continue;
+                    }
+                    let cover = d.min(1.0);
+                    cv.blend(xx, yy, if d < 2.0 { tile_line } else { tile_bg }, cover);
+                }
             }
         }
         let shiny = data.items.item(id).is_some_and(|i| i.is_shiny());
@@ -437,8 +460,10 @@ pub fn png(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card) -> Vec<
         let b = tile as f32;
         if shiny {
             let (cx, cy, half) = (bx as f32 + b / 2.0, by as f32 + b / 2.0, b / 2.0);
-            for yy in by + 2..by + tile - 2 {
-                for xx in bx + 2..bx + tile - 2 {
+            // inside the tile; without one, a little past where the item's square is, so the glow fades out too
+            let m = if soft { -14 } else { 2 };
+            for yy in by + m..by + tile - m {
+                for xx in (bx + m).max(8)..bx + tile - m {
                     let (px, py) = (xx as f32 + 0.5, yy as f32 + 0.5);
                     let d = (((px - cx) / half).powi(2) + ((py - cy) / half).powi(2)).sqrt();
                     let mut a: f32 = 0.10 * (1.0 - d * 0.75).max(0.0).powi(2);
@@ -446,6 +471,12 @@ pub fn png(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card) -> Vec<
                         let (dx, dy) = (px - (bx as f32 + b * sx), py - (by as f32 + b * sy));
                         let sigma = r * 1.1;
                         a += 0.36 * (-(dx * dx + dy * dy) / (2.0 * sigma * sigma)).exp();
+                    }
+                    // without a tile, fading out past the item's square as the shade does
+                    if soft {
+                        let (ex, ey) = (((px - cx).abs() - (half - 10.0)).max(0.0), ((py - cy).abs() - (half - 10.0)).max(0.0));
+                        let t = (1.0 - (ex * ex + ey * ey).sqrt() / 24.0).max(0.0);
+                        a *= t * t * (3.0 - 2.0 * t);
                     }
                     cv.blend(xx, yy, MIST, a.min(0.45));
                 }
