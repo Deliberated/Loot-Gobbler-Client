@@ -23,8 +23,10 @@ fn channel_color(c: Channel) -> Color32 {
 #[derive(Default)]
 pub struct SocialView {
     pub page: usize,
-    /// Discord: a webhook being added (its name and URL as typed, and what is wrong with them).
+    /// Discord: a webhook being added (its name and URL as typed, and what is wrong with them); `editing`: which saved
+    /// one is being changed instead.
     adding: bool,
+    editing: Option<usize>,
     draft_name: String,
     draft_url: String,
     draft_error: String,
@@ -204,6 +206,7 @@ impl SocialView {
         let mut add = false;
         let mut test = false;
         let mut remove: Option<usize> = None;
+        let mut edit: Option<usize> = None;
         let mut save = false;
         let mut cancel = false;
         let adding = self.adding;
@@ -283,12 +286,29 @@ impl SocialView {
                         Some(Check::Failed(e)) => (e.clone(), fixed::RED),
                         _ => ("Checking...".to_string(), p.ink_muted),
                     };
+                    // Remove and Edit (your own only), and Copy: the URL to the clipboard
                     let rw = jtext::width(&painter, "REMOVE", &small()) + 32.0;
                     let rr = Rect::from_min_size(pos2(row.right() - 10.0 - rw, row.center().y - 16.0), vec2(rw, 32.0));
                     if own && crate::inventory::button(ui, &p, rr, "Remove", true, &format!("hook-remove-{k}")) {
                         remove = Some(k);
                     }
-                    jtext::draw(&painter, pos2(rr.left() - 14.0, row.center().y), Align2::RIGHT_CENTER, &state, &text(17.0), col);
+                    let ew = jtext::width(&painter, "EDIT", &small()) + 32.0;
+                    let er = Rect::from_min_size(pos2(rr.left() - 6.0 - ew, rr.top()), vec2(ew, 32.0));
+                    if own && crate::inventory::button(ui, &p, er, "Edit", false, &format!("hook-edit-{k}")) {
+                        edit = Some(k);
+                    }
+                    let rr = if own { er } else { rr.translate(vec2(rr.width() + 6.0, 0.0)) };
+                    let cw = jtext::width(&painter, "COPY", &small()) + 32.0;
+                    let cr = Rect::from_min_size(pos2(rr.left() - 6.0 - cw, rr.top()), vec2(cw, 32.0));
+                    if crate::inventory::button(ui, &p, cr, "Copy", false, &format!("hook-copy-{k}")) {
+                        ui.ctx().copy_text(h.url.trim().to_string());
+                        ui.data_mut(|d| d.insert_temp(egui::Id::unique("lg-hook-copied"), (h.url.clone(), now)));
+                    }
+                    let copied = ui
+                        .data(|d| d.get_temp::<(String, i64)>(egui::Id::unique("lg-hook-copied")))
+                        .is_some_and(|(u, at)| u == h.url && now - at < 3_000);
+                    let (state, col) = if copied { ("URL copied".to_string(), Color32::from_rgb(0x4C, 0xAF, 0x50)) } else { (state, col) };
+                    jtext::draw(&painter, pos2(cr.left() - 14.0, row.center().y), Align2::RIGHT_CENTER, &state, &text(17.0), col);
                     y += 56.0 + 6.0;
                 }
                 if hooks.is_empty() && guild.is_empty() && !adding {
@@ -326,24 +346,38 @@ impl SocialView {
                 }
             },
         );
+        if let Some(k) = edit {
+            self.adding = true;
+            self.editing = Some(k);
+            self.draft_name = hooks[k].name.clone();
+            self.draft_url = hooks[k].url.clone();
+            self.draft_error.clear();
+        }
         if add {
             self.adding = true;
+            self.editing = None;
             self.draft_name.clear();
             self.draft_url.clear();
             self.draft_error.clear();
         }
         if cancel {
             self.adding = false;
+            self.editing = None;
         }
         if save {
             let u = self.draft_url.trim().to_string();
             if !lg_app::discord::is_webhook_url(&u) {
                 self.draft_error = "That is not a Discord webhook URL (it starts with https://discord.com/api/webhooks/).".into();
-            } else if hooks.iter().any(|h| h.url.trim() == u) {
+            } else if hooks.iter().enumerate().any(|(k, h)| Some(k) != self.editing && h.url.trim() == u) {
                 self.draft_error = "That webhook is saved already.".into();
             } else {
                 let mut all = hooks.clone();
-                all.push(lg_app::discord::Hook { url: u, name: self.draft_name.trim().to_string() });
+                let hook = lg_app::discord::Hook { url: u, name: self.draft_name.trim().to_string() };
+                match self.editing.filter(|k| *k < all.len()) {
+                    Some(k) => all[k] = hook,
+                    None => all.push(hook),
+                }
+                self.editing = None;
                 asks.push(Ask::Set(lg_app::discord::KEY.into(), lg_app::discord::hooks_value(&all)));
                 self.adding = false;
             }

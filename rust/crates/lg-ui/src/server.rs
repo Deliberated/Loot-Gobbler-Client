@@ -88,6 +88,8 @@ struct Form {
     /// A guild webhook being added: its name and URL as typed.
     hook_name: String,
     hook_url: String,
+    /// The guild webhook being changed (the fields hold it), else one is added.
+    hook_editing: Option<usize>,
 }
 
 const VALIDITY: [&str; 4] = ["1 hour", "24 hours", "3 days", "7 days"];
@@ -816,9 +818,25 @@ pub fn show(ui: &mut Ui, c: &mut Ctx) {
                     }
                     for (k, h) in hooks.iter().enumerate() {
                         let title = if h.name.trim().is_empty() { "Discord webhook".to_string() } else { h.name.trim().to_string() };
-                        if list_row(ui, &mut rw, rw_w, &title, &crate::social::masked(&h.url), &[("Remove", Style::Danger)], &format!("guild-hook-{k}"))
-                            .is_some()
-                        {
+                        let clicked = list_row(
+                            ui,
+                            &mut rw,
+                            rw_w,
+                            &title,
+                            &crate::social::masked(&h.url),
+                            &[("Copy", Style::Plain), ("Edit", Style::Plain), ("Remove", Style::Danger)],
+                            &format!("guild-hook-{k}"),
+                        );
+                        if clicked == Some(0) {
+                            ui.ctx().copy_text(h.url.trim().to_string());
+                            ask(ServerAsk::Feedback(2, format!("The URL of \"{title}\" is copied.")));
+                        }
+                        if clicked == Some(1) {
+                            form.hook_editing = Some(k);
+                            form.hook_name = h.name.clone();
+                            form.hook_url = h.url.clone();
+                        }
+                        if clicked == Some(2) {
                             let mut left = hooks.clone();
                             left.remove(k);
                             confirm(
@@ -832,21 +850,33 @@ pub fn show(ui: &mut Ui, c: &mut Ctx) {
                     rw.y += 4.0;
                     let nr = Rect::from_min_size(pos2(rw.x + 6.0, rw.y), vec2(200.0, 36.0));
                     widgets::search_field(ui, &p, nr, &mut form.hook_name, "Name (optional)", "guild-hook-name");
-                    let ur = Rect::from_min_max(pos2(nr.right() + 8.0, rw.y), pos2(rw.x + rw_w - 130.0, rw.y + 36.0));
+                    let ur = Rect::from_min_max(pos2(nr.right() + 8.0, rw.y), pos2(rw.x + rw_w - 230.0, rw.y + 36.0));
                     widgets::search_field(ui, &p, ur, &mut form.hook_url, "https://discord.com/api/webhooks/...", "guild-hook-url");
-                    let (_, add) = button_at(ui, &p, ur.right() + 10.0, ur.center().y, "Add", true, true);
+                    // adding one, or saving the one being edited (Cancel then leaves it as it was)
+                    let editing = form.hook_editing.filter(|k| *k < hooks.len());
+                    let (b, add) = button_at(ui, &p, ur.right() + 10.0, ur.center().y, if editing.is_some() { "Save" } else { "Add" }, true, true);
+                    if editing.is_some() && button_at(ui, &p, b.right() + 6.0, ur.center().y, "Cancel", false, true).1 {
+                        form.hook_editing = None;
+                        form.hook_name.clear();
+                        form.hook_url.clear();
+                    }
                     if add {
                         let u = form.hook_url.trim().to_string();
                         if !lg_app::discord::is_webhook_url(&u) {
                             ask(ServerAsk::Feedback(2, "That is not a Discord webhook URL (it starts with https://discord.com/api/webhooks/).".into()));
-                        } else if hooks.iter().any(|h| h.url.trim() == u) {
+                        } else if hooks.iter().enumerate().any(|(k, h)| Some(k) != editing && h.url.trim() == u) {
                             ask(ServerAsk::Feedback(2, "That webhook is there already.".into()));
-                        } else if hooks.len() >= 5 {
+                        } else if editing.is_none() && hooks.len() >= 5 {
                             ask(ServerAsk::Feedback(2, "At most 5 webhooks: remove one first.".into()));
                         } else {
                             let mut all = hooks.clone();
-                            all.push(lg_app::discord::Hook { url: u, name: form.hook_name.trim().to_string() });
+                            let hook = lg_app::discord::Hook { url: u, name: form.hook_name.trim().to_string() };
+                            match editing {
+                                Some(k) => all[k] = hook,
+                                None => all.push(hook),
+                            }
                             ask(ServerAsk::SaveGuildHooks(all));
+                            form.hook_editing = None;
                             form.hook_name.clear();
                             form.hook_url.clear();
                         }
