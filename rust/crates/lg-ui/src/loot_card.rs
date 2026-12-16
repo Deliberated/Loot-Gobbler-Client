@@ -158,6 +158,27 @@ impl Canvas {
         }
     }
 
+    /// The character card's soft shadow behind a picture: its shape in black, spread, a little down and right
+    /// (`radius` in the card's points, drawn at 2 pixels each as the character card is; stronger on dark themes).
+    fn shadow(&mut self, im: &Image, x: i32, y: i32, radius: f32, dark: bool) {
+        const K: f32 = 2.0;
+        let strength = if dark { 0.8 } else { 0.45 };
+        let (ox, oy) = (radius / 2.0 * K, radius * 0.75 * K);
+        for (d, a) in [(0.0, 0.5), (radius * 0.35, 0.25), (radius * 0.7, 0.12)] {
+            for (dx, dy) in [(-d, 0.0), (d, 0.0), (0.0, -d), (0.0, d)] {
+                let (sx, sy) = ((x as f32 + ox + dx * K).round() as i32, (y as f32 + oy + dy * K).round() as i32);
+                for yy in 0..im.h {
+                    for xx in 0..im.w {
+                        let al = f32::from(im.rgba[((yy * im.w + xx) * 4 + 3) as usize]) / 255.0;
+                        if al > 0.0 {
+                            self.blend(sx + xx as i32, sy + yy as i32, [0, 0, 0], al * strength * a / 4.0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn png(&self) -> Vec<u8> {
         let mut out = std::io::Cursor::new(Vec::new());
         let img = image::RgbaImage::from_raw(self.w, self.h, self.px.clone()).expect("size");
@@ -362,6 +383,7 @@ pub fn png(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card) -> Vec<
     let skin = |icons: &mut Icons, size: u32| icons.skin_picture(data, look.0, look.1, look.2, size);
     // the bag big at the left, its colour's name and "from [the dungeon's portal]" beside it
     if let Some(o) = bag_im(icons, 104) {
+        cv.shadow(&o, pad - 4, 40, 3.0, dark);
         cv.image(&o, pad - 4, 40);
     }
     // the character's picture first: the title's top goes level with the top of what it shows
@@ -370,13 +392,16 @@ pub fn png(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card) -> Vec<
     let char_top = 30 + sk.as_ref().and_then(first_row).unwrap_or(0);
     let tx = (pad + 112) as f32;
     st(&mut cv, &head, 54.0, tx, char_top as f32 - ink_top(&head, 54.0, &title), &title, tc);
-    if let Some(o) = portal_im(icons, 48) {
+    if let Some(o) = portal_im(icons, 60) {
         st(&mut cv, &body, 28.0, tx, 114.0, "from", muted);
-        cv.image(&o, (tx + width(&body, 28.0, "from") + 10.0) as i32, 94);
+        let ox = (tx + width(&body, 28.0, "from") + 10.0) as i32;
+        cv.shadow(&o, ox, 86, 2.0, dark);
+        cv.image(&o, ox, 86);
     }
     // the character that got it at the right, its name under it (its name a little left of the middle: the
     // weapon in its hand widens it to the right)
     if let Some(sk) = &sk {
+        cv.shadow(sk, cx - 44, 30, 4.0, dark);
         cv.image(sk, cx - 44, 30);
     }
     mid(&mut cv, &body, 28.0, cx as f32 - 6.0, 122.0, who, edge);
@@ -390,12 +415,15 @@ pub fn png(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card) -> Vec<
         let (bx, by) = (pad, y + (row_h - tile) / 2);
         for yy in by..by + tile {
             for xx in bx..bx + tile {
-                let (ex, ey) = ((xx - bx).min(bx + tile - 1 - xx), (yy - by).min(by + tile - 1 - yy));
-                if ex + ey < 3 && ex < 3 && ey < 3 && (ex - 3).pow(2) + (ey - 3).pow(2) > 9 {
+                // the character card's tile: corners rounded by 8, a 2 wide border
+                const R: f32 = 8.0;
+                let (ex, ey) = ((xx - bx).min(bx + tile - 1 - xx) as f32 + 0.5, (yy - by).min(by + tile - 1 - yy) as f32 + 0.5);
+                let d = if ex < R && ey < R { R - ((R - ex).powi(2) + (R - ey).powi(2)).sqrt() } else { ex.min(ey) };
+                if d <= 0.0 {
                     continue;
                 }
-                let line = ex < 2 || ey < 2;
-                cv.blend(xx, yy, if line { tile_line } else { tile_bg }, 1.0);
+                let cover = d.min(1.0);
+                cv.blend(xx, yy, if d < 2.0 { tile_line } else { tile_bg }, cover);
             }
         }
         let shiny = data.items.item(id).is_some_and(|i| i.is_shiny());

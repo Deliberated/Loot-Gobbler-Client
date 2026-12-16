@@ -151,7 +151,8 @@ fn main() {
                 }
             }
             let mut win = lg_ui::window::Window::new(&assets, props.clone());
-            win.palette = lg_ui::theme::palette(None);
+            // UI_SHOT_THEME=<key>: the card in that theme
+            win.palette = lg_ui::theme::palette(std::env::var("UI_SHOT_THEME").ok().as_deref());
             let ch = app.characters.get(id).expect("character");
             let rect = std::cell::Cell::new(egui::Rect::NOTHING);
             let mut themed = false;
