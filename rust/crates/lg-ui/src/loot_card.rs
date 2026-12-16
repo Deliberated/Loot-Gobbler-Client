@@ -390,7 +390,7 @@ pub fn png(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card) -> Vec<
     let cx = w - pad - 14 - 56;
     let sk = (look.0 > 0).then(|| skin(icons, 88));
     let char_top = 30 + sk.as_ref().and_then(first_row).unwrap_or(0);
-    let tx = (pad + 112) as f32;
+    let tx = (pad + 128) as f32;
     st(&mut cv, &head, 54.0, tx, char_top as f32 - ink_top(&head, 54.0, &title), &title, tc);
     if let Some(o) = portal_im(icons, 60) {
         st(&mut cv, &body, 28.0, tx, 114.0, "from", muted);
