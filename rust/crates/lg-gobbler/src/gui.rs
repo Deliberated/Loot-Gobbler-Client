@@ -282,9 +282,15 @@ impl Gui {
                 static TURN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
                 let n = TURN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let who = self.app.characters.player_name.clone().unwrap_or_default();
+                // your last played character's look (its skin, else its class, and its dyes)
+                let look = self
+                    .app
+                    .characters
+                    .last_played_char()
+                    .map_or((0, 0, 0), |c| (if c.skin > 0 { c.skin } else { c.class_type }, c.tex1, c.tex2));
                 let v = &self.app.dungeon_visits;
                 let place = v.current.as_ref().or(v.visits.last()).map_or(String::new(), |v| v.dungeon.clone());
-                (lg_ui::loot_card::test(self.app.world.data(), now as u64, n, &who, &place), 0, true)
+                (lg_ui::loot_card::test(self.app.world.data(), now as u64, n, &who, look, &place), 0, true)
             }
             DiscordAsk::Share => {
                 let Some(b) = self.app.share_bag.as_ref().filter(|b| b.ready(now)) else { return };

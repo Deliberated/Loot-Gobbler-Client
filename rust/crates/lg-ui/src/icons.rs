@@ -680,6 +680,11 @@ impl Icons {
         if id <= 0 { None } else { self.sprites.object(data, id) }
     }
 
+    /// A character's look as an image (for pictures drawn off the window).
+    pub fn skin_picture(&mut self, data: &GameData, sprite: i32, tex1: i32, tex2: i32, size: u32) -> Image {
+        skin_image(&mut self.sprites, data, sprite, tex1, tex2, size)
+    }
+
     pub fn object(&mut self, ctx: &egui::Context, data: &GameData, id: i32, size: u32) -> Option<TextureHandle> {
         if id <= 0 {
             return None;

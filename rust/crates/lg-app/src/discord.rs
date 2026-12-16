@@ -87,6 +87,8 @@ pub struct ShareBag {
     /// Where (the map's name) and whose (your character's name).
     pub map: String,
     pub who: String,
+    /// Your character's look then: its sprite (skin, else class) and dyes.
+    pub look: (i32, i32, i32),
     /// Shared already.
     pub shared: bool,
 }

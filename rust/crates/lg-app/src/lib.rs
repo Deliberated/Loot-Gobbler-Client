@@ -846,6 +846,11 @@ impl App {
                             enchants: enchants.clone(),
                             map: map.clone(),
                             who: me.and_then(|m| m.text(lg_world::stats::NAME)).unwrap_or_default().to_string(),
+                            look: me.map_or((0, 0, 0), |m| {
+                                let skin = m.value(lg_world::stats::SKIN_ID).unwrap_or(0);
+                                let tex = |k| m.value(k).unwrap_or(0);
+                                (if skin > 0 { skin } else { m.object_type }, tex(lg_world::stats::TEX1), tex(lg_world::stats::TEX2))
+                            }),
                             shared: false,
                         });
                     }

@@ -1,39 +1,26 @@
-//! A bag's loot as a picture for Discord (Java `LootCard`): a dark card with a strip in the bag's colour, the bag, a
-//! headline, whose and where; then one panel per item with its icon, name, kind and enchantments. Drawn here on the
-//! CPU (the app's own fonts), so it needs no window: the overlay's button can post it while the game is in front.
+//! A bag's loot as a picture for Discord (Java `LootCard`), in the character card's look: the bag, where it dropped and
+//! who got it; then a gear tile per item with its name, kind, rarity and what it is about. Drawn here on the CPU (the
+//! app's own fonts), so it needs no window: the overlay's button can post it while the game is in front.
 
 use crate::icons::{Icons, outlined};
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
 use lg_gamedata::GameData;
 use lg_gamedata::sprites::Image;
 
-const WIDTH: u32 = 680;
-const PAD: i32 = 24;
-const HEAD_H: i32 = 128;
-const ROW_H: i32 = 108;
-const ROW_GAP: i32 = 10;
-const ICON_BOX: i32 = 88;
-const ICON: u32 = 72;
-const BAG_ICON: u32 = 72;
-
 type Rgb = [u8; 3];
-const BG: Rgb = [0x18, 0x18, 0x1B];
-const PANEL: Rgb = [0x23, 0x23, 0x29];
-const WHITE: Rgb = [0xF4, 0xF4, 0xF5];
-const GRAY: Rgb = [0x9C, 0xA3, 0xAF];
-const RULE: Rgb = [0x3F, 0x3F, 0x46];
-const DIM: Rgb = [0x71, 0x71, 0x7A];
 const UT: Rgb = [0xC0, 0x84, 0xFC];
 const ST: Rgb = [0xFB, 0x92, 0x3C];
+const RED: Rgb = [0xF8, 0x71, 0x71];
 
-/// What a card shows: its headline, the line under it, the small line under that, the bag (its object type) and the
-/// items.
+/// What a card shows: the bag (its object type) and its items, where it dropped (the dungeon's name) and whose
+/// (the character's name and look: sprite, dyes), and the line posted with it.
 pub struct Card {
-    pub title: String,
-    pub subtitle: String,
-    pub meta: String,
     pub bag: i32,
     pub items: Vec<CardItem>,
+    pub place: String,
+    pub who: String,
+    pub look: (i32, i32, i32),
+    pub subtitle: String,
 }
 
 /// An item on a card: its id, its rarity (by its enchantments: 0 Common .. 4 Divine; none for one that can never be
@@ -49,10 +36,6 @@ const RARITY_C: [Rgb; 5] = [[0x9C, 0xA3, 0xAF], [0x4C, 0xD1, 0x5A], [0x3F, 0xB6,
 const SHINY: Rgb = [0xF9, 0xA8, 0xD4];
 const MIST: Rgb = [0xF2, 0xDC, 0xA0];
 const SPARKLE: Rgb = [0xFF, 0xD8, 0x5A];
-
-fn count(n: usize) -> String {
-    format!("{n} item{}", if n == 1 { "" } else { "s" })
-}
 
 /// The item with its enchantment code as it dropped.
 fn card_item(data: &GameData, id: i32, code: &str) -> CardItem {
@@ -85,19 +68,13 @@ pub fn of_bag(data: &GameData, b: &lg_app::discord::ShareBag) -> Card {
         all.iter().filter(|(id, _)| data.items.item(*id).is_some_and(|it| it.is_collectible())).cloned().collect();
     let items: Vec<CardItem> = if tops.is_empty() { all } else { tops }.iter().map(|(id, code)| card_item(data, *id, code)).collect();
     let colour = b.colour();
-    Card {
-        title: format!("{} BAG DROP", colour.to_uppercase()),
-        subtitle: the_bag(colour, &b.who),
-        meta: format!("{}  ·  {}", if b.map.is_empty() { "Somewhere" } else { &b.map }, count(items.len())),
-        bag: b.bag,
-        items,
-    }
+    Card { bag: b.bag, items, place: b.map.clone(), who: b.who.clone(), look: b.look, subtitle: the_bag(colour, &b.who) }
 }
 
 /// A sample bag (the Discord page's "Send test loot"), as yours (`who`) from where you were (`place`); by turns (`n`)
-/// a white bag of four, an orange bag of one, and a white bag of one shiny item; the items and their rarities
+/// a white bag of four, an orange bag of one, a white bag of one shiny item and a red bag of one; the items and their rarities
 /// picked by `seed`.
-pub fn test(data: &GameData, seed: u64, n: usize, who: &str, place: &str) -> Card {
+pub fn test(data: &GameData, seed: u64, n: usize, who: &str, look: (i32, i32, i32), place: &str) -> Card {
     let mut s = seed | 1;
     let mut next = move || {
         s ^= s << 13;
@@ -110,12 +87,13 @@ pub fn test(data: &GameData, seed: u64, n: usize, who: &str, place: &str) -> Car
     let of = |f: &dyn Fn(&lg_gamedata::items::Item) -> bool| -> Vec<i32> {
         pool.iter().copied().filter(|id| item(*id).is_some_and(f)).collect()
     };
-    let (bag, ids): (i32, Vec<i32>) = match n % 3 {
+    let (bag, ids): (i32, Vec<i32>) = match n % 4 {
         0 => (1292, (0..4).filter_map(|_| pool.get(next() % pool.len().max(1)).copied()).collect()),
         1 => {
             let st = of(&|i| i.is_st() || i.labels.contains("TAB_ST"));
             (1295, st.get(next() % st.len().max(1)).copied().into_iter().collect())
         }
+        3 => (1708, pool.get(next() % pool.len().max(1)).copied().into_iter().collect()),
         _ => {
             let shiny = of(&|i| i.is_shiny());
             (1292, shiny.get(next() % shiny.len().max(1)).copied().into_iter().collect())
@@ -132,14 +110,8 @@ pub fn test(data: &GameData, seed: u64, n: usize, who: &str, place: &str) -> Car
         let enchants = (0..k).filter_map(|_| names.get(next() % names.len().max(1)).cloned()).collect();
         items.push(CardItem { id, rarity: slots.then_some(k), enchants });
     }
-    let colour = if bag == 1292 { "White" } else { "Orange" };
-    Card {
-        title: format!("TEST  ·  {} BAG", colour.to_uppercase()),
-        subtitle: the_bag(colour, who),
-        meta: format!("{}  ·  {}", if place.is_empty() { "Somewhere" } else { place }, count(items.len())),
-        bag,
-        items,
-    }
+    let colour = lg_app::discord::bag_colour(bag);
+    Card { bag, items, place: place.to_string(), who: who.to_string(), look, subtitle: the_bag(colour, who) }
 }
 
 struct Canvas {
@@ -296,104 +268,169 @@ fn stone(rarity: usize) -> Option<Image> {
     Some(Image { w, h, rgba: big.into_raw() })
 }
 
-/// The card as a PNG.
+/// The card as a PNG, in the character card's look (a warm box, a gold edge, its top right corner cut off): the bag
+/// big at the left, its colour's name and "from [the dungeon's portal]" beside it, the character that got it at the
+/// right with its name under it; a line, then a gear tile per item with its name, kind and rarity and what it is about.
 pub fn png(icons: &mut Icons, data: &GameData, card: &Card) -> Vec<u8> {
+    const TOP: Rgb = [0x4A, 0x37, 0x1C];
+    const BOTTOM: Rgb = [0x3C, 0x2C, 0x19];
+    const EDGE: Rgb = [0xE5, 0xB2, 0x3A];
+    const INNER: Rgb = [0x7B, 0x61, 0x2D];
+    const TILE: Rgb = [0x19, 0x11, 0x0B];
+    const TILE_LINE: Rgb = [0x6B, 0x4E, 0x2E];
+    const CREAM: Rgb = [0xF3, 0xE6, 0xC8];
+    const TAN: Rgb = [0xB9, 0xA2, 0x7A];
+    const CUT: i32 = 36;
     let head = FontRef::try_from_slice(include_bytes!("../../../assets/fonts/Jersey10-Regular.ttf")).expect("font");
     let body = FontRef::try_from_slice(include_bytes!("../../../assets/fonts/Jersey15-Regular.ttf")).expect("font");
+    let (w, pad, row_h, gap, tile) = (680, 28, 96, 12, 84);
+    let head_h = 178;
     let n = card.items.len() as i32;
-    let h = HEAD_H + n * (ROW_H + ROW_GAP) + PAD - if n > 0 { ROW_GAP } else { 0 };
-    let mut cv = Canvas::new(WIDTH, h as u32, BG);
-    let accent: Rgb = if matches!(card.bag, 1292 | 1296) { WHITE } else { ST };
-    cv.rect(0, 0, 6, h, accent);
-    // the bag at the right of the headline
-    if let Some(im) = icons.object_image(data, card.bag) {
-        cv.image(&outlined(&im, BAG_ICON), WIDTH as i32 - PAD - BAG_ICON as i32, 20);
+    let h = head_h + n * (row_h + gap) - gap + pad;
+    let mut cv = Canvas::new(w as u32, h as u32, TOP);
+    for y in 0..h {
+        let t = y as f32 / h as f32;
+        let c = [0, 1, 2].map(|k| (f32::from(TOP[k]) + (f32::from(BOTTOM[k]) - f32::from(TOP[k])) * t) as u8);
+        cv.rect(0, y, w, 1, c);
     }
-    let text_w = WIDTH as f32 - 2.0 * PAD as f32 - BAG_ICON as f32 - 12.0;
-    text(&mut cv, &head, 44.0, PAD as f32, 14.0, &card.title, accent);
-    let sub = wrap(&body, 28.0, &card.subtitle, text_w, 1).concat();
-    text(&mut cv, &body, 28.0, PAD as f32, 58.0, &sub, WHITE);
-    text(&mut cv, &body, 22.0, PAD as f32, 88.0, &card.meta, GRAY);
-    cv.rect(PAD - 6, HEAD_H - 12, WIDTH as i32 - 2 * PAD + 6, 1, RULE);
+    // the edge, a lighter line inside it, the corner cut off
+    let frame = |cv: &mut Canvas, o: i32, th: i32, c: Rgb, cut: i32| {
+        for y in o..h - o {
+            for x in o..w - o {
+                let on_side = x < o + th || x >= w - o - th || y < o + th || y >= h - o - th;
+                let diag = (x - (w - o - cut)) - (y - o); // 0 on the cut's line
+                let near_cut = x > w - o - cut - 1 && y < o + cut && (0..th + 1).contains(&diag);
+                if near_cut || (on_side && diag < 0) {
+                    cv.blend(x, y, c, 1.0);
+                }
+            }
+        }
+    };
+    frame(&mut cv, 0, 3, EDGE, CUT);
+    frame(&mut cv, 6, 1, INNER, CUT - 2);
+    for y in 0..CUT {
+        for x in w - CUT + y + 1..w {
+            let i = ((y * w + x) * 4) as usize;
+            cv.px[i + 3] = 0;
+        }
+    }
+    // the headline
+    let colour = lg_app::discord::bag_colour(card.bag);
+    let title = format!("{colour} Bag");
+    let tc = match colour {
+        "White" => CREAM,
+        "Red" => RED,
+        _ => ST,
+    };
+    fn st(cv: &mut Canvas, f: &FontRef, px: f32, x: f32, y: f32, s: &str, c: Rgb) {
+        let o = (px / 24.0).max(1.0);
+        text(cv, f, px, x + o, y + o, s, [0, 0, 0]);
+        text(cv, f, px, x, y, s, c);
+    }
+    fn mid(cv: &mut Canvas, f: &FontRef, px: f32, cx: f32, y: f32, s: &str, c: Rgb) {
+        st(cv, f, px, cx - width(f, px, s) / 2.0, y, s, c);
+    }
+    let portal = crate::fame_bonuses::portal_id(data, &card.place);
+    let (who, look) = (card.who.as_str(), card.look);
+    let bag_im = |icons: &mut Icons, size: u32| icons.object_image(data, card.bag).map(|im| outlined(&im, size));
+    let portal_im = |icons: &mut Icons, size: u32| portal.and_then(|p| icons.native(data, p)).map(|im| outlined(&im, size));
+    let skin = |icons: &mut Icons, size: u32| icons.skin_picture(data, look.0, look.1, look.2, size);
+    // the bag big at the left, its colour's name and "from [the dungeon's portal]" beside it
+    if let Some(o) = bag_im(icons, 104) {
+        cv.image(&o, pad - 4, 40);
+    }
+    let tx = (pad + 112) as f32;
+    st(&mut cv, &head, 54.0, tx, 36.0, &title, tc);
+    if let Some(o) = portal_im(icons, 48) {
+        st(&mut cv, &body, 28.0, tx, 114.0, "from", TAN);
+        cv.image(&o, (tx + width(&body, 28.0, "from") + 10.0) as i32, 94);
+    }
+    // the character that got it at the right, its name under it (its name a little left of the middle: the
+    // weapon in its hand widens it to the right)
+    let cx = w - pad - 14 - 56;
+    if look.0 > 0 {
+        let sk = skin(icons, 88);
+        cv.image(&sk, cx - 44, 30);
+    }
+    mid(&mut cv, &body, 28.0, cx as f32 - 6.0, 122.0, who, EDGE);
+    // a line before the loot
+    cv.rect(pad, head_h - 14, w - 2 * pad, 2, INNER);
+
+    // the items as the character card's gear tiles
     for (k, it) in card.items.iter().enumerate() {
         let id = it.id;
-        let y = HEAD_H + k as i32 * (ROW_H + ROW_GAP);
-        let x = PAD;
-        cv.rect(x, y, WIDTH as i32 - 2 * PAD, ROW_H, PANEL);
-        let bx = x + (ROW_H - ICON_BOX) / 2;
-        let by = y + (ROW_H - ICON_BOX) / 2;
+        let y = head_h + k as i32 * (row_h + gap);
+        let (bx, by) = (pad, y + (row_h - tile) / 2);
+        for yy in by..by + tile {
+            for xx in bx..bx + tile {
+                let (ex, ey) = ((xx - bx).min(bx + tile - 1 - xx), (yy - by).min(by + tile - 1 - yy));
+                if ex + ey < 3 && ex < 3 && ey < 3 && (ex - 3).pow(2) + (ey - 3).pow(2) > 9 {
+                    continue;
+                }
+                let line = ex < 2 || ey < 2;
+                cv.blend(xx, yy, if line { TILE_LINE } else { TILE }, 1.0);
+            }
+        }
         let shiny = data.items.item(id).is_some_and(|i| i.is_shiny());
-        // a shiny one glows, as in the game: a faint warm tint in the box and a wide, soft bloom of light around each
-        // of its stars (behind the item)
-        const STARS: [(f32, f32, f32); 4] = [(0.16, 0.15, 19.0), (0.85, 0.12, 10.0), (0.92, 0.48, 7.0), (0.85, 0.85, 20.0)];
+        let stars: [(f32, f32, f32); 4] = [(0.16, 0.15, 17.0), (0.85, 0.12, 9.0), (0.92, 0.48, 6.0), (0.85, 0.85, 18.0)];
+        let b = tile as f32;
         if shiny {
-            let b = ICON_BOX as f32;
             let (cx, cy, half) = (bx as f32 + b / 2.0, by as f32 + b / 2.0, b / 2.0);
-            for yy in (by - 24).max(y)..(by + ICON_BOX + 24).min(y + ROW_H) {
-                for xx in (bx - 24).max(x)..bx + ICON_BOX + 24 {
+            for yy in by + 2..by + tile - 2 {
+                for xx in bx + 2..bx + tile - 2 {
                     let (px, py) = (xx as f32 + 0.5, yy as f32 + 0.5);
                     let d = (((px - cx) / half).powi(2) + ((py - cy) / half).powi(2)).sqrt();
                     let mut a: f32 = 0.10 * (1.0 - d * 0.75).max(0.0).powi(2);
-                    for (sx, sy, r) in STARS {
+                    for (sx, sy, r) in stars {
                         let (dx, dy) = (px - (bx as f32 + b * sx), py - (by as f32 + b * sy));
                         let sigma = r * 1.1;
                         a += 0.36 * (-(dx * dx + dy * dy) / (2.0 * sigma * sigma)).exp();
                     }
-                    if a > 0.004 {
-                        cv.blend(xx, yy, MIST, a.min(0.45));
-                    }
+                    cv.blend(xx, yy, MIST, a.min(0.45));
                 }
             }
         }
         if let Some(im) = icons.object_image(data, id) {
-            let o = outlined(&im, ICON);
-            cv.image(&o, bx + (ICON_BOX - o.w as i32) / 2, by + (ICON_BOX - o.h as i32) / 2);
+            let o = outlined(&im, 64);
+            cv.image(&o, bx + (tile - o.w as i32) / 2, by + (tile - o.h as i32) / 2);
         }
-        // and shines: soft glowing stars, big at two corners, small at the right
         if shiny {
-            let b = ICON_BOX as f32;
-            for (sx, sy, r) in STARS {
+            for (sx, sy, r) in stars {
                 star(&mut cv, bx as f32 + b * sx, by as f32 + b * sy, r);
             }
         }
-        // its rarity's stone in the box's corner, as on the app's items (Common has none)
-        if let Some(stone) = it.rarity.and_then(stone) {
-            cv.image(&stone, bx + ICON_BOX - 4 - stone.w as i32, by + ICON_BOX - 4 - stone.h as i32);
+        if let Some(st) = it.rarity.and_then(stone) {
+            cv.image(&st, bx + tile - 5 - st.w as i32, by + tile - 5 - st.h as i32);
         }
         let item = data.items.item(id);
-        let tx = (bx + ICON_BOX + 16) as f32;
-        let tw = (x + WIDTH as i32 - 2 * PAD) as f32 - tx - 12.0;
-        let name = item.map_or(format!("Item {id}"), |i| {
-            if i.is_shiny() && !i.name.contains("Shiny") { format!("{} (Shiny)", i.name) } else { i.name.clone() }
-        });
+        let tx = (bx + tile + 16) as f32;
+        let tw = (w - pad - 12) as f32 - tx;
+        let name = item.map_or(format!("Item {id}"), |i| i.name.clone());
         let name = wrap(&head, 32.0, &name, tw, 1).concat();
-        text(&mut cv, &head, 32.0, tx, (y + 10) as f32, &name, WHITE);
-        // its kind: UT or ST (and shiny), what it is, and its rarity
-        let has = |l: &str| item.is_some_and(|i| i.labels.contains(l));
+        text(&mut cv, &head, 32.0, tx + 1.0, (y + 9) as f32, &name, [0, 0, 0]);
+        text(&mut cv, &head, 32.0, tx, (y + 8) as f32, &name, CREAM);
         let mut parts: Vec<(String, Rgb)> = Vec::new();
-        if has("ST") || has("TAB_ST") {
-            parts.push(("ST".into(), ST));
-        } else if has("UT") || has("TAB_UT") {
-            parts.push(("UT".into(), UT));
+        if let Some(i) = item {
+            if i.is_st() || i.labels.contains("TAB_ST") {
+                parts.push(("ST".into(), ST));
+            } else if i.labels.contains("TAB_UT") || i.is_ut() {
+                parts.push(("UT".into(), UT));
+            }
+            if shiny {
+                parts.push(("SHINY".into(), SHINY));
+            }
         }
-        if item.is_some_and(|i| i.is_shiny()) {
-            parts.push(("SHINY".into(), SHINY));
-        }
-        parts.push((item.map_or("", |i| i.slot_name()).to_string(), GRAY));
         if let Some(r) = it.rarity {
-            parts.push(("·".into(), DIM));
             parts.push((RARITY[r.min(4)].into(), RARITY_C[r.min(4)]));
         }
         let mut lx = tx;
         for (t, c) in &parts {
-            text(&mut cv, &body, 22.0, lx, (y + 44) as f32, t, *c);
+            text(&mut cv, &body, 22.0, lx, (y + 42) as f32, t, *c);
             lx += width(&body, 22.0, t) + 10.0;
         }
-        // what it is about (no enchantment names: the stone tells its rarity)
         let line = item.map_or(String::new(), |i| i.description.clone());
-        for (j, l) in wrap(&body, 20.0, &line, tw, 1).iter().enumerate() {
-            text(&mut cv, &body, 20.0, tx, (y + 72 + 20 * j as i32) as f32, l, GRAY);
-        }
+        let l = wrap(&body, 20.0, &line, tw, 1).concat();
+        text(&mut cv, &body, 20.0, tx, (y + 68) as f32, &l, TAN);
     }
     cv.png()
 }
