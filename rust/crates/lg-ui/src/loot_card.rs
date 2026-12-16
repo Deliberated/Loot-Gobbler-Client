@@ -415,6 +415,27 @@ pub fn png_tiles(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card, s
 
     // the items as the character card's gear tiles: shiny ones first, then by rarity, the highest first (the bag's
     // order otherwise)
+    if soft && n > 0 {
+        // one soft shade under the whole loot section in the card's own colour, deepened: darkest inside, fading out
+        // past its edges into the card
+        let (fx, fy) = (24.0f32, 18.0f32);
+        let deep = [0, 1, 2].map(|k| (f32::from(top[k]) * if dark { 0.35 } else { 0.62 }) as u8);
+        let (x0, x1) = (pad, w - pad);
+        let (y0, y1) = (head_h - 2, head_h + n * (row_h + gap) - gap + 2);
+        let (cx, cy) = ((x0 + x1) as f32 / 2.0, (y0 + y1) as f32 / 2.0);
+        let (hx, hy) = ((x1 - x0) as f32 / 2.0 - 10.0, (y1 - y0) as f32 / 2.0 - 10.0);
+        for yy in (y0 - fy as i32).max(head_h - 10)..(y1 + fy as i32).min(h - 8) {
+            for xx in (x0 - fx as i32).max(8)..(x1 + fx as i32).min(w - 8) {
+                let dx = ((xx as f32 + 0.5 - cx).abs() - hx).max(0.0) / (fx + 10.0);
+                let dy = ((yy as f32 + 0.5 - cy).abs() - hy).max(0.0) / (fy + 10.0);
+                let d = (dx * dx + dy * dy).sqrt();
+                if d < 1.0 {
+                    let t = 1.0 - d;
+                    cv.blend(xx, yy, deep, 0.75 * t * t * (3.0 - 2.0 * t));
+                }
+            }
+        }
+    }
     let mut items: Vec<&CardItem> = card.items.iter().collect();
     items.sort_by_key(|it| {
         let shiny = data.items.item(it.id).is_some_and(|i| i.is_shiny());
@@ -425,24 +446,7 @@ pub fn png_tiles(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card, s
         let y = head_h + k as i32 * (row_h + gap);
         let (bx, by) = (pad, y + (row_h - tile) / 2);
         if soft {
-            // a soft band of shade across the whole row in the card's own colour, deepened: darkest along the row,
-            // fading out past its edges into the card (less up and down, where the next row's starts)
-            let (fx, fy) = (36.0f32, 14.0f32);
-            let deep = [0, 1, 2].map(|k| (f32::from(top[k]) * if dark { 0.35 } else { 0.62 }) as u8);
-            let (x0, x1) = (bx, w - pad);
-            let (cx, cy) = ((x0 + x1) as f32 / 2.0, by as f32 + tile as f32 / 2.0);
-            let (hx, hy) = ((x1 - x0) as f32 / 2.0 - 20.0, tile as f32 / 2.0 - 4.0);
-            for yy in by - fy as i32..by + tile + fy as i32 {
-                for xx in (x0 - fx as i32).max(8)..(x1 + fx as i32).min(w - 8) {
-                    let dx = ((xx as f32 + 0.5 - cx).abs() - hx).max(0.0) / (fx + 20.0);
-                    let dy = ((yy as f32 + 0.5 - cy).abs() - hy).max(0.0) / (fy + 4.0);
-                    let d = (dx * dx + dy * dy).sqrt();
-                    if d < 1.0 {
-                        let t = 1.0 - d;
-                        cv.blend(xx, yy, deep, 0.75 * t * t * (3.0 - 2.0 * t));
-                    }
-                }
-            }
+            // (the section's shade is under all of them)
         } else {
             for yy in by..by + tile {
                 for xx in bx..bx + tile {
