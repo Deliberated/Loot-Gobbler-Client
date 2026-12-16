@@ -89,13 +89,12 @@ pub fn bag_colour(bag: i32) -> &'static str {
     }
 }
 
-/// A bag waits to be shared this long.
-pub const SHARE_MS: i64 = 30 * 60_000;
-
 /// The latest bag that dropped for you that can be shared.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShareBag {
     pub at: i64,
+    /// The bag's object id in the world: it can be shared while it lies there.
+    pub id: i32,
     /// Its object type (one of [`SHARE_BAGS`]).
     pub bag: i32,
     /// What was in it (item ids) and their enchantment codes.
@@ -108,6 +107,8 @@ pub struct ShareBag {
     pub look: (i32, i32, i32),
     /// Shared already.
     pub shared: bool,
+    /// Gone from the world (emptied, vanished, out of sight or the map left): no longer shared.
+    pub gone: bool,
 }
 
 impl ShareBag {
@@ -116,9 +117,9 @@ impl ShareBag {
         bag_colour(self.bag)
     }
 
-    /// Whether it can be shared now: not yet, and not too long ago.
-    pub fn ready(&self, now: i64) -> bool {
-        !self.shared && now - self.at < SHARE_MS
+    /// Whether it can be shared now: not yet shared, and the bag still lies there.
+    pub fn ready(&self, _now: i64) -> bool {
+        !self.shared && !self.gone
     }
 }
 

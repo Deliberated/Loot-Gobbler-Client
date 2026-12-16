@@ -841,6 +841,8 @@ impl App {
                         let me = self.world.me();
                         self.share_bag = Some(discord::ShareBag {
                             at: now,
+                            id: bag.id,
+                            gone: false,
                             bag: bag.object_type,
                             items: items.clone(),
                             enchants: enchants.clone(),
@@ -868,6 +870,10 @@ impl App {
                 }
             }
             self.vault_changes();
+        }
+        // the bag to share: only while it still lies there
+        if let Some(b) = self.share_bag.as_mut().filter(|b| !b.gone) {
+            b.gone = !self.world.entities.get(&b.id).is_some_and(|e| e.object_type == b.bag);
         }
     }
 
