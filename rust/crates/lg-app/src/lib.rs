@@ -845,7 +845,15 @@ impl App {
                             items: items.clone(),
                             enchants: enchants.clone(),
                             map: map.clone(),
-                            who: me.and_then(|m| m.text(lg_world::stats::NAME)).unwrap_or_default().to_string(),
+                            // the name stat can carry a ",<id>" tail (as in chat): the name alone
+                            who: me
+                                .and_then(|m| m.text(lg_world::stats::NAME))
+                                .unwrap_or_default()
+                                .split(',')
+                                .next()
+                                .unwrap_or("")
+                                .trim()
+                                .to_string(),
                             look: me.map_or((0, 0, 0), |m| {
                                 let skin = m.value(lg_world::stats::SKIN_ID).unwrap_or(0);
                                 let tex = |k| m.value(k).unwrap_or(0);
