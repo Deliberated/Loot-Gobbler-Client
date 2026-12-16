@@ -425,18 +425,21 @@ pub fn png_tiles(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card, s
         let y = head_h + k as i32 * (row_h + gap);
         let (bx, by) = (pad, y + (row_h - tile) / 2);
         if soft {
-            // a soft square of shade in the card's own colour, deepened: darkest under the item, fading out well past
-            // the square's edges into the card
-            const F: f32 = 26.0;
+            // a soft band of shade across the whole row in the card's own colour, deepened: darkest along the row,
+            // fading out past its edges into the card (less up and down, where the next row's starts)
+            let (fx, fy) = (36.0f32, 14.0f32);
             let deep = [0, 1, 2].map(|k| (f32::from(top[k]) * if dark { 0.35 } else { 0.62 }) as u8);
-            let (cx, cy, half) = (bx as f32 + tile as f32 / 2.0, by as f32 + tile as f32 / 2.0, tile as f32 / 2.0 - 10.0);
-            for yy in by - F as i32..by + tile + F as i32 {
-                for xx in (bx - F as i32).max(8)..bx + tile + F as i32 {
-                    let (dx, dy) = (((xx as f32 + 0.5 - cx).abs() - half).max(0.0), ((yy as f32 + 0.5 - cy).abs() - half).max(0.0));
-                    let d = (dx * dx + dy * dy).sqrt() / (F + 10.0);
+            let (x0, x1) = (bx, w - pad);
+            let (cx, cy) = ((x0 + x1) as f32 / 2.0, by as f32 + tile as f32 / 2.0);
+            let (hx, hy) = ((x1 - x0) as f32 / 2.0 - 20.0, tile as f32 / 2.0 - 4.0);
+            for yy in by - fy as i32..by + tile + fy as i32 {
+                for xx in (x0 - fx as i32).max(8)..(x1 + fx as i32).min(w - 8) {
+                    let dx = ((xx as f32 + 0.5 - cx).abs() - hx).max(0.0) / (fx + 20.0);
+                    let dy = ((yy as f32 + 0.5 - cy).abs() - hy).max(0.0) / (fy + 4.0);
+                    let d = (dx * dx + dy * dy).sqrt();
                     if d < 1.0 {
                         let t = 1.0 - d;
-                        cv.blend(xx, yy, deep, 0.85 * t * t * (3.0 - 2.0 * t));
+                        cv.blend(xx, yy, deep, 0.75 * t * t * (3.0 - 2.0 * t));
                     }
                 }
             }
