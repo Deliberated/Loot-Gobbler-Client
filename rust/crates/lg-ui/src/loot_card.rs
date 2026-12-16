@@ -1,5 +1,5 @@
 //! A bag's loot as a picture for Discord (Java `LootCard`), in the character card's look: the bag, where it dropped and
-//! who got it; then a gear tile per item with its name, kind, rarity and what it is about. Drawn here on the CPU (the
+//! who got it; then, on a soft shade, each item with its name, kind, rarity and what it is about. Drawn here on the CPU (the
 //! app's own fonts), so it needs no window: the overlay's button can post it while the game is in front.
 
 use crate::icons::{Icons, outlined};
@@ -308,15 +308,10 @@ fn stone(rarity: usize) -> Option<Image> {
 
 /// The card as a PNG, in the character card's look (a warm box, a gold edge, its top right corner cut off): the bag
 /// big at the left, its colour's name and "from [the dungeon's portal]" beside it, the character that got it at the
-/// right with its name under it; a line, then a gear tile per item with its name, kind and rarity and what it is about.
+/// right with its name under it; a line, then on a soft shade each item with its name, kind and rarity and what it is about.
 pub fn png(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card) -> Vec<u8> {
-    png_tiles(icons, data, p, card, false)
-}
-
-/// MOCK: [`png`], with `soft` the items without a tile: the background darkening softly in a square around each.
-pub fn png_tiles(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card, soft: bool) -> Vec<u8> {
     // the theme's colours, as the character card takes them: the box a gradient of the paper toward the accent, the
-    // accent's edge, a lighter line inside it, the gear tiles in the sand; a text shadow on dark themes only
+    // accent's edge, a lighter line inside it; a text shadow on dark themes only
     let rgb = |c: Color32| -> Rgb { [c.r(), c.g(), c.b()] };
     let toward = |a: Color32, b: Color32, t: f64| rgb(crate::theme::mix(b, a, t));
     let dark = (0.2126 * f64::from(p.paper.r()) + 0.7152 * f64::from(p.paper.g()) + 0.0722 * f64::from(p.paper.b())) / 255.0 < 0.5;
@@ -324,8 +319,6 @@ pub fn png_tiles(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card, s
     let edge = rgb(p.gold);
     let a = 80.0 / 255.0;
     let inner = [0, 1, 2].map(|k| (f32::from(top[k]) * (1.0 - a) + f32::from(rgb(p.gold_hover)[k]) * a).round() as u8);
-    let tile_bg = if dark { toward(p.sand, Color32::BLACK, 0.3) } else { toward(p.sand, p.line, 0.25) };
-    let tile_line = rgb(p.line);
     let ink = rgb(p.ink);
     let muted = rgb(p.ink_muted);
     let shadow: Option<Rgb> = dark.then_some([0, 0, 0]);
@@ -413,9 +406,9 @@ pub fn png_tiles(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card, s
     // a line before the loot
     cv.rect(pad, head_h - 14, w - 2 * pad, 2, inner);
 
-    // the items as the character card's gear tiles: shiny ones first, then by rarity, the highest first (the bag's
+    // the items: shiny ones first, then by rarity, the highest first (the bag's
     // order otherwise)
-    if soft && n > 0 {
+    if n > 0 {
         // one soft shade under the whole loot section in the card's own colour, deepened: darkest inside, fading out
         // past its edges into the card
         let (fx, fy) = (24.0f32, 18.0f32);
@@ -445,30 +438,13 @@ pub fn png_tiles(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card, s
         let id = it.id;
         let y = head_h + k as i32 * (row_h + gap);
         let (bx, by) = (pad, y + (row_h - tile) / 2);
-        if soft {
-            // (the section's shade is under all of them)
-        } else {
-            for yy in by..by + tile {
-                for xx in bx..bx + tile {
-                    // the character card's tile: corners rounded by 8, a 2 wide border
-                    const R: f32 = 8.0;
-                    let (ex, ey) = ((xx - bx).min(bx + tile - 1 - xx) as f32 + 0.5, (yy - by).min(by + tile - 1 - yy) as f32 + 0.5);
-                    let d = if ex < R && ey < R { R - ((R - ex).powi(2) + (R - ey).powi(2)).sqrt() } else { ex.min(ey) };
-                    if d <= 0.0 {
-                        continue;
-                    }
-                    let cover = d.min(1.0);
-                    cv.blend(xx, yy, if d < 2.0 { tile_line } else { tile_bg }, cover);
-                }
-            }
-        }
         let shiny = data.items.item(id).is_some_and(|i| i.is_shiny());
         let stars: [(f32, f32, f32); 4] = [(0.16, 0.15, 17.0), (0.85, 0.12, 9.0), (0.92, 0.48, 6.0), (0.85, 0.85, 18.0)];
         let b = tile as f32;
         if shiny {
             let (cx, cy, half) = (bx as f32 + b / 2.0, by as f32 + b / 2.0, b / 2.0);
-            // inside the tile; without one, a little past where the item's square is, so the glow fades out too
-            let m = if soft { -14 } else { 2 };
+            // a little past the item's square, the glow fading out there
+            let m = -14;
             for yy in by + m..by + tile - m {
                 for xx in (bx + m).max(8)..bx + tile - m {
                     let (px, py) = (xx as f32 + 0.5, yy as f32 + 0.5);
@@ -479,8 +455,8 @@ pub fn png_tiles(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card, s
                         let sigma = r * 1.1;
                         a += 0.36 * (-(dx * dx + dy * dy) / (2.0 * sigma * sigma)).exp();
                     }
-                    // without a tile, fading out past the item's square as the shade does
-                    if soft {
+                    // fading out past the item's square as the shade does
+                    {
                         let (ex, ey) = (((px - cx).abs() - (half - 10.0)).max(0.0), ((py - cy).abs() - (half - 10.0)).max(0.0));
                         let t = (1.0 - (ex * ex + ey * ey).sqrt() / 24.0).max(0.0);
                         a *= t * t * (3.0 - 2.0 * t);
