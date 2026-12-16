@@ -1430,6 +1430,38 @@ Click it and watch it come down onto the road.",
             ),
             step("That's it for now", "Happy hunting!", None, Vec::new(), Vec::new()),
         ],
+    }, Tour {
+        id: "v0.2.10",
+        steps: vec![
+            step(
+                "Share your loot",
+                "New overlay: Share this bag. Switch it on, and when a white, orange or red bag drops for you, it shows that bag.
+
+One click posts it to Discord as a loot card. Nothing is ever posted without your click.",
+                Some("Battles:overlay"),
+                vec!["overlay.share"],
+                Vec::new(),
+            ),
+            step(
+                "Your webhooks",
+                "The bags go to the Discord channels you add here: copy a channel's webhook in Discord and add it. You can copy, edit and remove them any time.
+
+Webhooks your server's admins set for the guild show up here too, so your bags reach the guild without any setup.",
+                Some("Social:discord"),
+                vec!["social.webhooks"],
+                Vec::new(),
+            ),
+            step(
+                "The loot card",
+                "Every bag is posted as a card in your theme: the bag, the dungeon it came from and the character that got it, then the items, shiny ones first with golden stars.
+
+Send test loot shows you one.",
+                None,
+                vec!["social.test"],
+                Vec::new(),
+            ),
+            step("That's it for now", "Happy hunting, and show off those drops!", None, Vec::new(), Vec::new()),
+        ],
     }]
 }
 

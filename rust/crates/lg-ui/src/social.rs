@@ -210,6 +210,7 @@ impl SocialView {
         let mut save = false;
         let mut cancel = false;
         let adding = self.adding;
+        crate::guide::mark(ui, "social.webhooks", r);
         let (name, url, error) = (&mut self.draft_name, &mut self.draft_url, &mut self.draft_error);
         widgets::section(
             ui,
@@ -225,6 +226,7 @@ impl SocialView {
                 let tw = jtext::width(painter, "SEND TEST LOOT", &small()) + 32.0;
                 let tr = Rect::from_min_size(pos2(ar.left() - 6.0 - tw, head.top()), vec2(tw, head.height()));
                 test = crate::inventory::button(ui, &p, tr, "Send test loot", false, "test-loot");
+                crate::guide::mark(ui, "social.test", tr);
                 // how the test went
                 let (t, col) = match ds::test() {
                     Post::Sending(_) => ("Sending...".to_string(), p.ink_muted),

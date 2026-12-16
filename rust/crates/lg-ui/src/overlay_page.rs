@@ -100,6 +100,7 @@ pub fn show(ui: &mut Ui, c: &mut Ctx, body: Rect) {
             let on = props.get(&key(o, "On")) == Some("true");
             let op = opacity(props, o.id);
             let title = format!("{} overlay", o.title);
+            let y0 = y;
             y += widgets::section_box(
                 ui,
                 &p,
@@ -196,6 +197,9 @@ pub fn show(ui: &mut Ui, c: &mut Ctx, body: Rect) {
                     y - r.top() + 10.0 - 10.0
                 },
             );
+            if o.id == "share" {
+                crate::guide::mark(ui, "overlay.share", Rect::from_min_size(pos2(top.x, y0), vec2(w, y - y0)));
+            }
         }
         ui.allocate_exact_size(vec2(w, y - top.y), Sense::hover());
     });
