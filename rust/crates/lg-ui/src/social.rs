@@ -246,7 +246,7 @@ impl SocialView {
                 let w = b.right() + 1.0 - 12.0 - x;
                 let mut y = b.top() - 1.0 + 10.0;
                 for line in [
-                    "Nothing is posted by itself. Switch on the Share this bag overlay (Battles > Overlay): when a white, orange or red bag drops for you, it shows the bag, and a click posts it as a loot card to every webhook below.",
+                    "Nothing is posted by itself. Switch on the Share this bag overlay (Battles > Overlay): when a white, orange, red or cyan bag drops for you, it shows the bag, and a click posts it as a loot card to every webhook below.",
                     "In Discord: Edit Channel -> Integrations -> Webhooks -> New Webhook -> Copy Webhook URL, then add it here. A name is optional, to tell your webhooks apart.",
                 ] {
                     for l in widgets::wrap(&painter, line, &f, w) {

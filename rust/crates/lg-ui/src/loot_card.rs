@@ -13,6 +13,7 @@ type Rgb = [u8; 3];
 const UT: Rgb = [0xC0, 0x84, 0xFC];
 const ST: Rgb = [0xFB, 0x92, 0x3C];
 const RED: Rgb = [0xF8, 0x71, 0x71];
+const CYAN: Rgb = [0x4F, 0xD8, 0xE8];
 
 /// What a card shows: the bag (its object type) and its items, where it dropped (the dungeon's name) and whose
 /// (the character's name and look: sprite, dyes), and the line posted with it.
@@ -74,7 +75,7 @@ pub fn of_bag(data: &GameData, b: &lg_app::discord::ShareBag) -> Card {
 }
 
 /// A sample bag (the Discord page's "Send test loot"), as yours (`who`) from where you were (`place`); by turns (`n`)
-/// a white bag of four, an orange bag of one, a white bag of one shiny item and a red bag of one; the items and their rarities
+/// a white bag of four, an orange bag of one, a white bag of one shiny item, a red bag of one and a cyan bag of one; the items and their rarities
 /// picked by `seed`.
 pub fn test(data: &GameData, seed: u64, n: usize, who: &str, look: (i32, i32, i32), place: &str) -> Card {
     let mut s = seed | 1;
@@ -89,13 +90,14 @@ pub fn test(data: &GameData, seed: u64, n: usize, who: &str, look: (i32, i32, i3
     let of = |f: &dyn Fn(&lg_gamedata::items::Item) -> bool| -> Vec<i32> {
         pool.iter().copied().filter(|id| item(*id).is_some_and(f)).collect()
     };
-    let (bag, ids): (i32, Vec<i32>) = match n % 4 {
+    let (bag, ids): (i32, Vec<i32>) = match n % 5 {
         0 => (1292, (0..4).filter_map(|_| pool.get(next() % pool.len().max(1)).copied()).collect()),
         1 => {
             let st = of(&|i| i.is_st() || i.labels.contains("TAB_ST"));
             (1295, st.get(next() % st.len().max(1)).copied().into_iter().collect())
         }
         3 => (1708, pool.get(next() % pool.len().max(1)).copied().into_iter().collect()),
+        4 => (1289, pool.get(next() % pool.len().max(1)).copied().into_iter().collect()),
         _ => {
             let shiny = of(&|i| i.is_shiny());
             (1292, shiny.get(next() % shiny.len().max(1)).copied().into_iter().collect())
@@ -362,6 +364,7 @@ pub fn png(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card) -> Vec<
     let tc = match colour {
         "White" => ink,
         "Red" => RED,
+        "Cyan" => CYAN,
         _ => ST,
     };
     let st = |cv: &mut Canvas, f: &FontRef, px: f32, x: f32, y: f32, s: &str, c: Rgb| {

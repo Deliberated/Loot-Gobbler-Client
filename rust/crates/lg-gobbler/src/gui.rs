@@ -282,7 +282,7 @@ impl Gui {
                 return;
             }
             DiscordAsk::Test => {
-                // by turns a bag of four, a single orange one, a single shiny one and a red one, as yours from where you were
+                // by turns a bag of four, a single orange one, a single shiny one, a red one and a cyan one, as yours from where you were
                 static TURN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
                 let n = TURN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let who = self.app.characters.player_name.clone().unwrap_or_default();

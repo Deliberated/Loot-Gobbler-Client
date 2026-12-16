@@ -1435,7 +1435,7 @@ Click it and watch it come down onto the road.",
         steps: vec![
             step(
                 "Share your loot",
-                "New overlay: Share this bag. Switch it on, and when a white, orange or red bag drops for you, it shows that bag.
+                "New overlay: Share this bag. Switch it on, and when a white, orange, red or cyan bag drops for you, it shows that bag.
 
 One click posts it to Discord as a loot card. Nothing is ever posted without your click.",
                 Some("Battles:overlay"),
