@@ -135,6 +135,8 @@ pub enum ServerAsk {
     /// Item score weights and guild settings (admins).
     SaveScoring(f64, f64, f64),
     SaveGuild(f64),
+    /// The guild's Discord webhooks (admins).
+    SaveGuildHooks(Vec<lg_app::discord::Hook>),
     /// A finished visit's guildmates from the server (dungeon, start, duration); asked again for those awaited.
     RunLooks(String, i64, i64),
     RetryLooks(String),

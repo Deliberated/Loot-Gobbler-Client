@@ -85,6 +85,9 @@ struct Form {
     weights: [String; 3],
     baseline: String,
     loaded: Option<u64>,
+    /// A guild webhook being added: its name and URL as typed.
+    hook_name: String,
+    hook_url: String,
 }
 
 const VALIDITY: [&str; 4] = ["1 hour", "24 hours", "3 days", "7 days"];
@@ -797,6 +800,59 @@ pub fn show(ui: &mut Ui, c: &mut Ctx) {
                     }
                     rw.y += 44.0;
                     rw.feedback(&m.guild_feedback);
+                    rw.height()
+                }) + 8.0;
+
+                // --- the guild's Discord webhooks: every member's shared loot goes there too ---
+                let hooks = &server.guild_settings.discord_webhooks;
+                y += widgets::section_box(ui, &p, pos2(x, y), w, "Discord", fixed::PURPLE, |_, _| {}, |ui, r| {
+                    let mut rw = rows(ui, r);
+                    let rw_w = r.width() - 2.0;
+                    rw.muted("The guild's Discord webhooks: when a member shares a bag (the Share this bag overlay), its loot card");
+                    rw.muted("is posted to them too, so members need not set up any of their own (Social > Discord). At most 5.");
+                    rw.y += 6.0;
+                    if hooks.is_empty() {
+                        rw.muted("None yet.");
+                    }
+                    for (k, h) in hooks.iter().enumerate() {
+                        let title = if h.name.trim().is_empty() { "Discord webhook".to_string() } else { h.name.trim().to_string() };
+                        if list_row(ui, &mut rw, rw_w, &title, &crate::social::masked(&h.url), &[("Remove", Style::Danger)], &format!("guild-hook-{k}"))
+                            .is_some()
+                        {
+                            let mut left = hooks.clone();
+                            left.remove(k);
+                            confirm(
+                                "Remove webhook",
+                                format!("Remove \"{title}\"? Members' shared loot is no longer posted to it.\nThis cannot be undone."),
+                                ServerAsk::SaveGuildHooks(left),
+                            );
+                        }
+                    }
+                    // one added: its name (optional) and URL
+                    rw.y += 4.0;
+                    let nr = Rect::from_min_size(pos2(rw.x + 6.0, rw.y), vec2(200.0, 36.0));
+                    widgets::search_field(ui, &p, nr, &mut form.hook_name, "Name (optional)", "guild-hook-name");
+                    let ur = Rect::from_min_max(pos2(nr.right() + 8.0, rw.y), pos2(rw.x + rw_w - 130.0, rw.y + 36.0));
+                    widgets::search_field(ui, &p, ur, &mut form.hook_url, "https://discord.com/api/webhooks/...", "guild-hook-url");
+                    let (_, add) = button_at(ui, &p, ur.right() + 10.0, ur.center().y, "Add", true, true);
+                    if add {
+                        let u = form.hook_url.trim().to_string();
+                        if !lg_app::discord::is_webhook_url(&u) {
+                            ask(ServerAsk::Feedback(2, "That is not a Discord webhook URL (it starts with https://discord.com/api/webhooks/).".into()));
+                        } else if hooks.iter().any(|h| h.url.trim() == u) {
+                            ask(ServerAsk::Feedback(2, "That webhook is there already.".into()));
+                        } else if hooks.len() >= 5 {
+                            ask(ServerAsk::Feedback(2, "At most 5 webhooks: remove one first.".into()));
+                        } else {
+                            let mut all = hooks.clone();
+                            all.push(lg_app::discord::Hook { url: u, name: form.hook_name.trim().to_string() });
+                            ask(ServerAsk::SaveGuildHooks(all));
+                            form.hook_name.clear();
+                            form.hook_url.clear();
+                        }
+                    }
+                    rw.y += 36.0 + 4.0;
+                    rw.feedback(&m.hooks_feedback);
                     rw.height()
                 }) + 8.0;
             }

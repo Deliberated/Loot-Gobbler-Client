@@ -28,9 +28,9 @@ pub fn is_webhook_url(url: &str) -> bool {
     .any(|p| url.starts_with(p))
 }
 
-/// The webhooks saved (Java's single first one when no list was saved yet).
-pub fn hooks(props: &Properties) -> Vec<Hook> {
-    let listed = props.get(KEY).and_then(|t| json::parse(t).ok()).map(|j| match j {
+/// Webhooks from a JSON list of `{"url","name"}` (nothing from anything else).
+pub fn hooks_of(j: &Json) -> Vec<Hook> {
+    match j {
         Json::Array(a) => a
             .iter()
             .map(|h| Hook {
@@ -39,7 +39,12 @@ pub fn hooks(props: &Properties) -> Vec<Hook> {
             })
             .collect(),
         _ => Vec::new(),
-    });
+    }
+}
+
+/// The webhooks saved (Java's single first one when no list was saved yet).
+pub fn hooks(props: &Properties) -> Vec<Hook> {
+    let listed = props.get(KEY).and_then(|t| json::parse(t).ok()).map(|j| hooks_of(&j));
     match listed {
         Some(l) => l,
         None => props
@@ -47,6 +52,17 @@ pub fn hooks(props: &Properties) -> Vec<Hook> {
             .filter(|u| is_webhook_url(u))
             .map_or_else(Vec::new, |u| vec![Hook { url: u.trim().to_string(), name: String::new() }]),
     }
+}
+
+/// Where shared loot goes: your own webhooks and the guild's (set by your server's admins), each once.
+pub fn all_hooks(props: &Properties, guild: &[Hook]) -> Vec<Hook> {
+    let mut all = hooks(props);
+    for g in guild {
+        if !all.iter().any(|h| h.url.trim() == g.url.trim()) {
+            all.push(g.clone());
+        }
+    }
+    all
 }
 
 /// The webhooks as saved.

@@ -165,7 +165,7 @@ fn chat(ui: &mut Ui, c: &mut Ctx, r: Rect) {
 }
 
 /// How a webhook's URL is shown: its start and its number, the secret part hidden.
-fn masked(url: &str) -> String {
+pub(crate) fn masked(url: &str) -> String {
     let parts: Vec<&str> = url.trim().trim_end_matches('/').rsplitn(3, '/').collect();
     match parts.as_slice() {
         [_, id, rest] => format!("{rest}/{id}/\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}"),
@@ -183,9 +183,19 @@ impl SocialView {
         let p = *c.p;
         let now = c.now;
         let hooks = lg_app::discord::hooks(c.props);
+        // the guild's, set by your server's admins (posted to as well; not changed here)
+        let guild: Vec<lg_app::discord::Hook> = c
+            .app
+            .server
+            .guild_settings
+            .discord_webhooks
+            .iter()
+            .filter(|g| !hooks.iter().any(|h| h.url.trim() == g.url.trim()))
+            .cloned()
+            .collect();
         let asks = &mut *c.asks;
         // each webhook checked once (its name in Discord, or that it does not work)
-        for h in &hooks {
+        for h in hooks.iter().chain(&guild) {
             if ds::check(&h.url).is_none() && lg_app::discord::is_webhook_url(&h.url) {
                 ds::set_check(&h.url, Check::Checking);
                 asks.push(Ask::Discord(DiscordAsk::Check(h.url.clone())));
@@ -241,8 +251,13 @@ impl SocialView {
                     y += 4.0;
                 }
                 y += 8.0;
-                // the webhooks saved
-                for (k, h) in hooks.iter().enumerate() {
+                // the webhooks saved, then the guild's (no Remove: the server's admins set them)
+                for (k, (h, own)) in hooks.iter().map(|h| (h, true)).chain(guild.iter().map(|h| (h, false))).enumerate() {
+                    if !own && k == hooks.len() {
+                        y += 4.0;
+                        jtext::draw(&painter, pos2(x, y), Align2::LEFT_TOP, "Your guild's, set by your server's admins:", &f, p.ink_muted);
+                        y += fh + 6.0;
+                    }
                     let row = Rect::from_min_size(pos2(x, y), vec2(w, 56.0));
                     painter.rect(row, 0.0, p.paper, Stroke::new(1.0, p.line), StrokeKind::Inside);
                     let check = ds::check(&h.url);
@@ -270,13 +285,13 @@ impl SocialView {
                     };
                     let rw = jtext::width(&painter, "REMOVE", &small()) + 32.0;
                     let rr = Rect::from_min_size(pos2(row.right() - 10.0 - rw, row.center().y - 16.0), vec2(rw, 32.0));
-                    if crate::inventory::button(ui, &p, rr, "Remove", true, &format!("hook-remove-{k}")) {
+                    if own && crate::inventory::button(ui, &p, rr, "Remove", true, &format!("hook-remove-{k}")) {
                         remove = Some(k);
                     }
                     jtext::draw(&painter, pos2(rr.left() - 14.0, row.center().y), Align2::RIGHT_CENTER, &state, &text(17.0), col);
                     y += 56.0 + 6.0;
                 }
-                if hooks.is_empty() && !adding {
+                if hooks.is_empty() && guild.is_empty() && !adding {
                     jtext::draw(&painter, pos2(x, y), Align2::LEFT_TOP, "No webhook yet.", &f, p.ink_muted);
                     y += fh + 10.0;
                 }

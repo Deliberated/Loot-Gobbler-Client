@@ -261,8 +261,12 @@ impl Gui {
         use lg_ui::discord_state::{self as ds, Check, Post};
         use lg_ui::window::DiscordAsk;
         let now = now_ms();
-        let hooks: Vec<String> =
-            lg_app::discord::hooks(&self.window.props).into_iter().map(|h| h.url).filter(|u| lg_app::discord::is_webhook_url(u)).collect();
+        // your own webhooks and the guild's (set by your server's admins)
+        let hooks: Vec<String> = lg_app::discord::all_hooks(&self.window.props, &self.app.server.guild_settings.discord_webhooks)
+            .into_iter()
+            .map(|h| h.url)
+            .filter(|u| lg_app::discord::is_webhook_url(u))
+            .collect();
         let (card, bag, test) = match d {
             DiscordAsk::Check(url) => {
                 ds::set_check(&url, Check::Checking);
@@ -778,8 +782,10 @@ impl Gui {
             S::TokenCopied => server.moderation.tokens_feedback = "Token copied.".into(),
             S::RevokeToken(id) => server.revoke_token(id),
             S::SaveScoring(f, d, r) => server.save_scoring(lg_app::server::ScoreWeights { feed_power: f, difficulty: d, rarity: r }),
-            S::SaveGuild(b) => server.save_guild(lg_app::server::GuildSettings { baseline_hpm: b }),
+            S::SaveGuild(b) => server.save_guild(b),
+            S::SaveGuildHooks(h) => server.save_guild_hooks(&h),
             S::Feedback(0, t) => server.moderation.scoring_feedback = t,
+            S::Feedback(2, t) => server.moderation.hooks_feedback = t,
             S::Feedback(_, t) => server.moderation.guild_feedback = t,
             S::Adopt => {
                 let ign = server.user.as_ref().map(|u| u.ign.clone());

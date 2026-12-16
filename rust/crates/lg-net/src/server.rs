@@ -291,7 +291,7 @@ mod live {
         let m = &c.moderation;
         assert!(m.members.iter().any(|u| u.ign == "Tester"), "{:?} {}", m.members, m.feedback);
         let p = m.pending.iter().find(|u| u.ign == "Pendy").expect("waiting").clone();
-        assert_eq!((c.weights, c.guild_settings), (ScoreWeights::default(), GuildSettings::default()));
+        assert_eq!((c.weights, &c.guild_settings), (ScoreWeights::default(), &GuildSettings::default()));
         c.accept(p.id, &p.ign);
         run(&mut c);
         assert_eq!(c.moderation.feedback, "Pendy can log in now.");
@@ -314,10 +314,10 @@ mod live {
         run(&mut c);
         assert_eq!((c.weights.feed_power, c.weights.difficulty), (0.5, 0.25));
         c.save_scoring(ScoreWeights::default());
-        c.save_guild(GuildSettings { baseline_hpm: 60.5 });
+        c.save_guild(60.5);
         run(&mut c);
         assert_eq!((c.weights, c.guild_settings.baseline_hpm), (ScoreWeights::default(), 60.5));
-        c.save_guild(GuildSettings::default());
+        c.save_guild(GuildSettings::default().baseline_hpm);
         run(&mut c);
         assert_eq!(c.moderation.guild_feedback, "Saved. Everyone's dungeon details use it.");
     }

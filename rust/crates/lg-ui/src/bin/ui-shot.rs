@@ -806,6 +806,10 @@ fn main() {
                     note: "For Ana".into(),
                     expires_at: 1_795_300_000_000,
                 });
+                app.server.guild_settings.discord_webhooks = vec![lg_app::discord::Hook {
+                    url: "https://discord.com/api/webhooks/1234567890/abcdefg".into(),
+                    name: "Guild loot".into(),
+                }];
                 app.sync.phase = lg_app::sync::Phase::UpToDate;
             }
             "Server".to_string()

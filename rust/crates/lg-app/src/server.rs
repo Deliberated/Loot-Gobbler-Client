@@ -512,15 +512,17 @@ impl Default for ScoreWeights {
     }
 }
 
-/// What the guild views compute with: the hits per minute a run counts as average.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// What the guild views compute with and shared loot goes to: the hits per minute a run counts as average, and the
+/// guild's Discord webhooks (set by admins; every member's shared loot cards go to them too).
+#[derive(Debug, Clone, PartialEq)]
 pub struct GuildSettings {
     pub baseline_hpm: f64,
+    pub discord_webhooks: Vec<crate::discord::Hook>,
 }
 
 impl Default for GuildSettings {
     fn default() -> Self {
-        GuildSettings { baseline_hpm: 50.0 }
+        GuildSettings { baseline_hpm: 50.0, discord_webhooks: Vec::new() }
     }
 }
 
@@ -537,6 +539,7 @@ pub struct Moderation {
     pub tokens_feedback: String,
     pub scoring_feedback: String,
     pub guild_feedback: String,
+    pub hooks_feedback: String,
     /// A reset code to show (and copy) once.
     pub reset_code: Option<ResetCode>,
     /// A token was made: the note field empties.
@@ -1014,10 +1017,17 @@ impl Connection {
         self.call("PUT", "/admin/scoring", Some(body), "put-scoring");
     }
 
-    /// Java `saveGuild`: the guild settings (the baseline 1 to 1000, checked by the tab).
-    pub fn save_guild(&mut self, g: GuildSettings) {
+    /// Java `saveGuild`: the guild's baseline HPM (1 to 1000, checked by the tab); its webhooks kept.
+    pub fn save_guild(&mut self, baseline_hpm: f64) {
         self.moderation.guild_feedback = "Saving...".into();
-        self.call("PUT", "/admin/guild/settings", Some(format!("{{\"baselineHpm\":{}}}", num(g.baseline_hpm))), "put-guild");
+        self.call("PUT", "/admin/guild/settings", Some(format!("{{\"baselineHpm\":{}}}", num(baseline_hpm))), "put-guild");
+    }
+
+    /// The guild's Discord webhooks (checked by the tab); its baseline kept.
+    pub fn save_guild_hooks(&mut self, hooks: &[crate::discord::Hook]) {
+        self.moderation.hooks_feedback = "Saving...".into();
+        let body = format!("{{\"discordWebhooks\":{}}}", crate::discord::hooks_value(hooks));
+        self.call("PUT", "/admin/guild/settings", Some(body), "put-hooks");
     }
 
     /// A call's answer, by its tag.
@@ -1033,6 +1043,7 @@ impl Connection {
                     ["create-token"] | ["act", "tokens", ..] => m.tokens_feedback = e.message(),
                     ["put-scoring"] => m.scoring_feedback = e.message(),
                     ["put-guild"] => m.guild_feedback = e.message(),
+                    ["put-hooks"] => m.hooks_feedback = e.message(),
                     _ => {}
                 }
                 if tag.starts_with("act:") {
@@ -1277,11 +1288,17 @@ impl Connection {
                     self.moderation.scoring_feedback = "Saved. The Guild tab shows the new scores.".into();
                 }
             }
-            "guild-settings" | "put-guild" => {
-                self.guild_settings = GuildSettings { baseline_hpm: double(j.get("baselineHpm"), 50.0) };
+            "guild-settings" | "put-guild" | "put-hooks" => {
+                self.guild_settings = GuildSettings {
+                    baseline_hpm: double(j.get("baselineHpm"), 50.0),
+                    discord_webhooks: j.get("discordWebhooks").map_or_else(Vec::new, crate::discord::hooks_of),
+                };
                 self.loaded += 1;
                 if tag == "put-guild" {
                     self.moderation.guild_feedback = "Saved. Everyone's dungeon details use it.".into();
+                }
+                if tag == "put-hooks" {
+                    self.moderation.hooks_feedback = "Saved. Everyone's shared loot goes there too.".into();
                 }
             }
             t => {
