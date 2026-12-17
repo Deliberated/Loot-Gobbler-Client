@@ -1,3 +1,8 @@
+v0.2.16: Share while you are there
+
+**Share this bag:** 
+- SHARE ALL offers a dungeon's loot only while you are in that dungeon; after you leave, Battles still has its Share button
+
 v0.2.15: Who exalted what
 
 **Exaltations (Playbag):** 
