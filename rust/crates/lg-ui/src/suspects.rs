@@ -62,3 +62,29 @@ pub fn tag_of(level: Level, what: &str) -> (String, egui::Color32) {
         Level::Sure => (what.to_string(), sure),
     }
 }
+
+/// Whether this player (lowercase name) was in the run's boss fights, and whether the god mode rule held for them in
+/// one of them.
+pub fn in_run(run: &lg_app::dps_history::Run, key: &str) -> (bool, bool) {
+    let mut there = false;
+    for b in &run.bosses {
+        for x in b.players.iter().filter(|x| !x.me && x.name.to_lowercase() == key) {
+            there = true;
+            if lg_app::suspects::god_mode(b, x) {
+                return (true, true);
+            }
+        }
+    }
+    (there, false)
+}
+
+/// The runs kept with this player (lowercase name) in them, and in how many of those the god mode rule held for them.
+pub fn runs_with(app: &App, key: &str) -> (usize, usize) {
+    let (mut with, mut potential) = (0, 0);
+    for r in app.dps_history.runs.iter().filter(|r| !r.hidden && !r.guild_hall) {
+        let (there, flagged) = in_run(r, key);
+        with += usize::from(there);
+        potential += usize::from(flagged);
+    }
+    (with, potential)
+}

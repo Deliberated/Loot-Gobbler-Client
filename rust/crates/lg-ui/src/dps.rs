@@ -51,8 +51,8 @@ pub struct DpsView {
     /// Toggled boss blocks: logged runs' opened ones, the live run's collapsed ones.
     pub expanded: HashSet<String>,
     held_opened: i64,
-    /// "Show cheaters", three stops: off (0); the runs with a potential cheater tagged (1), or those with any
-    /// cheater (2: by the records, reported, or potential), the others greyed out.
+    /// "Show cheaters", three stops: off (0); the runs with any cheater tagged (1: potential ones too), or only those
+    /// with a cheater by the records or reported (2), the others greyed out.
     pub show_cheaters: u8,
     /// Where the run history scrolls to next (from the "more above / below" marks).
     scroll_to: Option<f32>,
@@ -150,7 +150,7 @@ Off: show only what you click.",
         let shown = picked.or(held).or(live);
         let shown_live = picked.is_none() && held.is_none();
         // the bar on top: the switches (for now: Show cheaters)
-        const SHOWN: [&str; 3] = ["Show cheaters: off", "Show: potential cheaters", "Show: cheaters"];
+        const SHOWN: [&str; 3] = ["Show cheaters: off", "Show: potential cheaters + cheaters", "Show: cheaters"];
         let (flipped, below) = crate::battles::stops_strip(
             ui,
             &p,
@@ -159,7 +159,7 @@ Off: show only what you click.",
             3,
             usize::from(self.show_cheaters.min(2)),
             "dps-show-cheaters",
-            "Potential cheaters: the runs with one in their boss fights tagged, the others greyed out. Cheaters: all of them, potential ones and cheaters by their records or reported. Click for the next",
+            "Potential cheaters + cheaters: the runs with either in their boss fights tagged, the others greyed out. Cheaters: only those with a cheater by their records or reported. Click for the next",
         );
         if flipped {
             self.show_cheaters = (self.show_cheaters + 1) % 3;
@@ -176,6 +176,7 @@ Off: show only what you click.",
         let pending = std::cell::RefCell::new(Vec::new());
         let c_now = c.now;
         let zone = &app.zone;
+        let props: &lg_app::properties::Properties = c.props;
         widgets::section(
             ui,
             &p,
@@ -260,6 +261,8 @@ Off: show only what you click.",
                                     pending: &pending,
                                     dungeon: &run.dungeon,
                                     zone,
+                                    app,
+                                    props,
                                 };
                                 let (h, clicked) =
                                     boss_block(ui, &p, icons, data, run, b, open, pos2(x, y), w, &key, zone, visit, c_now, who);
@@ -281,6 +284,7 @@ Off: show only what you click.",
         }
         let mut pick: Option<Option<i64>> = None;
         let show_cheaters = self.show_cheaters;
+        let focus_mate = crate::focus::focused_mate(c.props).map(|m| m.to_lowercase());
         let scroll_to = self.scroll_to.take();
         let new_scroll = std::cell::Cell::new(None);
         widgets::section(
@@ -311,6 +315,15 @@ Off: show only what you click.",
             |ui, _| {
                 // with "Show cheaters" on: each run's worst suspect (the others' rows greyed out), and where they lie
                 let flag = |r: &Run| -> Option<(String, Color32)> {
+                    // a player in focus: the runs with them (tagged where the god mode rule held for them), the
+                    // others greyed out
+                    if let Some(key) = &focus_mate {
+                        return match crate::suspects::in_run(r, key) {
+                            (false, _) => None,
+                            (true, true) => Some(crate::suspects::tag_of(lg_app::suspects::Level::Potential, "CHEATER")),
+                            (true, false) => Some((String::new(), Color32::TRANSPARENT)),
+                        };
+                    }
                     if show_cheaters == 0 {
                         return None;
                     }
@@ -321,18 +334,15 @@ Off: show only what you click.",
                     let potential =
                         || others().any(|(b, x)| !sure(x) && app.server.reported(&x.name).is_none() && lg_app::suspects::god_mode(b, x));
                     let potential_tag = || crate::suspects::tag_of(lg_app::suspects::Level::Potential, "CHEATER");
-                    if show_cheaters == 1 {
-                        return potential().then(potential_tag);
-                    }
-                    // all of them: a cheater by their record, else one reported by the server's members, else a
-                    // potential one
+                    // a cheater by their record, else one reported by the server's members, else (potential ones too)
+                    // a potential one
                     if others().any(|(_, x)| sure(x)) {
                         return Some(crate::suspects::tag_of(lg_app::suspects::Level::Sure, "CHEATER"));
                     }
                     if others().any(|(_, x)| app.server.reported(&x.name).is_some()) {
                         return Some(("REPORTED".into(), crate::suspects::colours("CHEATER").1));
                     }
-                    potential().then(potential_tag)
+                    (show_cheaters == 1 && potential()).then(potential_tag)
                 };
                 let mut marks: Vec<(f32, Color32)> = Vec::new();
                 let mut area = egui::ScrollArea::vertical().id_salt("run-history");
@@ -348,7 +358,8 @@ Off: show only what you click.",
                     if let Some(l) = live {
                         let sel = self.selected.is_none() && held.is_none();
                         let f = flag(l);
-                        let dim = show_cheaters > 0 && f.is_none();
+                        let dim = (show_cheaters > 0 || focus_mate.is_some()) && f.is_none();
+                        let f = f.filter(|(t, _)| !t.is_empty());
                         if let Some((_, c)) = &f {
                             marks.push((y - top.y, *c));
                         }
@@ -371,7 +382,8 @@ Off: show only what you click.",
                     for run in &runs {
                         let sel = self.selected == Some(run.start) || held.is_some_and(|h| std::ptr::eq(h, *run));
                         let f = flag(run);
-                        let dim = show_cheaters > 0 && f.is_none();
+                        let dim = (show_cheaters > 0 || focus_mate.is_some()) && f.is_none();
+                        let f = f.filter(|(t, _)| !t.is_empty());
                         if let Some((_, c)) = &f {
                             marks.push((y - top.y, *c));
                         }
@@ -737,6 +749,8 @@ struct Who<'a> {
     pending: &'a std::cell::RefCell<Vec<crate::window::Ask>>,
     dungeon: &'a str,
     zone: &'a lg_app::localtime::Zone,
+    app: &'a lg_app::App,
+    props: &'a lg_app::properties::Properties,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -846,7 +860,10 @@ fn table(ui: &Ui, p: &Palette, data: &lg_gamedata::GameData, b: &Boss, range: bo
                         mx = tr.right() + 6.0;
                     }
                     if !pl.me {
-                        report_menu(ui, rr, (b.object_type, row), &pl.name, reported, who);
+                        let potential =
+                            !(who.suspects.get(&pl.name.to_lowercase()).is_some_and(|s| s.level == lg_app::suspects::Level::Sure))
+                                && lg_app::suspects::god_mode(b, pl);
+                        report_menu(ui, rr, (b.object_type, row), &pl.name, reported, potential, who);
                     }
                 }
                 2 => {
@@ -906,8 +923,21 @@ fn report_tip(r: &lg_app::reports::Reported, zone: &lg_app::localtime::Zone) -> 
 
 /// A player's row, right-clicked or by its three dots at the right end: report them as a cheater (with why; the run's
 /// dungeon goes along), take your report back, or (moderators) clear every report of them.
-fn report_menu(ui: &Ui, row: Rect, key: (i32, usize), name: &str, reported: Option<&lg_app::reports::Reported>, who: Who) {
+#[allow(clippy::too_many_arguments)]
+fn report_menu(ui: &Ui, row: Rect, key: (i32, usize), name: &str, reported: Option<&lg_app::reports::Reported>, potential: bool, who: Who) {
     let resp = ui.interact(row, ui.scope_id().with(("report-row", key)), Sense::click());
+    // a potential cheater clicked: in how many of your dungeons with them they were one, and a focus on them
+    if potential {
+        let unfold_click = ui.scope_id().with(("suspect-unfold", key));
+        let menu = egui::Popup::menu(&resp).frame(egui::Frame::NONE).width(MENU_W);
+        if !menu.is_open() {
+            unfold_reset(ui, unfold_click);
+        }
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        menu.show(|ui| unfold(ui, unfold_click, |ui| suspect_menu_body(ui, name, who)));
+    }
     let unfold_row = ui.scope_id().with(("report-unfold-row", key));
     let menu = egui::Popup::context_menu(&resp).frame(egui::Frame::NONE).width(MENU_W);
     if !menu.is_open() {
@@ -974,6 +1004,19 @@ fn unfold(ui: &mut Ui, id: egui::Id, add: impl FnOnce(&mut Ui)) {
 /// The menu closed: it unfolds again next time.
 fn unfold_reset(ui: &Ui, id: egui::Id) {
     ui.data_mut(|d| d.remove::<f64>(id.with("at")));
+}
+
+/// A potential cheater's menu: in how many of your dungeons with them the god mode rule held for them, and a focus
+/// on them (DPS and Battles then show only the dungeons with them, tagged where they were one).
+fn suspect_menu_body(ui: &mut Ui, name: &str, who: Who) {
+    let (with, potential) = crate::suspects::runs_with(who.app, &name.to_lowercase());
+    ui.label(egui::RichText::new(name).strong());
+    ui.label(format!("Potential cheater in {potential} of {with} dungeon{} you ran with them", if with == 1 { "" } else { "s" }));
+    ui.separator();
+    if ui.button(format!("Focus on {name}")).on_hover_text("DPS and Battles show only your dungeons with them").clicked() {
+        crate::playbag::focus_on_mate(ui, who.props, name, false);
+        egui::Popup::close_all(ui.ctx());
+    }
 }
 
 /// The report menu's contents.

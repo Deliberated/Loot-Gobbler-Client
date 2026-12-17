@@ -517,10 +517,10 @@ impl Window {
                 self.battles.page = 0;
                 self.battles.selected = p[6..].parse().unwrap_or(0);
             }
-            // from the Overview's cheaters: the runs with a cheater tagged, or with a potential one when none
-            ("Battles", p @ ("cheaters" | "potential")) => {
+            // from the Overview's cheaters: the runs with a cheater or a potential one tagged
+            ("Battles", "cheaters" | "potential") => {
                 self.battles.page = 1;
-                self.battles.dps.show_cheaters = if p == "cheaters" { 2 } else { 1 };
+                self.battles.dps.show_cheaters = 1;
             }
             // from the Overview's Duped Dungeons: the dungeons, those that look duped framed in gold
             ("Battles", "dupes") => {
@@ -913,10 +913,13 @@ impl Window {
                 }
             }
             let skin = if look.1 > 0 { look.1 } else { look.0 };
+            // and in how many of them they were a potential cheater
+            let flagged = crate::suspects::runs_with(app, &key).1;
+            let sub = format!("{runs} run{}", if runs == 1 { "" } else { "s" });
             self.shell.focus_boxes.push(shell::FocusBox {
                 id: crate::focus::mate_id(&name),
                 title: format!("With {name}"),
-                sub: format!("{runs} run{}", if runs == 1 { "" } else { "s" }),
+                sub: if flagged > 0 { format!("{sub} · {flagged} pot. cheater") } else { sub },
                 icon: (skin > 0).then(|| self.icons.skin(ui.ctx(), data, skin, look.2, look.3, 72).map(|t| t.id())).flatten(),
             });
         }

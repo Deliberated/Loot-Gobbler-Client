@@ -135,7 +135,7 @@ pub(crate) fn stops_strip(ui: &Ui, p: &Palette, body: Rect, label: &str, stops: 
         ui,
         p,
         pos2(strip.left() + 14.0, strip.center().y - 15.0),
-        if stops == 2 { 230.0 } else { 340.0 },
+        if stops == 2 { 230.0 } else { 420.0 },
         label,
         stops,
         stop,
@@ -316,8 +316,8 @@ Pick several to see the dungeons with any of them"
             visits.retain(|v| p.holds(v.start));
         }
         // a player in focus (picked on the Playbag's sankey): only the dungeons whose damage tables have them
-        if let Some(m) = crate::focus::focused_mate(c.props) {
-            let key = m.to_lowercase();
+        let mate_key = crate::focus::focused_mate(c.props).map(|m| m.to_lowercase());
+        if let Some(key) = mate_key.clone() {
             let with: std::collections::HashSet<i64> = app
                 .dps_history
                 .runs
@@ -480,6 +480,15 @@ Pick several to see the dungeons with any of them"
                         if ui.clip_rect().intersects(tr) {
                             if tile(ui, &p, icons, app, v, current, shown == Some(v.start), tr) {
                                 picked = Some(v.start);
+                            }
+                            // the player in focus a potential cheater in it: the tag at the tile's top right
+                            if let Some(key) = &mate_key
+                                && dungeon_visits::run_of(v, &app.dps_history).is_some_and(|r| crate::suspects::in_run(r, key).1)
+                            {
+                                let (t, c) = crate::suspects::tag_of(lg_app::suspects::Level::Potential, "CHEATER");
+                                let tw = crate::widgets::tag_width(&painter, &t);
+                                let tg = crate::widgets::tag(&painter, pos2(tr.right() - 10.0 - tw, tr.top() + 16.0), &t, c);
+                                widgets::tip(ui, tg, ("focus-cheater", v.start), "The player in focus was a potential cheater here");
                             }
                             if !(if current { now_its(v) } else { its(v) }) {
                                 painter.rect_filled(tr, 0.0, Color32::from_black_alpha(150));

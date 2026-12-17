@@ -653,7 +653,7 @@ pub fn page(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Pro
             crate::guide::mark(ui, "playbag.with_you", ui.min_rect());
             // a player clicked (not the stacked rest): a focus on them, and Battles shows your dungeons with them
             if let Some(name) = clicked.map(|i| &flow_names[i]).filter(|n| !n.is_empty()) {
-                focus_on_mate(ui, props, name);
+                focus_on_mate(ui, props, name, true);
             }
         }),
         Box::new(|ui: &mut Ui, _: &mut ()| {
@@ -1052,7 +1052,7 @@ fn average_history(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properti
 /// A player picked on the sankey becomes a focus, as a period does: as a person would, 0.45 s between the steps:
 /// (1) their box pops up in the focus row, not on yet; (2) Battles opens; (3) the focus goes on, Battles showing only
 /// your dungeons with them. A player already in the row skips (1), one already on also (3).
-fn focus_on_mate(ui: &Ui, props: &lg_app::properties::Properties, name: &str) {
+pub(crate) fn focus_on_mate(ui: &Ui, props: &lg_app::properties::Properties, name: &str, open_battles: bool) {
     use crate::focus::{MATES_KEY, mate_id, mate_value, mates, mates_value};
     use crate::window::{Ask, Step, after, ask_later};
     let mut list = mates(props);
@@ -1068,12 +1068,18 @@ fn focus_on_mate(ui: &Ui, props: &lg_app::properties::Properties, name: &str) {
             let left: Vec<i32> = order.into_iter().filter(|o| *o != mate_id(name)).collect();
             ask_later(ui.ctx(), Ask::Set("focusOrder".into(), crate::focus::chars_value(&left)));
         }
-        after(ui.ctx(), 0.9, Step::Open("Battles".into()));
+        if open_battles {
+            after(ui.ctx(), 0.9, Step::Open("Battles".into()));
+        }
         after(ui.ctx(), 1.35, focus_on);
     } else if active {
-        after(ui.ctx(), 0.0, Step::Open("Battles".into()));
+        if open_battles {
+            after(ui.ctx(), 0.0, Step::Open("Battles".into()));
+        }
     } else {
-        after(ui.ctx(), 0.0, Step::Open("Battles".into()));
+        if open_battles {
+            after(ui.ctx(), 0.0, Step::Open("Battles".into()));
+        }
         after(ui.ctx(), 0.45, focus_on);
     }
 }
