@@ -1,3 +1,20 @@
+v0.2.15: Who exalted what
+
+**Exaltations (Playbag):** 
+- The chart is split into eras, one shade per character, blending from one into the next; only characters that gained exaltations stand in it
+- Pointing at a character or its era lights its exaltations in both charts and turns the Gantt chart's tracks gold there
+- A box shows what that character gained per stat (as a share of 75), the stat labels show its own +x / 75, gold where it finished the stat
+- A dead character shows its gravestone where it died
+- The class in focus comes first, then the classes with the most exaltations
+
+**Characters:** 
+- A dead character's halo fits in its box, and Copy as image shows the halo too
+
+**Fixes:** 
+- Exaltations gained while the app was off are no longer credited to the dungeon it started in (such entries are cleared)
+- Guild hall shooting tests count when the app was started inside the guild hall
+- Stray shots under a second no longer show as an extra test
+
 v0.2.14: Cheaters, exaltations and sync
 
 **Cheaters (DPS):** 
