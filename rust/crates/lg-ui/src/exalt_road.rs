@@ -396,7 +396,7 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             );
             widgets::quick_tip(ui, bar, ("exalt-gain", class, row, k), &tip);
         }
-        let label = if have >= max { "5 of 5".to_string() } else { format!("{} of 5  ({have}/{max})", lg_app::exalt_store::level(have)) };
+        let label = format!("{} / {max}", have.min(max));
         crate::jtext::draw(&painter, pos2(right + 16.0, track.center().y), Align2::LEFT_CENTER, &label, &small, p.gold);
     }
     let note =
