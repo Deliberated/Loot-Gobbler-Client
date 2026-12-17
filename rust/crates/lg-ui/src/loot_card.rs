@@ -24,6 +24,9 @@ pub struct Card {
     pub who: String,
     pub look: (i32, i32, i32),
     pub subtitle: String,
+    /// A whole dungeon's loot instead of one bag: the bags that dropped (object type, how many); the title is then
+    /// the dungeon, with its portal where the bag goes.
+    pub bags: Vec<(i32, u32)>,
 }
 
 /// An item on a card: its id, its rarity (by its enchantments: 0 Common .. 4 Divine; none for one that can never be
@@ -32,6 +35,8 @@ pub struct CardItem {
     pub id: i32,
     pub rarity: Option<usize>,
     pub enchants: Vec<String>,
+    /// How many of it (the same item with the same rarity, added up on a dungeon's card).
+    pub count: u32,
 }
 
 const RARITY: [&str; 5] = ["Common", "Uncommon", "Rare", "Legendary", "Divine"];
@@ -48,7 +53,7 @@ fn card_item(data: &GameData, id: i32, code: &str) -> CardItem {
     let enchants =
         ids.iter().filter_map(|e| i16::try_from(*e).ok().and_then(|e| data.enchants.get(&e)).and_then(|e| e.name.clone())).collect();
     let can = data.items.item(id).is_some_and(|i| i.enchant_slots.is_some());
-    CardItem { id, rarity: can.then(|| ids.len().min(4)), enchants }
+    CardItem { id, rarity: can.then(|| ids.len().min(4)), enchants, count: 1 }
 }
 
 /// "<who> got a white bag".
@@ -70,7 +75,7 @@ pub fn of_bag(data: &GameData, b: &lg_app::discord::ShareBag) -> Card {
     let tops: Vec<(i32, String)> = all.iter().filter(|(id, _)| data.items.item(*id).is_some_and(|it| it.is_shareable())).cloned().collect();
     let items: Vec<CardItem> = if tops.is_empty() { all } else { tops }.iter().map(|(id, code)| card_item(data, *id, code)).collect();
     let colour = b.colour();
-    Card { bag: b.bag, items, place: b.map.clone(), who: b.who.clone(), look: b.look, subtitle: the_bag(colour, &b.who) }
+    Card { bag: b.bag, items, place: b.map.clone(), who: b.who.clone(), look: b.look, subtitle: the_bag(colour, &b.who), bags: Vec::new() }
 }
 
 /// A sample bag (the Discord page's "Send test loot"), as yours (`who`) from where you were (`place`); by turns (`n`)
@@ -111,10 +116,47 @@ pub fn test(data: &GameData, seed: u64, n: usize, who: &str, look: (i32, i32, i3
         let slots = item(id).is_some_and(|i| i.enchant_slots.is_some());
         let k = if slots { next() % 5 } else { 0 };
         let enchants = (0..k).filter_map(|_| names.get(next() % names.len().max(1)).cloned()).collect();
-        items.push(CardItem { id, rarity: slots.then_some(k), enchants });
+        items.push(CardItem { id, rarity: slots.then_some(k), enchants, count: 1 });
     }
     let colour = lg_app::discord::bag_colour(bag);
-    Card { bag, items, place: place.to_string(), who: who.to_string(), look, subtitle: the_bag(colour, who) }
+    Card { bag, items, place: place.to_string(), who: who.to_string(), look, subtitle: the_bag(colour, who), bags: Vec::new() }
+}
+
+/// Mockup: a sample dungeon's loot (`place`) all together, as yours: a few bags, their shareable items added up.
+pub fn test_dungeon(data: &GameData, seed: u64, who: &str, look: (i32, i32, i32), place: &str) -> Card {
+    let mut s = seed | 1;
+    let mut next = move || {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        s as usize
+    };
+    let item = |id: i32| data.items.item(id);
+    let pool: Vec<i32> = data.items.collectible.iter().copied().filter(|id| item(*id).is_some_and(|i| i.slot_type != 10)).collect();
+    let pick = |v: &Vec<i32>, r: usize| v.get(r % v.len().max(1)).copied();
+    let st: Vec<i32> = pool.iter().copied().filter(|id| item(*id).is_some_and(|i| i.is_st() || i.labels.contains("TAB_ST"))).collect();
+    let shiny: Vec<i32> = pool.iter().copied().filter(|id| item(*id).is_some_and(|i| i.is_shiny())).collect();
+    let mut mats: Vec<i32> = data.items.items.values().filter(|i| i.is_shareable() && i.is_forge_material()).map(|i| i.id).collect();
+    mats.sort_unstable();
+    let names: Vec<String> = data.enchants.values().filter_map(|e| e.name.clone()).collect();
+    let mut items: Vec<CardItem> = Vec::new();
+    let mut add = |id: Option<i32>, rarity: Option<usize>, count: u32| {
+        let Some(id) = id else { return };
+        let slots = item(id).is_some_and(|i| i.enchant_slots.is_some());
+        let rarity = if slots { rarity } else { None };
+        let enchants = (0..rarity.unwrap_or(0)).filter_map(|k| names.get((id as usize + k * 7) % names.len().max(1)).cloned()).collect();
+        items.push(CardItem { id, rarity, enchants, count });
+    };
+    add(pick(&shiny, next()), Some(3), 1);
+    add(pick(&st, next()), Some(4), 1);
+    let ut = pick(&pool, next());
+    add(ut, Some(2), 2);
+    add(ut, Some(0), 1);
+    add(pick(&pool, next()), Some(1), 3);
+    add(pick(&mats, next()), None, 4);
+    add(pick(&mats, next()), None, 1);
+    let bags = vec![(1708, 1), (1295, 1), (1292, 3), (1291, 2)];
+    Card { bag: 1292, items, place: place.to_string(), who: who.to_string(), look, subtitle: format!("{who}'s loot from {place}"), bags }
 }
 
 struct Canvas {
@@ -359,7 +401,8 @@ pub fn png(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card) -> Vec<
     }
     // the headline
     let colour = lg_app::discord::bag_colour(card.bag);
-    let title = format!("{colour} Bag");
+    let whole = !card.bags.is_empty();
+    let title = if whole { card.place.clone() } else { format!("{colour} Bag") };
     let tc = match colour {
         "White" => ink,
         "Red" => RED,
@@ -372,6 +415,7 @@ pub fn png(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card) -> Vec<
         "Egg" | "Soulbound" => ink,
         _ => ST,
     };
+    let tc = if whole { ink } else { tc };
     let st = |cv: &mut Canvas, f: &FontRef, px: f32, x: f32, y: f32, s: &str, c: Rgb| {
         if let Some(sh) = shadow {
             let o = (px / 24.0).max(1.0);
@@ -388,7 +432,8 @@ pub fn png(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card) -> Vec<
     let portal_im = |icons: &mut Icons, size: u32| portal.and_then(|p| icons.native(data, p)).map(|im| outlined(&im, size));
     let skin = |icons: &mut Icons, size: u32| icons.skin_picture(data, look.0, look.1, look.2, size);
     // the bag big at the left, its colour's name and "from [the dungeon's portal]" beside it
-    if let Some(o) = bag_im(icons, 104) {
+    let big = if whole { portal_im(icons, 104) } else { bag_im(icons, 104) };
+    if let Some(o) = big {
         cv.shadow(&o, pad - 4, 40, 3.0, dark);
         cv.image(&o, pad - 4, 40);
     }
@@ -397,8 +442,24 @@ pub fn png(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card) -> Vec<
     let sk = (look.0 > 0).then(|| skin(icons, 88));
     let char_top = 30 + sk.as_ref().and_then(first_row).unwrap_or(0);
     let tx = (pad + 128) as f32;
-    st(&mut cv, &head, 54.0, tx, char_top as f32 - ink_top(&head, 54.0, &title), &title, tc);
-    if let Some(o) = portal_im(icons, 60) {
+    // a long dungeon name smaller, to stay clear of the character
+    let room = (cx - 52) as f32 - tx;
+    let tpx = (54.0 * room / width(&head, 54.0, &title)).min(54.0);
+    st(&mut cv, &head, tpx, tx, char_top as f32 - ink_top(&head, tpx, &title), &title, tc);
+    if whole {
+        // the bags that dropped, each with how many
+        let mut bx = tx;
+        for (bag, k) in &card.bags {
+            if let Some(o) = icons.object_image(data, *bag).map(|im| outlined(&im, 48)) {
+                cv.shadow(&o, bx as i32, 96, 2.0, dark);
+                cv.image(&o, bx as i32, 96);
+                bx += o.w as f32 + 2.0;
+            }
+            let t = format!("{k}×");
+            st(&mut cv, &body, 26.0, bx, 112.0, &t, muted);
+            bx += width(&body, 26.0, &t) + 14.0;
+        }
+    } else if let Some(o) = portal_im(icons, 60) {
         st(&mut cv, &body, 28.0, tx, 114.0, "from", muted);
         let ox = (tx + width(&body, 28.0, "from") + 18.0) as i32;
         cv.shadow(&o, ox, 86, 2.0, dark);
@@ -439,8 +500,9 @@ pub fn png(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card) -> Vec<
     }
     let mut items: Vec<&CardItem> = card.items.iter().collect();
     items.sort_by_key(|it| {
-        let shiny = data.items.item(it.id).is_some_and(|i| i.is_shiny());
-        (std::cmp::Reverse(shiny), std::cmp::Reverse(it.rarity))
+        let i = data.items.item(it.id);
+        let shiny = i.is_some_and(|i| i.is_shiny());
+        (std::cmp::Reverse(shiny), std::cmp::Reverse(it.rarity), std::cmp::Reverse(i.map_or(-1, |i| i.feed_power)))
     });
     for (k, it) in items.into_iter().enumerate() {
         let id = it.id;
@@ -489,6 +551,7 @@ pub fn png(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card) -> Vec<
         let tx = (bx + tile + 16) as f32;
         let tw = (w - pad - 12) as f32 - tx;
         let name = item.map_or(format!("Item {id}"), |i| i.name.clone());
+        let name = if it.count > 1 { format!("{}× {name}", it.count) } else { name };
         let name = wrap(&head, 32.0, &name, tw, 1).concat();
         st(&mut cv, &head, 32.0, tx, (y + 8) as f32, &name, ink);
         let mut parts: Vec<(String, Rgb)> = Vec::new();
