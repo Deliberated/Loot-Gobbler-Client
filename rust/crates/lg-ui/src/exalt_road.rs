@@ -307,14 +307,8 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     }
     // the characters pointed at (a face, a stack, a line in a stack's box): their eras lit
     let mut lit: Vec<i32> = Vec::new();
-    let face = |icons: &mut crate::icons::Icons, c: &Char, fr: Rect| {
-        if let Some(t) = icons.skin(ui.ctx(), data, if c.skin > 0 { c.skin } else { c.class_type }, c.tex1, c.tex2, 30) {
-            if !c.alive {
-                crate::playbag::halo(&painter, fr, 0.6);
-            }
-            painter.image(t.id(), fr, full, if c.alive { Color32::WHITE } else { Color32::from_white_alpha(170) });
-        }
-    };
+    // the faces are drawn after the area's fill, so a lit era never covers its own character
+    let mut faces: Vec<(&Char, Rect)> = Vec::new();
     for (gx, g) in &groups {
         let cx = (gx + 15.0).clamp(left + 15.0, right - 15.0);
         // the stack: up to three faces, each a little behind and above the one before, the newest in front
@@ -323,7 +317,7 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
         for (k, c) in shown.iter().enumerate().rev() {
             let back = k as f32;
             let fr = Rect::from_center_size(pos2(cx + back * 9.0, bottom - 19.0 - back * 4.0), vec2(30.0, 30.0));
-            face(icons, c, fr);
+            faces.push((**c, fr));
             stack = stack.union(fr);
         }
         let fame: i64 = g.iter().map(|c| c.fame).sum();
@@ -477,6 +471,22 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             painter.image(t.id(), Rect::from_min_size(pos2(gx - w / 2.0, bottom - 40.0 - h), vec2(w, h)), full, Color32::WHITE);
         }
     }
+    // the faces over the fill; a lit one glowing and drawn at full strength, so it stands out
+    // a lit one drawn last, in front of the others in its stack
+    faces.sort_by_key(|(c, _)| lit.contains(&c.char_id));
+    for (c, fr) in &faces {
+        let on = lit.contains(&c.char_id);
+        if on {
+            crate::radar::mist(&painter, fr.center(), 30.0, p.gold, 1.0);
+        }
+        if let Some(t) = icons.skin(ui.ctx(), data, if c.skin > 0 { c.skin } else { c.class_type }, c.tex1, c.tex2, 30) {
+            if !c.alive {
+                crate::playbag::halo(&painter, *fr, 0.6);
+            }
+            let tint = if c.alive || on { Color32::WHITE } else { Color32::from_white_alpha(170) };
+            painter.image(t.id(), *fr, full, tint);
+        }
+    }
     // which character gained each exaltation: the one that played the dungeon it came in
     let end_owner: std::collections::HashMap<i64, i32> = visits.iter().filter_map(|&(_, _, end, o)| Some((end, o?))).collect();
     painter.add(egui::Shape::line(pts, Stroke::new(2.5, p.gold)));
@@ -488,9 +498,6 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
         // a character lit: its exaltations glow, the others fade
         let mine = end_owner.get(&s.t).is_some_and(|o| lit.contains(o));
         let tint = if lit.is_empty() || mine { Color32::WHITE } else { Color32::from_white_alpha(70) };
-        if mine {
-            crate::radar::mist(&painter, ir.center(), 24.0, p.gold, 0.9);
-        }
         if pt.x - last_x >= 30.0 || mine {
             if let Some(t) = lg_app::levelling::pot_item(data, s.stat, false).and_then(|id| icons.object(ui.ctx(), data, id, 32)) {
                 painter.image(t.id(), ir, full, tint);
@@ -515,6 +522,9 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     ui.ctx().data_mut(|d| d.insert_temp(pointed_id(class), pointed));
     // the characters lit, for the Gantt chart above (next frame): their gains lit there too
     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(("exalt-lit", class)), lit.clone()));
+    // and their eras' stretches, the Gantt chart's tracks golden there
+    let lit_eras: Vec<(f32, f32)> = eras.iter().filter(|e| lit.contains(&e.2)).map(|e| (e.0, e.1)).collect();
+    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(("exalt-lit-eras", class)), lit_eras));
     if let Some(x) = hover_x {
         // from the Gantt chart's top (drawn above, this frame) to this chart's bottom, its dashes running down
         let from = ui.ctx().data(|d| d.get_temp::<f32>(gantt_top_id(class))).unwrap_or(top);
@@ -569,6 +579,7 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     let wave = (ui.input(|i| i.time) * 5.0).sin() as f32 * 0.5 + 0.5;
     // the characters lit in the line chart below (last frame): the gains of the others faded
     let lit: Vec<i32> = ui.ctx().data(|d| d.get_temp(egui::Id::unique(("exalt-lit", class)))).unwrap_or_default();
+    let lit_eras: Vec<(f32, f32)> = ui.ctx().data(|d| d.get_temp(egui::Id::unique(("exalt-lit-eras", class)))).unwrap_or_default();
     let owner_of: std::collections::HashMap<i64, i32> =
         visits.iter().filter_map(|&(i, _, _, o)| Some((app.dungeon_visits.visits[i].start, o?))).collect();
     // across: every exaltation gained, one after another as they came (all stats): the axis grows with each one
@@ -580,6 +591,11 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
         let y = top + row as f32 * row_h;
         let track = Rect::from_min_max(pos2(left, y + 6.0), pos2(right, y + row_h - 6.0));
         painter.rect_filled(track, 3.0, p.header.gamma_multiply(0.6));
+        // the lit character's eras: the track golden there
+        for &(x0, x1) in &lit_eras {
+            let band = Rect::from_min_max(pos2(x0.max(track.left()), track.top()), pos2(x1.min(track.right()), track.bottom()));
+            painter.rect_filled(band, 0.0, p.gold.gamma_multiply(0.35));
+        }
         // the stat: its pot and name
         if let Some(t) = lg_app::levelling::pot_item(data, stat, false).and_then(|id| icons.object(ui.ctx(), data, id, 22)) {
             painter.image(t.id(), Rect::from_center_size(pos2(r.left() + 11.0, track.center().y), vec2(22.0, 22.0)), full, Color32::WHITE);
@@ -599,6 +615,8 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             }
             let (x0, x1) = (x_at(axis.start[row][k]), x_at(axis.start[row][k] + gain));
             let bar = Rect::from_min_max(pos2(x0, track.top() + 2.0), pos2((x1 - 1.0).max(x0 + 2.0), track.bottom() - 2.0));
+            // another character lit: this bar and its label faded
+            let faded = !lit.is_empty() && !owner_of.get(start).is_some_and(|o| lit.contains(o));
             if blink == Some(k) {
                 // blinking softly (a bright colour towards dark, a dark one towards light), a gold frame snug on it
                 let bright = 0.299 * colour.r() as f32 + 0.587 * colour.g() as f32 + 0.114 * colour.b() as f32 > 150.0;
@@ -611,7 +629,7 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
                 painter.rect_filled(framed, 3.0, lit);
                 painter.rect_stroke(framed, 3.0, Stroke::new(2.0, p.gold.gamma_multiply(0.4 + 0.6 * wave)), egui::StrokeKind::Inside);
                 ui.ctx().request_repaint();
-            } else if lit.is_empty() || owner_of.get(start).is_some_and(|o| lit.contains(o)) {
+            } else if !faded {
                 painter.rect_filled(bar, 2.0, colour);
                 if !lit.is_empty() {
                     painter.rect_stroke(bar.expand(1.0), 2.0, Stroke::new(1.5, p.gold), egui::StrokeKind::Inside);
@@ -620,7 +638,14 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
                 painter.rect_filled(bar, 2.0, colour.gamma_multiply(0.25));
             }
             if bar.width() > 26.0 {
-                crate::jtext::draw(&painter, bar.center(), Align2::CENTER_CENTER, &format!("+{gain}"), &text(14.0), Color32::WHITE);
+                crate::jtext::draw(
+                    &painter,
+                    bar.center(),
+                    Align2::CENTER_CENTER,
+                    &format!("+{gain}"),
+                    &text(14.0),
+                    Color32::WHITE.gamma_multiply(if faded { 0.3 } else { 1.0 }),
+                );
             }
             // pointed at: its label rises in (and fades out once left); it stays while the pointer is on it, a click
             // on it opens the dungeon in Battles
