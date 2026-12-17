@@ -264,18 +264,47 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             chars.push((c, first, last));
         }
     }
-    chars.sort_by_key(|(_, first, _)| *first);
-    // the characters below, each at its start with its fame under it; those too close to stand side by side stacked
-    // (the fame theirs summed), the stack showing them all once pointed at
+    // the eras: each stretch of the axis up to an exaltation belongs to the character that gained it (the one that
+    // played the dungeon it came in); neighbouring stretches of the same character joined
+    let owner_of: std::collections::HashMap<i64, i32> =
+        visits.iter().filter_map(|&(i, _, _, o)| Some((app.dungeon_visits.visits[i].start, o?))).collect();
+    let mut ends: Vec<(i64, i32)> =
+        gains_of(app, class, &visits).iter().flatten().filter_map(|(end, _, _, _, start)| Some((*end, *owner_of.get(start)?))).collect();
+    ends.sort();
+    let mut eras: Vec<(f32, f32, i32)> = Vec::new();
+    let mut from = left;
+    for (end, id) in ends {
+        let x = x_at(end);
+        match eras.last_mut() {
+            Some(e) if e.2 == id => e.1 = x,
+            _ => eras.push((from, x, id)),
+        }
+        from = x;
+    }
+    eras.retain(|e| e.1 - e.0 > 0.5);
+    // each character's own shade of the fill, by when it first had an era
+    let mut shade_of: Vec<i32> = Vec::new();
+    for e in &eras {
+        if !shade_of.contains(&e.2) {
+            shade_of.push(e.2);
+        }
+    }
+    let last_of: std::collections::HashMap<i32, i64> = chars.iter().map(|(c, _, l)| (c.char_id, *l)).collect();
+    // the characters below, each under its era nearest its last play (else at its start) with its fame under it;
+    // those too close to stand side by side stacked (the fame theirs summed), the stack showing them all pointed at
+    let anchor = |c: &Char, first: i64| eras.iter().rev().find(|e| e.2 == c.char_id).map_or(x_at(first), |e| (e.0 + e.1) / 2.0 - 15.0);
+    let mut placed: Vec<(f32, &Char)> = chars.iter().map(|(c, first, _)| (anchor(c, *first), *c)).collect();
+    placed.sort_by(|a, b| a.0.total_cmp(&b.0));
     const SLOT: f32 = 58.0;
     let mut groups: Vec<(f32, Vec<&Char>)> = Vec::new();
-    for (c, first, _) in &chars {
-        let at = x_at(*first);
+    for (at, c) in placed {
         match groups.last_mut() {
             Some((gx, g)) if at - *gx < SLOT => g.push(c),
             _ => groups.push((at, vec![c])),
         }
     }
+    // the characters pointed at (a face, a stack, a line in a stack's box): their eras lit
+    let mut lit: Vec<i32> = Vec::new();
     let face = |icons: &mut crate::icons::Icons, c: &Char, fr: Rect| {
         if let Some(t) = icons.skin(ui.ctx(), data, if c.skin > 0 { c.skin } else { c.class_type }, c.tex1, c.tex2, 30) {
             if !c.alive {
@@ -303,6 +332,7 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
         }
         if ui.rect_contains_pointer(stack) {
             hover_x = Some(cx);
+            lit.extend(g.iter().map(|c| c.char_id));
         }
         if g.len() == 1 {
             let c = g[0];
@@ -339,6 +369,9 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
         for (k, c) in g.iter().enumerate() {
             let rr = Rect::from_min_size(pos2(br.left() + 5.0, br.top() + 5.0 + k as f32 * row), vec2(bw - 10.0, row));
             let hit = ui.ctx().pointer_hover_pos().is_some_and(|q| rr.contains(q));
+            if hit {
+                lit = vec![c.char_id];
+            }
             if hit {
                 fg.rect_filled(rr, 3.0, p.gold.gamma_multiply(0.25 * t));
             }
@@ -380,10 +413,47 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
         tops.push((pos2(x, y_of(n)), s));
     }
     pts.push(pos2(right, y_of(n)));
+    // the fill in each era its character's shade (a little lighter or darker gold), lit while the character is pointed
+    // at; where no character is known the plain fill
+    let shade = |id: i32| {
+        let k = shade_of.iter().position(|x| *x == id).unwrap_or(0);
+        let base = match k % 4 {
+            0 => p.gold,
+            1 => p.gold.lerp_to_gamma(Color32::WHITE, 0.3),
+            2 => p.gold.lerp_to_gamma(Color32::BLACK, 0.3),
+            _ => p.gold.lerp_to_gamma(Color32::from_rgb(0xE0, 0x80, 0x30), 0.4),
+        };
+        if lit.contains(&id) { base.gamma_multiply(0.42) } else { base.gamma_multiply(if lit.is_empty() { 0.16 } else { 0.08 }) }
+    };
     for wnd in pts.windows(2) {
         let (a, b) = (wnd[0], wnd[1]);
-        if b.x - a.x > 0.1 {
-            painter.rect_filled(Rect::from_min_max(a, pos2(b.x, bottom)), 0.0, p.gold.gamma_multiply(0.12));
+        if b.x - a.x <= 0.1 {
+            continue;
+        }
+        let mut x = a.x;
+        for e in eras.iter().filter(|e| e.1 > a.x && e.0 < b.x) {
+            if e.0 > x {
+                painter.rect_filled(Rect::from_min_max(pos2(x, a.y), pos2(e.0, bottom)), 0.0, p.gold.gamma_multiply(0.12));
+            }
+            let (x0, x1) = (e.0.max(a.x), e.1.min(b.x));
+            painter.rect_filled(Rect::from_min_max(pos2(x0, a.y), pos2(x1, bottom)), 0.0, shade(e.2));
+            x = x1;
+        }
+        if x < b.x {
+            painter.rect_filled(Rect::from_min_max(pos2(x, a.y), pos2(b.x, bottom)), 0.0, p.gold.gamma_multiply(0.12));
+        }
+    }
+    // a dead character pointed at: a gravestone where it was last seen
+    for id in &lit {
+        if let Some(c) = chars.iter().map(|(c, _, _)| *c).find(|c| c.char_id == *id && !c.alive)
+            && let Some(last) = last_of.get(&c.char_id)
+            && let Some(t) = crate::battles::grave_icon(ui.ctx())
+        {
+            let gx = x_at(*last).clamp(left + 12.0, right - 12.0);
+            let size = t.size_vec2();
+            let h = 26.0;
+            let w = h * size.x / size.y.max(1.0);
+            painter.image(t.id(), Rect::from_min_size(pos2(gx - w / 2.0, bottom - h - 2.0), vec2(w, h)), full, Color32::WHITE);
         }
     }
     painter.add(egui::Shape::line(pts, Stroke::new(2.5, p.gold)));
