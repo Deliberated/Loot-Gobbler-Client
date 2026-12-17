@@ -968,12 +968,11 @@ impl App {
         }
     }
 
-    /// The dungeon whose loot the Share overlay offers: the latest one with shareable loot not posted yet, all of
-    /// it so far while you are in it, and once you left it until you are in another dungeon.
+    /// The dungeon whose loot the Share overlay offers: the one you are in, with shareable loot not posted yet (all
+    /// of it so far); none once you left it (Battles still shares it).
     pub fn dungeon_to_share(&self) -> Option<&discord::DungeonLoot> {
-        let d = self.dungeon_loot.last().filter(|d| !d.items.is_empty() && !d.shared)?;
-        let elsewhere = self.dungeon_visits.current.as_ref().is_some_and(|v| !d.of(v.start));
-        (!elsewhere).then_some(d)
+        let v = self.dungeon_visits.current.as_ref()?;
+        self.dungeon_loot.last().filter(|d| !d.items.is_empty() && !d.shared && d.of(v.start))
     }
 
     /// The loot of the dungeon you are in, posted or not: the Share overlay keeps showing its bag while you stay.
