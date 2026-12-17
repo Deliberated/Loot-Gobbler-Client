@@ -929,7 +929,8 @@ fn report_menu(ui: &Ui, row: Rect, key: (i32, usize), name: &str, reported: Opti
     // a potential cheater clicked: in how many of your dungeons with them they were one, and a focus on them
     if potential {
         let unfold_click = ui.scope_id().with(("suspect-unfold", key));
-        let menu = egui::Popup::menu(&resp).frame(egui::Frame::NONE).width(MENU_W);
+        // its own id: the right-click menu on the same row has the row's
+        let menu = egui::Popup::menu(&resp).id(ui.scope_id().with(("suspect-menu", key))).frame(egui::Frame::NONE).width(MENU_W);
         if !menu.is_open() {
             unfold_reset(ui, unfold_click);
         }

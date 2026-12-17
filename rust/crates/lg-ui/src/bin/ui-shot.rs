@@ -1101,6 +1101,17 @@ fn main() {
                 img.save(std::path::Path::new(out).join(format!("{}-click{n}.png", tab.replace(':', "-").replace(' ', "_"))))
                     .expect("save");
             }
+            // UI_SHOT_ASKS: what the clicks asked the app for (settings set), printed
+            if std::env::var("UI_SHOT_ASKS").is_ok() {
+                harness.run_steps(120);
+                drop(harness);
+                for a in win.take_asks() {
+                    if let lg_ui::window::Ask::Set(k, v) = a {
+                        println!("  set {k} = {v}");
+                    }
+                }
+                continue;
+            }
         }
         // a tour: the view it opened settled (bars open, the melt done), the frames placed on it
         if tab.starts_with("tour:") {
