@@ -226,10 +226,10 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     let now_total = total(app, class);
     let start = (now_total - steps.len() as i32).max(0);
     let w = ui.available_width();
-    let (r, _) = ui.allocate_exact_size(vec2(w, 340.0), Sense::hover());
+    let (r, _) = ui.allocate_exact_size(vec2(w, 330.0), Sense::hover());
     let painter = ui.painter().clone();
     let (left, right) = edges(r);
-    let (top, bottom) = (r.top() + 52.0, r.bottom() - 68.0);
+    let (top, bottom) = (r.top() + 52.0, r.bottom() - 30.0);
     // what the pointer is on (a character, an exaltation): a dashed line down through both charts
     let mut hover_x: Option<f32> = None;
     // the same across as the chart above: the exaltations as they came
@@ -293,7 +293,9 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     // the characters below, each under its era nearest its last play (else at its start) with its fame under it;
     // those too close to stand side by side stacked (the fame theirs summed), the stack showing them all pointed at
     let anchor = |c: &Char, first: i64| eras.iter().rev().find(|e| e.2 == c.char_id).map_or(x_at(first), |e| (e.0 + e.1) / 2.0 - 15.0);
-    let mut placed: Vec<(f32, &Char)> = chars.iter().map(|(c, first, _)| (anchor(c, *first), *c)).collect();
+    // only the characters that gained exaltations stand there
+    let mut placed: Vec<(f32, &Char)> =
+        chars.iter().filter(|(c, _, _)| shade_of.contains(&c.char_id)).map(|(c, first, _)| (anchor(c, *first), *c)).collect();
     placed.sort_by(|a, b| a.0.total_cmp(&b.0));
     const SLOT: f32 = 58.0;
     let mut groups: Vec<(f32, Vec<&Char>)> = Vec::new();
@@ -320,13 +322,13 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
         let mut stack = Rect::NOTHING;
         for (k, c) in shown.iter().enumerate().rev() {
             let back = k as f32;
-            let fr = Rect::from_center_size(pos2(cx + back * 9.0, bottom + 26.0 - back * 4.0), vec2(30.0, 30.0));
+            let fr = Rect::from_center_size(pos2(cx + back * 9.0, bottom - 19.0 - back * 4.0), vec2(30.0, 30.0));
             face(icons, c, fr);
             stack = stack.union(fr);
         }
         let fame: i64 = g.iter().map(|c| c.fame).sum();
         let label = format!("{} fame", thousands(fame));
-        crate::jtext::draw(&painter, pos2(cx, bottom + 44.0), Align2::CENTER_TOP, &label, &small, p.ink_soft);
+        crate::jtext::draw(&painter, pos2(cx, bottom + 4.0), Align2::CENTER_TOP, &label, &small, p.ink_soft);
         if g.len() > 1 {
             crate::jtext::draw(&painter, stack.right_top() + vec2(2.0, 0.0), Align2::LEFT_TOP, &format!("{}", g.len()), &small, p.gold);
         }
@@ -413,6 +415,27 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
         tops.push((pos2(x, y_of(n)), s));
     }
     pts.push(pos2(right, y_of(n)));
+    // an era pointed at lights its character too
+    let area = Rect::from_min_max(pos2(left, top), pos2(right, bottom));
+    if lit.is_empty()
+        && let Some(q) = ui.ctx().pointer_hover_pos().filter(|q| area.contains(*q) && ui.rect_contains_pointer(area))
+        && let Some(e) = eras.iter().find(|e| q.x >= e.0 && q.x < e.1)
+    {
+        lit.push(e.2);
+    }
+    // one dead character lit: the dashed line where it was last seen (its gravestone)
+    let death_x = |id: i32| {
+        chars
+            .iter()
+            .find(|(c, _, _)| c.char_id == id && !c.alive)
+            .and_then(|(c, _, _)| last_of.get(&c.char_id))
+            .map(|last| x_at(*last).clamp(left + 12.0, right - 12.0))
+    };
+    if let [id] = lit[..]
+        && let Some(x) = death_x(id)
+    {
+        hover_x = Some(x);
+    }
     // the fill in each era its character's shade (a little lighter or darker gold), lit while the character is pointed
     // at; where no character is known the plain fill
     let shade = |id: i32| {
@@ -445,26 +468,32 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     }
     // a dead character pointed at: a gravestone where it was last seen
     for id in &lit {
-        if let Some(c) = chars.iter().map(|(c, _, _)| *c).find(|c| c.char_id == *id && !c.alive)
-            && let Some(last) = last_of.get(&c.char_id)
+        if let Some(gx) = death_x(*id)
             && let Some(t) = crate::battles::grave_icon(ui.ctx())
         {
-            let gx = x_at(*last).clamp(left + 12.0, right - 12.0);
             let size = t.size_vec2();
             let h = 26.0;
             let w = h * size.x / size.y.max(1.0);
-            painter.image(t.id(), Rect::from_min_size(pos2(gx - w / 2.0, bottom - h - 2.0), vec2(w, h)), full, Color32::WHITE);
+            painter.image(t.id(), Rect::from_min_size(pos2(gx - w / 2.0, bottom - 40.0 - h), vec2(w, h)), full, Color32::WHITE);
         }
     }
+    // which character gained each exaltation: the one that played the dungeon it came in
+    let end_owner: std::collections::HashMap<i64, i32> = visits.iter().filter_map(|&(_, _, end, o)| Some((end, o?))).collect();
     painter.add(egui::Shape::line(pts, Stroke::new(2.5, p.gold)));
     // each step its stat's pot, where there is room; pointed at, its dungeon blinks in the chart above
     let mut last_x = f32::NEG_INFINITY;
     let mut pointed: Option<(usize, i64)> = None;
     for (pt, s) in &tops {
         let ir = Rect::from_center_size(*pt + vec2(0.0, -20.0), vec2(32.0, 32.0));
-        if pt.x - last_x >= 30.0 {
+        // a character lit: its exaltations glow, the others fade
+        let mine = end_owner.get(&s.t).is_some_and(|o| lit.contains(o));
+        let tint = if lit.is_empty() || mine { Color32::WHITE } else { Color32::from_white_alpha(70) };
+        if mine {
+            crate::radar::mist(&painter, ir.center(), 24.0, p.gold, 0.9);
+        }
+        if pt.x - last_x >= 30.0 || mine {
             if let Some(t) = lg_app::levelling::pot_item(data, s.stat, false).and_then(|id| icons.object(ui.ctx(), data, id, 32)) {
-                painter.image(t.id(), ir, full, Color32::WHITE);
+                painter.image(t.id(), ir, full, tint);
             }
             // its level of 5 above it: as the stats' names, green once at 5
             let colour = if s.level >= 5 { Color32::from_rgb(0x5C, 0xD6, 0x5C) } else { p.ink_soft };
@@ -484,6 +513,8 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
         }
     }
     ui.ctx().data_mut(|d| d.insert_temp(pointed_id(class), pointed));
+    // the characters lit, for the Gantt chart above (next frame): their gains lit there too
+    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(("exalt-lit", class)), lit.clone()));
     if let Some(x) = hover_x {
         // from the Gantt chart's top (drawn above, this frame) to this chart's bottom, its dashes running down
         let from = ui.ctx().data(|d| d.get_temp::<f32>(gantt_top_id(class))).unwrap_or(top);
@@ -536,6 +567,10 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     // the exaltation pointed at in the line chart below (last frame)
     let pointed: Option<(usize, i64)> = ui.ctx().data(|d| d.get_temp(pointed_id(class))).flatten();
     let wave = (ui.input(|i| i.time) * 5.0).sin() as f32 * 0.5 + 0.5;
+    // the characters lit in the line chart below (last frame): the gains of the others faded
+    let lit: Vec<i32> = ui.ctx().data(|d| d.get_temp(egui::Id::unique(("exalt-lit", class)))).unwrap_or_default();
+    let owner_of: std::collections::HashMap<i64, i32> =
+        visits.iter().filter_map(|&(i, _, _, o)| Some((app.dungeon_visits.visits[i].start, o?))).collect();
     // across: every exaltation gained, one after another as they came (all stats): the axis grows with each one
     let axis = Axis::of(&gains);
     let span = axis.span();
@@ -576,8 +611,13 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
                 painter.rect_filled(framed, 3.0, lit);
                 painter.rect_stroke(framed, 3.0, Stroke::new(2.0, p.gold.gamma_multiply(0.4 + 0.6 * wave)), egui::StrokeKind::Inside);
                 ui.ctx().request_repaint();
-            } else {
+            } else if lit.is_empty() || owner_of.get(start).is_some_and(|o| lit.contains(o)) {
                 painter.rect_filled(bar, 2.0, colour);
+                if !lit.is_empty() {
+                    painter.rect_stroke(bar.expand(1.0), 2.0, Stroke::new(1.5, p.gold), egui::StrokeKind::Inside);
+                }
+            } else {
+                painter.rect_filled(bar, 2.0, colour.gamma_multiply(0.25));
             }
             if bar.width() > 26.0 {
                 crate::jtext::draw(&painter, bar.center(), Align2::CENTER_CENTER, &format!("+{gain}"), &text(14.0), Color32::WHITE);
