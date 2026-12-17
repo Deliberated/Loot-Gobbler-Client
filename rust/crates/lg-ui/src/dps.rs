@@ -331,8 +331,14 @@ Off: show only what you click.",
                     let sure =
                         |x: &PlayerRow| suspects.get(&x.name.to_lowercase()).is_some_and(|s| s.level == lg_app::suspects::Level::Sure);
                     // a potential cheater in one of this run's fights (not one already a cheater)
-                    let potential =
-                        || others().any(|(b, x)| !sure(x) && app.server.reported(&x.name).is_none() && lg_app::suspects::god_mode(b, x));
+                    // (or one other members' Gobblers flagged so)
+                    let potential = || {
+                        others().any(|(b, x)| {
+                            !sure(x)
+                                && app.server.reported(&x.name).is_none()
+                                && (lg_app::suspects::god_mode(b, x) || app.server.flagged(&x.name).is_some_and(|f| f.others() > 0))
+                        })
+                    };
                     let potential_tag = || crate::suspects::tag_of(lg_app::suspects::Level::Potential, "CHEATER");
                     // a cheater by their record, else one reported by the server's members, else (potential ones too)
                     // a potential one
@@ -832,9 +838,11 @@ fn table(ui: &Ui, p: &Palette, data: &lg_gamedata::GameData, b: &Boss, range: bo
                     // a suspect first: the tag least to be left out. A cheater by their record; else a potential one
                     // when the god mode rule holds in this very fight
                     let sure = who.suspects.get(&pl.name.to_lowercase()).is_some_and(|s| s.level == lg_app::suspects::Level::Sure);
+                    // or other members' Gobblers saw them as a potential cheater (in their own fights)
+                    let flagged = who.server.flagged(&pl.name).filter(|f| !pl.me && f.others() > 0);
                     if !pl.me && sure {
                         marks.push(crate::suspects::tag_of(lg_app::suspects::Level::Sure, "CHEATER"));
-                    } else if lg_app::suspects::god_mode(b, pl) {
+                    } else if lg_app::suspects::god_mode(b, pl) || flagged.is_some() {
                         marks.push(crate::suspects::tag_of(lg_app::suspects::Level::Potential, "CHEATER"));
                     }
                     // reported by the server's members: how many
@@ -876,7 +884,7 @@ fn table(ui: &Ui, p: &Palette, data: &lg_gamedata::GameData, b: &Boss, range: bo
                     if !pl.me {
                         let potential =
                             !(who.suspects.get(&pl.name.to_lowercase()).is_some_and(|s| s.level == lg_app::suspects::Level::Sure))
-                                && lg_app::suspects::god_mode(b, pl);
+                                && (lg_app::suspects::god_mode(b, pl) || flagged.is_some());
                         report_menu(ui, rr, (b.object_type, row), &pl.name, reported, potential, who);
                     }
                 }
@@ -1035,6 +1043,15 @@ fn player_menu_body(ui: &mut Ui, name: &str, reported: Option<&lg_app::reports::
         ui.label(format!("Potential cheater in {flagged} of {with} dungeon{} you ran with them", if with == 1 { "" } else { "s" }));
     } else {
         ui.label(format!("In {with} dungeon{} you ran with them", if with == 1 { "" } else { "s" }));
+    }
+    if let Some(f) = who.server.flagged(name).filter(|f| f.others() > 0) {
+        let n = f.others();
+        ui.label(format!(
+            "Flagged as potential cheater by {n} other Gobbler user{} ({} run{} in all)",
+            if n == 1 { "" } else { "s" },
+            f.runs,
+            if f.runs == 1 { "" } else { "s" }
+        ));
     }
     if let Some(r) = reported {
         ui.label(format!("Reported by {} Gobbler user{}", r.count, if r.count == 1 { "" } else { "s" }));

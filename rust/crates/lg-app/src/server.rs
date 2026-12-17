@@ -435,6 +435,12 @@ pub struct Connection {
     /// they came from, so another's are never shown.
     pub reports: std::collections::HashMap<String, crate::reports::Reported>,
     pub reports_version: u64,
+    /// The players members' Gobblers saw as potential cheaters (lower-case name), with the reports.
+    pub flagged: std::collections::HashMap<String, crate::reports::Flagged>,
+    /// The potential cheaters your runs showed, sent up to this run's start (for this server and account).
+    sightings_upto: i64,
+    sightings_from: String,
+    sightings_busy: bool,
     /// The Playbag's who plays with whom over the whole guild (every member's runs, put together by the server); when
     /// it was last asked, for which server and account.
     pub guild_together: Option<Result<crate::playbag::Together, String>>,
@@ -1078,6 +1084,15 @@ impl Connection {
                         self.seasons_next_at = now_ms() + SEASONS_RETRY_MS;
                     }
                     "reports" => self.reports_at = now_ms() + REPORTS_EVERY_MS,
+                    // not taken: those runs are sent again (an old server without it: never, this session)
+                    t if t.starts_with("sightings:") => {
+                        self.sightings_busy = false;
+                        if e.status() == 404 {
+                            self.sightings_upto = i64::MAX;
+                        } else {
+                            self.sightings_upto = t[10..].parse().unwrap_or(0);
+                        }
+                    }
                     "daily" => {
                         self.guild_daily = Some(Err(if e.status() == 404 {
                             "The server is too old for this; it needs an update.".into()
@@ -1245,8 +1260,16 @@ impl Connection {
                 self.guild_together = Some(Ok(crate::playbag::together_of(&j, &me)));
                 self.together_version += 1;
             }
+            t if t.starts_with("sightings:") => {
+                self.sightings_busy = false;
+                self.reports = crate::reports::reports_of(&j);
+                self.flagged = crate::reports::flagged_of(&j);
+                self.reports_from = self.account_key();
+                self.reports_version += 1;
+            }
             t if t == "reports" || t.starts_with("report:") => {
                 self.reports = crate::reports::reports_of(&j);
+                self.flagged = crate::reports::flagged_of(&j);
                 self.reports_from = self.account_key();
                 if let Some(done) = t.strip_prefix("report:") {
                     self.report_feedback = done.into();
@@ -1379,15 +1402,17 @@ impl Connection {
     /// none shown.
     pub fn reports_tick(&mut self, now: i64) {
         if self.user.is_none() || self.state != State::Online {
-            if !self.reports.is_empty() {
+            if !self.reports.is_empty() || !self.flagged.is_empty() {
                 self.reports.clear();
+                self.flagged.clear();
                 self.reports_version += 1;
             }
             return;
         }
         let key = self.account_key();
-        if key != self.reports_from && !self.reports.is_empty() {
+        if key != self.reports_from && (!self.reports.is_empty() || !self.flagged.is_empty()) {
             self.reports.clear();
+            self.flagged.clear();
             self.reports_version += 1;
         }
         if key != self.reports_from || now >= self.reports_at {
@@ -1433,6 +1458,40 @@ impl Connection {
         self.daily_from = key;
         self.daily_at = now + REPORTS_EVERY_MS;
         self.call("GET", &format!("/guild/daily?days={days}&tz={tz}"), None, "daily");
+    }
+
+    /// The potential cheaters your runs showed, sent to the server (all of them once per server and account, then
+    /// each new run's), so every member's Gobbler knows them.
+    pub fn sightings_tick(&mut self, runs: &[crate::dps_history::Run]) {
+        if self.user.is_none() || self.state != State::Online || self.sightings_busy {
+            return;
+        }
+        let key = self.account_key();
+        if key != self.sightings_from {
+            self.sightings_from = key;
+            self.sightings_upto = 0;
+        }
+        // nothing newer than what was sent
+        if runs.iter().all(|r| r.start <= self.sightings_upto) {
+            return;
+        }
+        let before = self.sightings_upto;
+        let (list, upto) = crate::reports::sightings(runs, before, 500);
+        self.sightings_upto = upto;
+        if list.is_empty() {
+            return;
+        }
+        let items = list
+            .iter()
+            .map(|(ign, at, dungeon)| crate::gson_out::Obj::new().str("ign", ign).int("runAt", *at).str("dungeon", dungeon).end());
+        let body = crate::gson_out::Obj::new().raw("sightings", Some(crate::gson_out::array(items))).end();
+        self.sightings_busy = true;
+        self.call("POST", "/sightings", Some(body), &format!("sightings:{before}"));
+    }
+
+    /// Whether members' Gobblers saw a player as a potential cheater.
+    pub fn flagged(&self, ign: &str) -> Option<&crate::reports::Flagged> {
+        self.flagged.get(&ign.to_lowercase())
     }
 
     /// Whether a player was reported, by any member.

@@ -638,6 +638,7 @@ impl Gui {
         self.app.server.tick();
         self.app.server.drop_log_tick(now);
         self.app.server.reports_tick(now);
+        self.app.server.sightings_tick(&self.app.dps_history.runs);
         if let Some(defs) = &self.app.missions.defs {
             self.app.server.seasons_tick(defs, now);
         }
