@@ -1058,7 +1058,8 @@ fn player_menu_body(ui: &mut Ui, name: &str, reported: Option<&lg_app::reports::
         let mine = reported.is_some_and(|r| r.mine);
         let red = crate::suspects::colours("CHEATER").1;
         let tip = if mine { "Report as a cheater again (replaces your report)" } else { "Report as a cheater" };
-        if menu_row(ui, "", tip, |p, r| {
+        let label = if mine { "Report cheater again" } else { "Report cheater" };
+        if menu_row(ui, label, tip, |p, r| {
             let tw = crate::widgets::tag_width(p, "C");
             crate::widgets::tag(p, pos2(r.center().x - tw / 2.0, r.center().y), "C", red);
         }) {
