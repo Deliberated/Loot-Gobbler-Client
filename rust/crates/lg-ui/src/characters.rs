@@ -1047,9 +1047,22 @@ impl CharactersView {
                     words.push(format!("Level {}", ch.level));
                     words.push(if ch.alive { format!("played {}", ago_or(ch, c.now)) } else { "died".into() });
                     let t = jtext::draw(&painter, pos2(x, t.bottom() + 2.0), Align2::LEFT_TOP, &words.join("   ·   "), &f, p.ink_soft);
+                    // how long it was played (as the Gobbler watched it) and the fame it made an hour, over all its time
+                    // and the fame it made an hour of that time in dungeons
+                    let all = Store::sessions(ch, 0);
+                    let (made, played): (i64, i64) = all.iter().fold((0, 0), |(g, d), s| (g + s.gained, d + s.duration_ms()));
+                    let active = active_ms(ui, app, ch, 0);
+                    let per_hour = if active > 60_000 {
+                        format!("{} fame / hour in dungeons", num((made as f64 / (active as f64 / HOUR as f64)).round() as i64))
+                    } else {
+                        "- fame / hour".into()
+                    };
+                    let line = format!("{:.1} h played   ·   {:.1} h in dungeons", played as f64 / HOUR as f64, active as f64 / HOUR as f64);
+                    let t = jtext::draw(&painter, pos2(x, t.bottom() + 2.0), Align2::LEFT_TOP, &line, &f, p.ink_soft);
+                    let t = jtext::draw(&painter, pos2(x, t.bottom() + 2.0), Align2::LEFT_TOP, &per_hour, &f, p.ink_soft);
                     let gain: i64 = Store::sessions(ch, since).iter().map(|s| s.gained).sum();
-                    jtext::draw(&painter, pos2(x, t.bottom() + 2.0), Align2::LEFT_TOP, &gained_text(gain, self.range), &f, fixed::GREEN);
-                    let cy = face.bottom().max(t.bottom() + 22.0) + 10.0;
+                    let t = jtext::draw(&painter, pos2(x, t.bottom() + 2.0), Align2::LEFT_TOP, &gained_text(gain, self.range), &f, fixed::GREEN);
+                    let cy = face.bottom().max(t.bottom()) + 10.0;
                     let points = combined_gain(&[ch], since);
                     let chart = Rect::from_min_size(pos2(r.left(), cy), vec2(r.width(), 160.0));
                     charts::fame_chart(&painter, &p, chart, &points, since, c.now, &app.zone, &[]);
@@ -1215,7 +1228,6 @@ impl CharactersView {
                 |ui, r| crate::detail::inventory(ui, &p, app, icons, &rarity, ch, r),
             );
             mark(ui, "characters.inventory", y0, y);
-            let marks = visit_marks(app, icons, ui.ctx());
             let y0 = y;
             y += widgets::section_box(
                 ui,
@@ -1225,7 +1237,7 @@ impl CharactersView {
                 "Fame Gain",
                 fixed::GREEN,
                 |_, _| {},
-                |ui, r| crate::detail::fame(ui, &p, app, icons, ch, since, r, &marks),
+                |ui, r| crate::detail::fame(ui, &p, app, icons, ch, since, r, active_ms(ui, app, ch, since)),
             );
             mark(ui, "characters.fame", y0, y);
             ui.allocate_exact_size(vec2(w, y - top.y), Sense::hover());
@@ -1378,6 +1390,26 @@ impl CharactersView {
 
 fn uv() -> Rect {
     Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))
+}
+
+/// How long the character really played since a time: its time in dungeons (the sniffer running while it stands in
+/// the Nexus or the vault does not count). Worked out once per character, time and number of visits.
+pub(crate) fn active_ms(ui: &Ui, app: &lg_app::App, ch: &Char, since: i64) -> i64 {
+    let id = egui::Id::unique("char-active-ms").with((ch.char_id, since, app.dungeon_visits.visits.len()));
+    if let Some(ms) = ui.data(|d| d.get_temp::<i64>(id)) {
+        return ms;
+    }
+    let ms = app
+        .dungeon_visits
+        .visits
+        .iter()
+        .filter(|v| v.start + v.duration_ms >= since && v.look.as_ref().is_none_or(|l| l.class_type == ch.class_type))
+        .filter(|v| v.character(&app.characters) == Some(ch.char_id))
+        .map(|v| v.start + v.duration_ms - v.start.max(since))
+        .filter(|d| *d > 0)
+        .sum();
+    ui.data_mut(|d| d.insert_temp(id, ms));
+    ms
 }
 
 fn ago_or(c: &Char, now: i64) -> String {

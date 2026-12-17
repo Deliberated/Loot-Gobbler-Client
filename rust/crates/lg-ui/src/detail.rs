@@ -537,7 +537,8 @@ pub fn inventory(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, rarity:
 }
 
 /// The fame gain box's content for one character (Java `renderPanel`): KPIs, the chart, the sessions.
-pub fn fame(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, c: &Char, since: i64, r: Rect, marks: &[crate::charts::Mark]) -> f32 {
+/// `active`: the time it spent in dungeons in the range, the hours the fame an hour is counted over.
+pub fn fame(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, c: &Char, since: i64, r: Rect, active: i64) -> f32 {
     let _ = icons;
     let painter = ui.painter().clone();
     let sessions = lg_app::characters::Characters::sessions(c, since);
@@ -546,7 +547,7 @@ pub fn fame(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, c: &Char, si
     let kh = widgets::kpi_height(&painter);
     let kw = ((r.width() - 16.0) / 3.0).floor();
     let hour = 3_600_000.0;
-    let per_hour = if played > 60_000 { num((gained as f64 / (played as f64 / hour)).round() as i64) } else { "-".into() };
+    let per_hour = if active > 60_000 { num((gained as f64 / (active as f64 / hour)).round() as i64) } else { "-".into() };
     let values = [
         ("Fame gained", format!("+{}", num(gained))),
         ("Fame / hour", per_hour),
@@ -556,19 +557,8 @@ pub fn fame(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, c: &Char, si
     for (i, (cap, v)) in values.iter().enumerate() {
         widgets::kpi(ui, p, Rect::from_min_size(pos2(r.left() + i as f32 * (kw + 8.0), y), vec2(kw, kh)), cap, v);
     }
+    // the chart is in the character's box at the top
     y += kh + 8.0;
-    let points: Vec<(i64, i64)> = c.samples.iter().map(|s| (s.t, s.fame)).collect();
-    crate::charts::fame_chart(
-        &painter,
-        p,
-        Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), 200.0)),
-        &points,
-        since,
-        app.world.now().max(1),
-        &app.zone,
-        marks,
-    );
-    y += 208.0;
     let t = jtext::draw(&painter, pos2(r.left(), y), Align2::LEFT_TOP, "SESSIONS", &small(), p.ink_muted);
     y = t.bottom() + 4.0;
     let f = text(18.0);
