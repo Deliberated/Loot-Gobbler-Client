@@ -655,6 +655,10 @@ impl App {
                 self.world.packet(p)?;
                 self.events(now);
                 self.amulet_saves.text(&self.world, &mut self.dungeon_visits, t, now);
+                // in the guild hall: what the game says (its shooting range telling a test's start and end)
+                if dps_history::is_guild_hall(self.world.map.as_ref()) && t.recipient.is_empty() {
+                    crate::applog::line("range", &format!("text from {:?} ({}): {}", t.name, t.object_id, t.text));
+                }
                 // ChatGUI.updateChat (after the loot attribution)
                 let me = match self.world.me() {
                     Some(e) => self.world.display_name(e)?,
@@ -705,6 +709,12 @@ impl App {
                 self.moonlight.notification(&self.world, &mut self.dungeon_visits, n, now);
                 self.amulet_saves.notification(&self.world, &mut self.dungeon_visits, n, now);
                 self.save_procs.notification(&self.world, &mut self.dungeon_visits, n, now);
+                if dps_history::is_guild_hall(self.world.map.as_ref()) {
+                    crate::applog::line(
+                        "range",
+                        &format!("notification {:?} from {}: {}", n.effect, n.object_id, n.message.as_deref().unwrap_or("")),
+                    );
+                }
                 if n.effect == lg_protocol::packets::NotificationEffect::Victory {
                     self.dungeon_visits.victory();
                 }

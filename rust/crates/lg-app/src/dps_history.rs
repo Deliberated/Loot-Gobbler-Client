@@ -14,6 +14,8 @@ const TEST_MS: i64 = 6000;
 /// Hits after a test's window are only a new test after this long a pause; sooner, they are the last shots of the
 /// test that ended, and do not count.
 const TEST_GAP_MS: i64 = 1500;
+/// Hits within less than this are stray shots, not a test.
+const STRAY_MS: i64 = 1000;
 /// Moonlight Village's bosses, which carry no boss label (Java `MoonlightLog.BOSSES`).
 pub const MOONLIGHT_BOSSES: [i32; 4] = [20450, 20451, 20452, 20493];
 
@@ -555,6 +557,15 @@ fn shooting_range(f: &Fight, now: i64) -> Option<Run> {
     }
     for (b, s) in run.bosses.iter_mut().zip(&spans) {
         b.fight_ms = (s[1] - s[0]).max(1);
+    }
+    // a block of hits within under a second is no test (a few stray shots), and is left out
+    run.bosses.retain(|b| b.fight_ms >= STRAY_MS);
+    if run.bosses.is_empty() {
+        return None;
+    }
+    for (k, b) in run.bosses.iter_mut().enumerate() {
+        b.id = k as i32 + 1;
+        b.name = Some(format!("Test {}", k + 1));
     }
     Some(run)
 }
