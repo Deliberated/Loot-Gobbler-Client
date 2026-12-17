@@ -49,7 +49,9 @@ pub struct BattlesView {
     pub reveal: bool,
     /// The visit opened from elsewhere, pulsing like an item opened in the Inventory: its start, when it began, and
     /// the frames left to scroll it to the middle (a few, while the list settles).
-    pub pulse: Option<(i64, f64, u8)>,
+    pub pulse: Option<(i64, f64, u8, bool)>,
+    /// The visit opened from elsewhere, kept in the list while shown even where a filter leaves it out.
+    pub kept: Option<i64>,
     pub collapsed: Vec<String>,
     pub dps: crate::dps::DpsView,
     /// The Newcomer's Guide: an example dungeon (Pirate Cave) while none is logged, shown only, never stored.
@@ -99,6 +101,11 @@ pub fn duration(ms: i64) -> String {
 }
 
 /// The local day of a time, "yyyy-mm-dd".
+/// How long the pulse lasts: a dungeon opened from elsewhere glows up three times, a clicked one once, shortly.
+fn pulse_s(again: bool) -> f64 {
+    if again { crate::inventory::PULSE_S } else { crate::inventory::CLICK_PULSE_S }
+}
+
 fn day_of(zone: &lg_app::localtime::Zone, t: i64) -> String {
     zone.local_date_time(t)[..10].to_string()
 }
@@ -331,16 +338,23 @@ Pick several to see the dungeons with any of them"
             visits.retain(|v| with.contains(&v.run_start));
         }
         // a visit opened from elsewhere: in the list even where a filter would leave it out, its day open, and pulsing
-        if self.reveal
-            && let Some(target) = app.dungeon_visits.visits.iter().find(|v| v.start == self.selected)
-        {
+        if self.reveal {
+            self.kept = Some(self.selected);
+        }
+        // it stays in the list while it is the one shown
+        if self.kept.is_some_and(|k| k != self.selected) {
+            self.kept = None;
+        }
+        if let Some(target) = self.kept.and_then(|k| app.dungeon_visits.visits.iter().find(|v| v.start == k)) {
             if !visits.iter().any(|v| v.start == target.start) {
                 let keep: std::collections::HashSet<i64> = visits.iter().map(|v| v.start).chain([target.start]).collect();
                 visits = app.dungeon_visits.visits.iter().filter(|v| keep.contains(&v.start)).collect();
             }
-            let d = day_of(zone, target.start);
-            self.collapsed.retain(|c| *c != d);
-            self.pulse = Some((target.start, ui.input(|i| i.time), 4));
+            if self.reveal {
+                let d = day_of(zone, target.start);
+                self.collapsed.retain(|c| *c != d);
+                self.pulse = Some((target.start, ui.input(|i| i.time), 4, true));
+            }
         }
         // a visit opened from elsewhere further down than the list goes: the list loads that far
         if self.reveal
@@ -401,13 +415,13 @@ Pick several to see the dungeons with any of them"
         let collapsed = self.collapsed.clone();
         self.reveal = false;
         let time_s = ui.input(|i| i.time);
-        if let Some((_, start, _)) = self.pulse
-            && time_s - start > crate::inventory::pulse_length(crate::inventory::PULSE_S, true)
+        if let Some((_, start, _, again)) = self.pulse
+            && time_s - start > crate::inventory::pulse_length(pulse_s(again), again)
         {
             self.pulse = None;
         }
         let pulse = self.pulse;
-        if let Some((_, _, n)) = &mut self.pulse {
+        if let Some((_, _, n, _)) = &mut self.pulse {
             *n = n.saturating_sub(1);
         }
         let dupes = crate::suspects::dupes(ui.ctx(), c.app);
@@ -464,6 +478,7 @@ Pick several to see the dungeons with any of them"
                     let mut col = 0usize;
                     let mut row_h: f32 = 0.0;
                     let th = tile_height(&painter);
+                    let mut pulsed: Option<Rect> = None;
                     for (v, current) in order {
                         let d = day_of(zone, v.start);
                         if day.as_ref() != Some(&d) {
@@ -532,27 +547,10 @@ Pick several to see the dungeons with any of them"
                                 painter.rect_filled(tr, 0.0, Color32::from_black_alpha(150));
                             }
                         }
-                        if let Some((at, start, scroll)) = pulse
+                        if let Some((at, _, scroll, _)) = pulse
                             && at == v.start
                         {
-                            // the tile itself blinks three times (lighter on a dark theme, darker on a light one), in a gold frame snug to it
-                            let len = crate::inventory::pulse_length(crate::inventory::PULSE_S, true);
-                            let e = ((time_s - start) / len).clamp(0.0, 1.0);
-                            let wave = (std::f64::consts::PI * 3.0 * e).sin().powi(2) as f32;
-                            let fade = (1.0 - e as f32 * 0.4).max(0.0);
-                            let dark_theme = p.ink.r() > p.paper.r();
-                            let a = wave * fade;
-                            let fill = if dark_theme {
-                                Color32::from_white_alpha((70.0 * a) as u8)
-                            } else {
-                                Color32::from_black_alpha((60.0 * a) as u8)
-                            };
-                            painter.rect_filled(tr, 0.0, fill);
-                            // the gold frame on the tile's own edge, blinking with it
-                            for t in crate::inventory::pulse_ts(time_s - start, crate::inventory::PULSE_S, true) {
-                                let gold = Color32::from_rgb(0xF5, 0xC5, 0x42).gamma_multiply(1.0 - t);
-                                painter.rect_stroke(tr, 0.0, Stroke::new(4.0, gold), egui::StrokeKind::Inside);
-                            }
+                            pulsed = Some(tr);
                             if scroll > 0 {
                                 ui.scroll_to_rect(tr, Some(egui::Align::Center));
                             }
@@ -564,6 +562,21 @@ Pick several to see the dungeons with any of them"
                             col = 0;
                             y += th + GAP;
                             row_h = 0.0;
+                        }
+                    }
+                    // the dungeon opened from elsewhere: rings growing out of it and fading, as an item opened in the
+                    // Inventory (drawn over the tiles round it)
+                    if let (Some(tr), Some((_, start, _, again))) = (pulsed, pulse) {
+                        for t in crate::inventory::pulse_ts(time_s - start, pulse_s(again), again) {
+                            let eased = 1.0 - (1.0 - t) * (1.0 - t);
+                            let gold = Color32::from_rgb(0xF5, 0xC5, 0x42).gamma_multiply(1.0 - t);
+                            widgets::smooth_stroke(
+                                &painter,
+                                tr.expand(eased * crate::inventory::PULSE_GROW),
+                                0.0,
+                                Stroke::new(5.0, gold),
+                                egui::StrokeKind::Middle,
+                            );
                         }
                     }
                     if col > 0 {
@@ -601,6 +614,8 @@ Pick several to see the dungeons with any of them"
         }
         c.asks.extend(pending.take());
         if let Some(s) = picked {
+            // a click: one short pulse, as a clicked item in the Inventory
+            self.pulse = Some((s, ui.input(|i| i.time), 0, false));
             self.selected = s;
         }
         if let Some(d) = toggled {

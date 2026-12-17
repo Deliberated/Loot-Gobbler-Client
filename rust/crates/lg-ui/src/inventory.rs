@@ -100,7 +100,7 @@ pub struct InventoryView {
 const UPE_COLUMN_W: f32 = 4.0 + 96.0 + 4.0 + 6.0;
 
 pub(crate) const PULSE_S: f64 = 2.0;
-const CLICK_PULSE_S: f64 = 1.0;
+pub(crate) const CLICK_PULSE_S: f64 = 1.0;
 pub(crate) const PULSE_GROW: f32 = 14.0;
 
 /// An item opened from another tab glows up three times, each slower: a quarter, half, then the whole of one
