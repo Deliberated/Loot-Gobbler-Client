@@ -731,7 +731,18 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
         let (label, ink) = if lit.is_empty() {
             (format!("{} / {max}", have.min(max)), if have >= max { p.gold } else { p.ink_soft })
         } else {
-            (format!("+{mine} / {max}"), if mine > 0 { p.gold } else { p.ink_muted })
+            // gold where this character finished the stat (its gain reaching the 75)
+            let finished = g.iter().any(|x| x.2 >= max && x.1 < max && owner_of.get(&x.4).is_some_and(|o| lit.contains(o)));
+            (
+                format!("+{mine} / {max}"),
+                if finished {
+                    p.gold
+                } else if mine > 0 {
+                    p.ink_soft
+                } else {
+                    p.ink_muted
+                },
+            )
         };
         crate::jtext::draw(&painter, pos2(right + 16.0, track.center().y), Align2::LEFT_CENTER, &label, &small, ink);
         // the dungeons it came from, the most first: their portals after it
