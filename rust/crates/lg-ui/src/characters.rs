@@ -42,6 +42,8 @@ pub struct CharactersView {
     pub range: usize,
     pub graveyard: bool,
     pub selected: i32,
+    /// The selected character was opened from elsewhere: shown among the living or in the graveyard, as it is.
+    pub reveal: bool,
     grave: Option<egui::TextureHandle>,
     rarity: [Option<egui::TextureHandle>; 5],
     /// The last suggestion worked out: for which character and settings, its picks and numbers.
@@ -90,6 +92,7 @@ impl Default for CharactersView {
             range: 1,
             graveyard: false,
             selected: TOTAL,
+            reveal: false,
             grave: None,
             rarity: Default::default(),
             suggestion: None,
@@ -374,6 +377,11 @@ impl CharactersView {
         let now = c.now;
         let window = RANGES[self.range];
         let since = if window == i64::MAX { 0 } else { now - window };
+        if std::mem::take(&mut self.reveal)
+            && let Some(ch) = app.characters.get(self.selected)
+        {
+            self.graveyard = !ch.alive;
+        }
         let alive: Vec<&Char> = app.characters.all().filter(|x| x.alive != self.graveyard).collect();
         let gain = |x: &Char| -> i64 { Store::sessions(x, since).iter().map(|s| s.gained).sum() };
         if self.selected != TOTAL && !alive.iter().any(|x| x.char_id == self.selected) {

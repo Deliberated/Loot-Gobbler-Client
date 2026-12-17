@@ -500,6 +500,7 @@ impl Window {
             ("Characters", id) if !id.is_empty() => {
                 self.characters.page = 0;
                 self.characters.selected = id.parse().unwrap_or(0);
+                self.characters.reveal = true;
             }
             // "Profile:quests:<season:mission>": the Quests page at that mission
             ("Profile", p) if p.starts_with("quests:") => {

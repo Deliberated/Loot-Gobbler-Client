@@ -267,9 +267,14 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     chars.sort_by_key(|(_, first, _)| *first);
     let mut face_end = f32::NEG_INFINITY;
     for (c, first, _) in &chars {
-        // the character below, at its start, where there is room
-        let x = x_at(*first);
-        if x - face_end < 30.0 {
+        // the character below, at its start, where there is room; a living one (like one played since the last
+        // exaltation, where the earlier ones stand too) moved aside instead, as far as the chart's room goes
+        let at = x_at(*first);
+        if at - face_end < 30.0 && !c.alive {
+            continue;
+        }
+        let x = at.max(face_end + 6.0);
+        if x + 30.0 > r.right() - 4.0 {
             continue;
         }
         if let Some(t) = icons.skin(ui.ctx(), data, if c.skin > 0 { c.skin } else { c.class_type }, c.tex1, c.tex2, 30) {
@@ -283,10 +288,18 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             }
             let what = format!("{} fame{}", thousands(c.fame), if c.alive { "" } else { ", died" });
             widgets::quick_tip(ui, fr, ("exalt-char", c.char_id), &format!("{}, {what}", c.class_name));
+            // a click: the character in the Characters tab (among the living or in the graveyard)
+            if ui
+                .interact(fr, ui.scope_id().with(("exalt-char-open", c.char_id)), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                crate::window::open_later(ui.ctx(), format!("Characters:{}", c.char_id));
+            }
             face_end = fr.right();
             let next = chars.iter().map(|(_, f, _)| x_at(*f)).filter(|nx| *nx > x + 1.0).fold(f32::INFINITY, f32::min);
             let gw = painter.layout_no_wrap(what.clone(), small.clone(), p.ink_soft).size().x;
-            if next - (fr.right() + 6.0) > gw + 8.0 {
+            if next - (fr.right() + 6.0) > gw + 8.0 && fr.right() + 6.0 + gw < r.right() - 4.0 {
                 crate::jtext::draw(&painter, pos2(fr.right() + 6.0, fr.center().y), Align2::LEFT_CENTER, &what, &small, p.ink_soft);
                 face_end = fr.right() + 6.0 + gw;
             }
