@@ -534,7 +534,7 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             sums.iter().enumerate().filter(|(_, n)| **n > 0).filter_map(|(row, n)| Some((*GAME_ORDER.get(row)?, *n))).collect();
         if !parts.is_empty() {
             let f = text(16.0);
-            const CELL: f32 = 104.0;
+            const CELL: f32 = 80.0;
             let per = (((era.1 - era.0) / CELL).floor() as usize).clamp(2, 4).min(parts.len());
             let lines = parts.len().div_ceil(per);
             let (bw, bh) = (per as f32 * CELL + 8.0, lines as f32 * 26.0 + 8.0);
@@ -544,9 +544,9 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             for (k, (stat, n)) in parts.iter().enumerate() {
                 let at = panel.left_top() + vec2(4.0 + (k % per) as f32 * CELL, 4.0 + (k / per) as f32 * 26.0);
                 let pct = (*n as f32 / max as f32 * 100.0).round() as i32;
-                crate::jtext::draw(&painter, at + vec2(70.0, 13.0), Align2::RIGHT_CENTER, &format!("+{n} ({pct}%)"), &f, p.ink);
+                crate::jtext::draw(&painter, at + vec2(46.0, 13.0), Align2::RIGHT_CENTER, &format!("+{pct}%"), &f, p.ink);
                 if let Some(t) = lg_app::levelling::pot_item(data, *stat, false).and_then(|id| icons.object(ui.ctx(), data, id, 24)) {
-                    painter.image(t.id(), Rect::from_min_size(at + vec2(73.0, 1.0), vec2(24.0, 24.0)), full, Color32::WHITE);
+                    painter.image(t.id(), Rect::from_min_size(at + vec2(49.0, 1.0), vec2(24.0, 24.0)), full, Color32::WHITE);
                 }
             }
         }
@@ -725,9 +725,14 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
                 hovered.push((bar, gain, place.clone(), t, *start, key, on));
             }
         }
-        // gold once full, else as the stat's name
-        let label = format!("{} / {max}", have.min(max));
-        let ink = if have >= max { p.gold } else { p.ink_soft };
+        // gold once full, else as the stat's name; a character lit: what it gained of the 75
+        let mine: i32 =
+            g.iter().filter(|x| owner_of.get(&x.4).is_some_and(|o| lit.contains(o))).map(|x| (x.2.min(max) - x.1.min(max)).max(0)).sum();
+        let (label, ink) = if lit.is_empty() {
+            (format!("{} / {max}", have.min(max)), if have >= max { p.gold } else { p.ink_soft })
+        } else {
+            (format!("+{mine} / {max}"), if mine > 0 { p.gold } else { p.ink_muted })
+        };
         crate::jtext::draw(&painter, pos2(right + 16.0, track.center().y), Align2::LEFT_CENTER, &label, &small, ink);
         // the dungeons it came from, the most first: their portals after it
         let mut from: Vec<(&str, i32)> = Vec::new();
