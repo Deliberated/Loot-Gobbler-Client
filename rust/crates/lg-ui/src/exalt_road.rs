@@ -200,11 +200,6 @@ impl Axis {
     }
 }
 
-/// Where the Gantt chart's rows start this frame: the hover line starts there.
-fn gantt_top_id(class: i32) -> egui::Id {
-    egui::Id::unique(("exalt-gantt-top", class))
-}
-
 /// The exaltation pointed at in the line chart (its stat, when): the bar of its gain blinks in the Gantt chart.
 fn pointed_id(class: i32) -> egui::Id {
     egui::Id::unique(("exalt-pointed", class))
@@ -230,8 +225,6 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     let painter = ui.painter().clone();
     let (left, right) = edges(r);
     let (top, bottom) = (r.top() + 52.0, r.bottom() - 30.0);
-    // what the pointer is on (a character, an exaltation): a dashed line down through both charts
-    let mut hover_x: Option<f32> = None;
     // the same across as the chart above: the exaltations as they came
     let x_at = |t: i64| left + (right - left) * (axis.at(t) as f32 / axis.span()).clamp(0.0, 1.0);
     let y_of = |n: i32| bottom - (bottom - top) * n as f32 / 40.0;
@@ -327,7 +320,6 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             crate::jtext::draw(&painter, stack.right_top() + vec2(2.0, 0.0), Align2::LEFT_TOP, &format!("{}", g.len()), &small, p.gold);
         }
         if ui.rect_contains_pointer(stack) {
-            hover_x = Some(cx);
             lit.extend(g.iter().map(|c| c.char_id));
         }
         if g.len() == 1 {
@@ -417,7 +409,7 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     {
         lit.push(e.2);
     }
-    // one dead character lit: the dashed line where it was last seen (its gravestone)
+    // a dead character's place of death (its gravestone): where it was last seen
     let death_x = |id: i32| {
         chars
             .iter()
@@ -425,11 +417,6 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             .and_then(|(c, _, _)| last_of.get(&c.char_id))
             .map(|last| x_at(*last).clamp(left + 12.0, right - 12.0))
     };
-    if let [id] = lit[..]
-        && let Some(x) = death_x(id)
-    {
-        hover_x = Some(x);
-    }
     // the fill in each era its character's shade (a little lighter or darker gold), lit while the character is pointed
     // at; where no character is known the plain fill
     let shade = |id: i32| {
@@ -442,22 +429,39 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
         };
         if lit.contains(&id) { base.gamma_multiply(0.42) } else { base.gamma_multiply(if lit.is_empty() { 0.16 } else { 0.08 }) }
     };
+    // the plain fill under the line, then each era's shade over it, fading in and out at the era's edges
+    let soft = |x0: f32, x1: f32, ytop: f32, e: (f32, f32), colour: Color32| {
+        let fade = 12.0f32.min((e.1 - e.0) / 2.0).max(0.5);
+        let alpha = |x: f32| ((x - e.0) / fade).min((e.1 - x) / fade).clamp(0.0, 1.0);
+        let mut xs = vec![x0, x1];
+        for k in [e.0 + fade, e.1 - fade] {
+            if k > x0 && k < x1 {
+                xs.push(k);
+            }
+        }
+        xs.sort_by(f32::total_cmp);
+        let mut mesh = egui::Mesh::default();
+        for w in xs.windows(2) {
+            let (ca, cb) = (colour.gamma_multiply(alpha(w[0])), colour.gamma_multiply(alpha(w[1])));
+            let i = mesh.vertices.len() as u32;
+            mesh.colored_vertex(pos2(w[0], ytop), ca);
+            mesh.colored_vertex(pos2(w[1], ytop), cb);
+            mesh.colored_vertex(pos2(w[1], bottom), cb);
+            mesh.colored_vertex(pos2(w[0], bottom), ca);
+            mesh.add_triangle(i, i + 1, i + 2);
+            mesh.add_triangle(i, i + 2, i + 3);
+        }
+        painter.add(mesh);
+    };
     for wnd in pts.windows(2) {
         let (a, b) = (wnd[0], wnd[1]);
         if b.x - a.x <= 0.1 {
             continue;
         }
-        let mut x = a.x;
-        for e in eras.iter().filter(|e| e.1 > a.x && e.0 < b.x) {
-            if e.0 > x {
-                painter.rect_filled(Rect::from_min_max(pos2(x, a.y), pos2(e.0, bottom)), 0.0, p.gold.gamma_multiply(0.12));
-            }
-            let (x0, x1) = (e.0.max(a.x), e.1.min(b.x));
-            painter.rect_filled(Rect::from_min_max(pos2(x0, a.y), pos2(x1, bottom)), 0.0, shade(e.2));
-            x = x1;
-        }
-        if x < b.x {
-            painter.rect_filled(Rect::from_min_max(pos2(x, a.y), pos2(b.x, bottom)), 0.0, p.gold.gamma_multiply(0.12));
+        painter.rect_filled(Rect::from_min_max(pos2(a.x, a.y), pos2(b.x, bottom)), 0.0, p.gold.gamma_multiply(0.12));
+        // one lit: only its eras shaded, all the others one plain fill
+        for e in eras.iter().filter(|e| e.1 > a.x && e.0 < b.x && (lit.is_empty() || lit.contains(&e.2))) {
+            soft(e.0.max(a.x), e.1.min(b.x), a.y, (e.0, e.1), shade(e.2));
         }
     }
     // a dead character pointed at: a gravestone where it was last seen
@@ -485,6 +489,38 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             }
             let tint = if c.alive || on { Color32::WHITE } else { Color32::from_white_alpha(170) };
             painter.image(t.id(), *fr, full, tint);
+        }
+    }
+    // the lit characters' exaltations, stat by stat ("+3" and its pot), in their widest era
+    if let Some(era) = eras.iter().filter(|e| lit.contains(&e.2)).max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0))) {
+        let max = lg_app::exalt_store::THRESHOLDS[4];
+        let mut sums = [0i32; 8];
+        for (stat, g) in gains_of(app, class, &visits).iter().enumerate() {
+            for (_, before, after, _, start) in g {
+                if owner_of.get(start).is_some_and(|o| lit.contains(o)) {
+                    sums[stat] += (after.min(&max) - before.min(&max)).max(0);
+                }
+            }
+        }
+        // the sums are by Gantt row (the game's order): each its stat, for the pot
+        let parts: Vec<(usize, i32)> =
+            sums.iter().enumerate().filter(|(_, n)| **n > 0).filter_map(|(row, n)| Some((*GAME_ORDER.get(row)?, *n))).collect();
+        if !parts.is_empty() {
+            let f = text(16.0);
+            const CELL: f32 = 64.0;
+            let per = (((era.1 - era.0) / CELL).floor() as usize).clamp(2, 4).min(parts.len());
+            let lines = parts.len().div_ceil(per);
+            let (bw, bh) = (per as f32 * CELL + 8.0, lines as f32 * 26.0 + 8.0);
+            let cx = ((era.0 + era.1) / 2.0).clamp(left + bw / 2.0, right - bw / 2.0);
+            let panel = Rect::from_center_size(pos2(cx, bottom - 100.0), vec2(bw, bh));
+            painter.rect(panel, 4.0, p.paper.gamma_multiply(0.85), Stroke::new(1.0, p.gold.gamma_multiply(0.6)), egui::StrokeKind::Inside);
+            for (k, (stat, n)) in parts.iter().enumerate() {
+                let at = panel.left_top() + vec2(4.0 + (k % per) as f32 * CELL, 4.0 + (k / per) as f32 * 26.0);
+                crate::jtext::draw(&painter, at + vec2(28.0, 13.0), Align2::RIGHT_CENTER, &format!("+{n}"), &f, p.ink);
+                if let Some(t) = lg_app::levelling::pot_item(data, *stat, false).and_then(|id| icons.object(ui.ctx(), data, id, 24)) {
+                    painter.image(t.id(), Rect::from_min_size(at + vec2(31.0, 1.0), vec2(24.0, 24.0)), full, Color32::WHITE);
+                }
+            }
         }
     }
     // which character gained each exaltation: the one that played the dungeon it came in
@@ -515,7 +551,6 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             last_x = pt.x;
         }
         if ui.rect_contains_pointer(ir) {
-            hover_x = Some(pt.x);
             pointed = Some((s.stat, s.t));
         }
     }
@@ -525,20 +560,6 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     // and their eras' stretches, the Gantt chart's tracks golden there
     let lit_eras: Vec<(f32, f32)> = eras.iter().filter(|e| lit.contains(&e.2)).map(|e| (e.0, e.1)).collect();
     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(("exalt-lit-eras", class)), lit_eras));
-    if let Some(x) = hover_x {
-        // from the Gantt chart's top (drawn above, this frame) to this chart's bottom, its dashes running down
-        let from = ui.ctx().data(|d| d.get_temp::<f32>(gantt_top_id(class))).unwrap_or(top);
-        let phase = (ui.input(|i| i.time) * 24.0) as f32 % 10.0;
-        let mut y = from - 10.0 + phase;
-        while y < bottom {
-            let (a, b) = (y.max(from), (y + 6.0).min(bottom));
-            if b > a {
-                painter.line_segment([pos2(x, a), pos2(x, b)], Stroke::new(1.5, p.gold.gamma_multiply(0.9)));
-            }
-            y += 10.0;
-        }
-        ui.ctx().request_repaint();
-    }
     let end = pos2(right, y_of(n));
     painter.circle(end, 6.0, p.gold, Stroke::new(1.5, p.header));
     let label = if now_total >= 40 { "40 of 40: fully exalted".to_string() } else { format!("{now_total} of 40 exalts") };
@@ -566,7 +587,6 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     let painter = ui.painter().clone();
     let (left, right) = edges(r);
     let top = r.top() + 30.0;
-    ui.ctx().data_mut(|d| d.insert_temp(gantt_top_id(class), top));
     crate::jtext::draw(&painter, pos2(r.left(), r.top() + 8.0), Align2::LEFT_CENTER, "Every exaltation, stat by stat", &text(19.0), p.ink);
     let max = THRESHOLDS[4];
     let mut hovered: Vec<(Rect, i32, String, f32, i64, (usize, usize), bool)> = Vec::new();
