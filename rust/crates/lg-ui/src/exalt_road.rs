@@ -417,9 +417,13 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             .and_then(|(c, _, _)| last_of.get(&c.char_id))
             .map(|last| x_at(*last).clamp(left + 12.0, right - 12.0))
     };
-    // the fill in each era its character's shade (a little lighter or darker gold), lit while the character is pointed
-    // at; where no character is known the plain fill
+    // the fill: each era its character's shade (a little lighter or darker gold), lit while the character is pointed
+    // at; outside the eras (and, one lit, in the others') the plain fill
+    let plain = p.gold.gamma_multiply(0.12);
     let shade = |id: i32| {
+        if !lit.is_empty() && !lit.contains(&id) {
+            return plain;
+        }
         let k = shade_of.iter().position(|x| *x == id).unwrap_or(0);
         let base = match k % 4 {
             0 => p.gold,
@@ -427,42 +431,62 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             2 => p.gold.lerp_to_gamma(Color32::BLACK, 0.3),
             _ => p.gold.lerp_to_gamma(Color32::from_rgb(0xE0, 0x80, 0x30), 0.4),
         };
-        if lit.contains(&id) { base.gamma_multiply(0.42) } else { base.gamma_multiply(if lit.is_empty() { 0.16 } else { 0.08 }) }
+        base.gamma_multiply(if lit.is_empty() { 0.26 } else { 0.5 })
     };
-    // the plain fill under the line, then each era's shade over it, fading in and out at the era's edges
-    let soft = |x0: f32, x1: f32, ytop: f32, e: (f32, f32), colour: Color32| {
-        let fade = 12.0f32.min((e.1 - e.0) / 2.0).max(0.5);
-        let alpha = |x: f32| ((x - e.0) / fade).min((e.1 - x) / fade).clamp(0.0, 1.0);
-        let mut xs = vec![x0, x1];
-        for k in [e.0 + fade, e.1 - fade] {
-            if k > x0 && k < x1 {
-                xs.push(k);
-            }
+    // the stretches along the axis, each its colour (the gaps between eras plain), and from one to the next a soft
+    // blend of the two colours
+    let mut parts: Vec<(f32, f32, Color32)> = Vec::new();
+    let mut at = left;
+    for e in &eras {
+        if e.0 > at + 0.1 {
+            parts.push((at, e.0, plain));
         }
-        xs.sort_by(f32::total_cmp);
-        let mut mesh = egui::Mesh::default();
-        for w in xs.windows(2) {
-            let (ca, cb) = (colour.gamma_multiply(alpha(w[0])), colour.gamma_multiply(alpha(w[1])));
-            let i = mesh.vertices.len() as u32;
-            mesh.colored_vertex(pos2(w[0], ytop), ca);
-            mesh.colored_vertex(pos2(w[1], ytop), cb);
-            mesh.colored_vertex(pos2(w[1], bottom), cb);
-            mesh.colored_vertex(pos2(w[0], bottom), ca);
-            mesh.add_triangle(i, i + 1, i + 2);
-            mesh.add_triangle(i, i + 2, i + 3);
+        parts.push((e.0.max(at), e.1, shade(e.2)));
+        at = e.1;
+    }
+    if at < right - 0.1 {
+        parts.push((at, right, plain));
+    }
+    let mut keys: Vec<(f32, Color32)> = vec![(left, parts.first().map_or(plain, |q| q.2))];
+    for w in parts.windows(2) {
+        let fade = 12.0f32.min((w[0].1 - w[0].0) / 2.0).min((w[1].1 - w[1].0) / 2.0).max(0.0);
+        keys.push((w[0].1 - fade, w[0].2));
+        keys.push((w[0].1 + fade, w[1].2));
+    }
+    keys.push((right, parts.last().map_or(plain, |q| q.2)));
+    let colour_at = |x: f32| {
+        let k = keys.partition_point(|q| q.0 <= x);
+        if k == 0 {
+            return keys[0].1;
         }
-        painter.add(mesh);
+        if k >= keys.len() {
+            return keys[keys.len() - 1].1;
+        }
+        let (a, b) = (keys[k - 1], keys[k]);
+        let t = if b.0 - a.0 > 0.01 { (x - a.0) / (b.0 - a.0) } else { 1.0 };
+        let mix = |u: u8, v: u8| (u as f32 + (v as f32 - u as f32) * t).round() as u8;
+        Color32::from_rgba_premultiplied(mix(a.1.r(), b.1.r()), mix(a.1.g(), b.1.g()), mix(a.1.b(), b.1.b()), mix(a.1.a(), b.1.a()))
     };
     for wnd in pts.windows(2) {
         let (a, b) = (wnd[0], wnd[1]);
         if b.x - a.x <= 0.1 {
             continue;
         }
-        painter.rect_filled(Rect::from_min_max(pos2(a.x, a.y), pos2(b.x, bottom)), 0.0, p.gold.gamma_multiply(0.12));
-        // one lit: only its eras shaded, all the others one plain fill
-        for e in eras.iter().filter(|e| e.1 > a.x && e.0 < b.x && (lit.is_empty() || lit.contains(&e.2))) {
-            soft(e.0.max(a.x), e.1.min(b.x), a.y, (e.0, e.1), shade(e.2));
+        let mut xs: Vec<f32> = vec![a.x, b.x];
+        xs.extend(keys.iter().map(|q| q.0).filter(|x| *x > a.x && *x < b.x));
+        xs.sort_by(f32::total_cmp);
+        let mut mesh = egui::Mesh::default();
+        for w in xs.windows(2) {
+            let (ca, cb) = (colour_at(w[0]), colour_at(w[1]));
+            let i = mesh.vertices.len() as u32;
+            mesh.colored_vertex(pos2(w[0], a.y), ca);
+            mesh.colored_vertex(pos2(w[1], a.y), cb);
+            mesh.colored_vertex(pos2(w[1], bottom), cb);
+            mesh.colored_vertex(pos2(w[0], bottom), ca);
+            mesh.add_triangle(i, i + 1, i + 2);
+            mesh.add_triangle(i, i + 2, i + 3);
         }
+        painter.add(mesh);
     }
     // a dead character pointed at: a gravestone where it was last seen
     for id in &lit {
@@ -613,8 +637,28 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
         painter.rect_filled(track, 3.0, p.header.gamma_multiply(0.6));
         // the lit character's eras: the track golden there
         for &(x0, x1) in &lit_eras {
-            let band = Rect::from_min_max(pos2(x0.max(track.left()), track.top()), pos2(x1.min(track.right()), track.bottom()));
-            painter.rect_filled(band, 0.0, p.gold.gamma_multiply(0.35));
+            // fading in and out at the era's edges, as in the chart below
+            let fade = 12.0f32.min((x1 - x0) / 2.0).max(0.5);
+            let (a, b) = (x0.max(track.left()), x1.min(track.right()));
+            let (y0, y1) = (track.top(), track.bottom());
+            let colour = p.gold.gamma_multiply(0.35);
+            let xs = [a, (x0 + fade).clamp(a, b), (x1 - fade).clamp(a, b), b];
+            let alpha = |x: f32| ((x - x0) / fade).min((x1 - x) / fade).clamp(0.0, 1.0);
+            let mut mesh = egui::Mesh::default();
+            for w in xs.windows(2) {
+                if w[1] - w[0] <= 0.0 {
+                    continue;
+                }
+                let (ca, cb) = (colour.gamma_multiply(alpha(w[0])), colour.gamma_multiply(alpha(w[1])));
+                let i = mesh.vertices.len() as u32;
+                mesh.colored_vertex(pos2(w[0], y0), ca);
+                mesh.colored_vertex(pos2(w[1], y0), cb);
+                mesh.colored_vertex(pos2(w[1], y1), cb);
+                mesh.colored_vertex(pos2(w[0], y1), ca);
+                mesh.add_triangle(i, i + 1, i + 2);
+                mesh.add_triangle(i, i + 2, i + 3);
+            }
+            painter.add(mesh);
         }
         // the stat: its pot and name
         if let Some(t) = lg_app::levelling::pot_item(data, stat, false).and_then(|id| icons.object(ui.ctx(), data, id, 22)) {
