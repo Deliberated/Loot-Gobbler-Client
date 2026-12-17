@@ -780,6 +780,7 @@ fn table(ui: &Ui, p: &Palette, data: &lg_gamedata::GameData, b: &Boss, range: bo
     let max_share =
         if range { b.players.iter().map(|x| share(b, x)).fold(0.0, f64::max) } else { b.players.first().map_or(1.0, |x| share(b, x)) };
     let max_share = if max_share <= 0.0 { 1.0 } else { max_share };
+    let focus = crate::focus::focused_mate(who.props).map(|m| m.to_lowercase());
     let mut y = hr.bottom();
     for (row, pl) in b.players.iter().enumerate() {
         let mut bg = if row % 2 == 1 { p.header } else { p.paper };
@@ -787,7 +788,20 @@ fn table(ui: &Ui, p: &Palette, data: &lg_gamedata::GameData, b: &Boss, range: bo
             bg = mix(Color32::from_rgb(0xE8, 0xC5, 0x52), bg, 0.22);
         }
         let rr = Rect::from_min_size(pos2(at.x, y), vec2(w, ROW_H));
+        // the player in focus (a cheater looked into): their row tinted and framed in gold, scrolled to once
+        let focused = !pl.me && focus.as_deref() == Some(pl.name.to_lowercase().as_str());
+        if focused {
+            bg = mix(fixed::GOLD, bg, 0.28);
+        }
         painter.rect_filled(rr, 0.0, bg);
+        if focused {
+            painter.rect_stroke(rr, 0.0, Stroke::new(2.0, fixed::GOLD), StrokeKind::Inside);
+            let seen = egui::Id::unique(("focus-row-seen", b.object_type, b.fight_ms, &pl.name));
+            if !ui.data(|d| d.get_temp::<bool>(seen).unwrap_or(false)) {
+                ui.data_mut(|d| d.insert_temp(seen, true));
+                ui.scroll_to_rect(rr, Some(egui::Align::Center));
+            }
+        }
         let class = data.classes.iter().find(|k| k.id == pl.class_type).map_or("?", |k| k.name.as_str());
         let mut cells: Vec<String> =
             vec![(row + 1).to_string(), pl.name.clone(), class.to_string(), num(dps(b, pl).round() as i64), num(i64::from(pl.damage))];
