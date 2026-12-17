@@ -34,7 +34,7 @@ fn total(app: &App, class: i32) -> i32 {
 
 pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::Properties, icons: &mut crate::icons::Icons) {
     let data = app.world.data();
-    // the classes with exaltations or a character played, the one played last first
+    // the classes with exaltations or a character played
     let mut classes: Vec<(i32, i64)> = Vec::new();
     for c in app.characters.all().filter(|c| c.level > 0) {
         match classes.iter_mut().find(|(k, _)| *k == c.class_type) {
@@ -50,7 +50,9 @@ pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::
     classes.retain(|(k, _)| {
         total(app, *k) > 0 || app.characters.all().any(|c| c.class_type == *k && app.levelling.of(c.char_id).next().is_some())
     });
-    classes.sort_by_key(|(k, last)| (std::cmp::Reverse(*last), std::cmp::Reverse(total(app, *k))));
+    // the class in focus first, then the most exaltations first (the one played last first among equals)
+    let in_focus = crate::focus::focused_char_any(app, props).map(|c| c.class_type);
+    classes.sort_by_key(|(k, last)| (Some(*k) != in_focus, std::cmp::Reverse(total(app, *k)), std::cmp::Reverse(*last)));
     if classes.is_empty() {
         widgets::muted(ui, "No exaltations yet: play an 8/8 character to see its class here.");
         return;
@@ -540,8 +542,16 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             let per = (((era.1 - era.0) / CELL).floor() as usize).clamp(2, 4).min(parts.len());
             let lines = parts.len().div_ceil(per);
             let (bw, bh) = (per as f32 * CELL + 8.0, lines as f32 * 26.0 + 8.0);
-            let cx = ((era.0 + era.1) / 2.0).clamp(left + bw / 2.0, right - bw / 2.0);
-            let panel = Rect::from_center_size(pos2(cx, bottom - 100.0), vec2(bw, bh));
+            // over its character: a dead one's gravestone, else its face (else the era's middle)
+            let face = faces.iter().find(|(c, _)| c.char_id == era.2).map(|(_, r)| *r);
+            let (x, above) = match (death_x(era.2), face) {
+                (Some(gx), _) => (gx, bottom - 40.0 - 26.0 - 8.0),
+                (None, Some(fr)) => (fr.center().x, fr.top() - 8.0),
+                (None, None) => ((era.0 + era.1) / 2.0, bottom - 60.0),
+            };
+            // centred on it, reaching past the chart's ends where need be
+            let cx = x.clamp(r.left() + bw / 2.0, r.right() - bw / 2.0);
+            let panel = Rect::from_min_size(pos2(cx - bw / 2.0, (above - bh).max(top)), vec2(bw, bh));
             painter.rect(panel, 4.0, p.paper.gamma_multiply(0.85), Stroke::new(1.0, p.gold.gamma_multiply(0.6)), egui::StrokeKind::Inside);
             for (k, (stat, n)) in parts.iter().enumerate() {
                 let at = panel.left_top() + vec2(4.0 + (k % per) as f32 * CELL, 4.0 + (k / per) as f32 * 26.0);
