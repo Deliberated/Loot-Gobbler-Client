@@ -1469,14 +1469,15 @@ fn recent_runs(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, runs: &[&
         let cy = row_r.center().y;
         // the dungeon's portal, then its name
         let icon_id = if r.guild_hall { 480 } else { data.dungeons.portal_by_name.get(&r.dungeon).copied().unwrap_or(-1) };
-        if let Some(t) = icons.object(ui.ctx(), data, icon_id, 34) {
-            painter.image(
-                t.id(),
-                egui::Rect::from_min_size(pos2(left, cy - 17.0), vec2(34.0, 34.0)),
-                egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
-        }
+        // cut to its pixels and grown as the others (a small sprite too)
+        icons.draw_portal(
+            ui.ctx(),
+            &painter,
+            data,
+            icon_id,
+            egui::Rect::from_min_size(pos2(left, cy - 17.0), vec2(34.0, 34.0)),
+            Color32::WHITE,
+        );
         crate::jtext::draw(&painter, pos2(left + 42.0, cy), egui::Align2::LEFT_CENTER, &r.dungeon, &f, p.ink);
         for (i, c) in cells[k].iter().enumerate() {
             crate::jtext::draw(&painter, pos2(left + xs[i + 1], cy), egui::Align2::LEFT_CENTER, &c.text, &f, c.color);

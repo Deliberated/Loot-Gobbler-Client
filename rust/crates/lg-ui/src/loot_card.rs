@@ -511,7 +511,13 @@ pub fn png(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card) -> Vec<
     let portal = crate::fame_bonuses::portal_id(data, &card.place);
     let (who, look) = (card.who.as_str(), card.look);
     let bag_im = |icons: &mut Icons, size: u32| icons.object_image(data, card.bag).map(|im| outlined(&im, size));
-    let portal_im = |icons: &mut Icons, size: u32| portal.and_then(|p| icons.native(data, p)).map(|im| outlined(&im, size));
+    // cut to its pixels and grown as the others (a small sprite too)
+    let portal_im = |icons: &mut Icons, size: u32| {
+        portal.and_then(|p| {
+            let k = icons.portal_boost(data, p);
+            icons.fitted_image(data, p, 64, (size as f32 * k).round() as u32)
+        })
+    };
     let skin = |icons: &mut Icons, size: u32| icons.skin_picture(data, look.0, look.1, look.2, size);
     // the bag big at the left, its colour's name and "from [the dungeon's portal]" beside it
     if let Some(o) = bag_im(icons, 104) {
@@ -527,8 +533,9 @@ pub fn png(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card) -> Vec<
     if let Some(o) = portal_im(icons, 60) {
         st(&mut cv, &body, 28.0, tx, 114.0, "from", muted);
         let ox = (tx + width(&body, 28.0, "from") + 18.0) as i32;
-        cv.shadow(&o, ox, 86, 2.0, dark);
-        cv.image(&o, ox, 86);
+        let (ox, oy) = (ox - (o.w as i32 - 60) / 2, 86 - (o.h as i32 - 60) / 2);
+        cv.shadow(&o, ox, oy, 2.0, dark);
+        cv.image(&o, ox, oy);
     }
     // the character that got it at the right, its name under it (its name a little left of the middle: the
     // weapon in its hand widens it to the right)

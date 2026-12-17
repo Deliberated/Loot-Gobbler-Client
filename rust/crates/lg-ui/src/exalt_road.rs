@@ -90,12 +90,11 @@ pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::
     graph(ui, p, app, icons, on);
 }
 
-/// An exaltation gained: when, which stat (into [`STATS`]), its level (1 to 5), by which character, where.
+/// An exaltation gained: when, which stat (into [`STATS`]), its level (1 to 5), where.
 struct Step {
     t: i64,
     stat: usize,
     level: i32,
-    char_id: Option<i32>,
     place: String,
 }
 
@@ -122,20 +121,20 @@ fn visits(ui: &Ui, app: &App, class: i32) -> std::sync::Arc<Vec<(usize, i64, i64
 /// A class's exaltations recorded, oldest first.
 fn steps(app: &App, class: i32, visits: &[(usize, i64, i64, Option<i32>)]) -> Vec<Step> {
     let mut out: Vec<Step> = Vec::new();
-    for &(i, _, end, owner) in visits {
+    for &(i, _, end, _) in visits {
         let v = &app.dungeon_visits.visits[i];
         for e in v.exalts.iter().filter(|e| e.class_type == class) {
             let Some(&stat) = usize::try_from(e.stat).ok().and_then(|s| GAME_ORDER.get(s)) else { continue };
             let (from, to) = (lg_app::exalt_store::level(e.before), lg_app::exalt_store::level(e.after));
             for level in from + 1..=to {
-                out.push(Step { t: end, stat, level, char_id: owner, place: v.dungeon.clone() });
+                out.push(Step { t: end, stat, level, place: v.dungeon.clone() });
             }
         }
     }
     for c in app.characters.all().filter(|c| c.class_type == class) {
         for m in app.levelling.of(c.char_id) {
             if let Kind::Exalt(stat, level) = m.kind {
-                out.push(Step { t: m.at, stat, level, char_id: Some(c.char_id), place: m.from.clone() });
+                out.push(Step { t: m.at, stat, level, place: m.from.clone() });
             }
         }
     }
@@ -206,6 +205,11 @@ fn gantt_top_id(class: i32) -> egui::Id {
     egui::Id::unique(("exalt-gantt-top", class))
 }
 
+/// The exaltation pointed at in the line chart (its stat, its dungeon): that dungeon blinks in the Gantt chart.
+fn pointed_id(class: i32) -> egui::Id {
+    egui::Id::unique(("exalt-pointed", class))
+}
+
 /// Both charts' left and right edge.
 fn edges(r: Rect) -> (f32, f32) {
     (r.left() + 150.0, r.right() - 330.0)
@@ -222,10 +226,10 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     let now_total = total(app, class);
     let start = (now_total - steps.len() as i32).max(0);
     let w = ui.available_width();
-    let (r, _) = ui.allocate_exact_size(vec2(w, 310.0), Sense::hover());
+    let (r, _) = ui.allocate_exact_size(vec2(w, 322.0), Sense::hover());
     let painter = ui.painter().clone();
     let (left, right) = edges(r);
-    let (top, bottom) = (r.top() + 40.0, r.bottom() - 50.0);
+    let (top, bottom) = (r.top() + 52.0, r.bottom() - 50.0);
     // what the pointer is on (a character, an exaltation): a dashed line down through both charts
     let mut hover_x: Option<f32> = None;
     // the same across as the chart above: the exaltations as they came
@@ -307,16 +311,13 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
         }
     }
     painter.add(egui::Shape::line(pts, Stroke::new(2.5, p.gold)));
-    // each step its stat's pot, where there is room; all in its tooltip
+    // each step its stat's pot, where there is room; pointed at, its dungeon blinks in the chart above
     let mut last_x = f32::NEG_INFINITY;
-    for (k, (pt, s)) in tops.iter().enumerate() {
-        let who = s.char_id.and_then(|id| app.characters.get(id)).map(|c| format!(", {} at {} fame", c.class_name, thousands(c.fame)));
-        let place = if s.place.trim().is_empty() { String::new() } else { format!("\nin {}", s.place) };
-        let tip =
-            format!("{} exaltation {} of 5{place}{}\n{}", STATS[s.stat], s.level, who.unwrap_or_default(), app.zone.local_date_time(s.t));
-        let ir = Rect::from_center_size(*pt + vec2(0.0, -16.0), vec2(24.0, 24.0));
-        if pt.x - last_x >= 22.0 {
-            if let Some(t) = lg_app::levelling::pot_item(data, s.stat, false).and_then(|id| icons.object(ui.ctx(), data, id, 24)) {
+    let mut pointed: Option<(usize, String)> = None;
+    for (pt, s) in &tops {
+        let ir = Rect::from_center_size(*pt + vec2(0.0, -20.0), vec2(32.0, 32.0));
+        if pt.x - last_x >= 30.0 {
+            if let Some(t) = lg_app::levelling::pot_item(data, s.stat, false).and_then(|id| icons.object(ui.ctx(), data, id, 32)) {
                 painter.image(t.id(), ir, full, Color32::WHITE);
             }
             // its level of 5 above it: as the stats' names, green once at 5
@@ -326,16 +327,17 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
                 pos2(ir.center().x, ir.top() - 2.0),
                 Align2::CENTER_BOTTOM,
                 &format!("{}/5", s.level),
-                &text(12.0),
+                &text(15.0),
                 colour,
             );
             last_x = pt.x;
         }
         if ui.rect_contains_pointer(ir) {
             hover_x = Some(pt.x);
+            pointed = Some((s.stat, s.place.clone()));
         }
-        widgets::quick_tip(ui, ir, ("exalt-pot", k), &tip);
     }
+    ui.ctx().data_mut(|d| d.insert_temp(pointed_id(class), pointed));
     if let Some(x) = hover_x {
         // from the Gantt chart's top (drawn above, this frame) to this chart's bottom, its dashes running down
         let from = ui.ctx().data(|d| d.get_temp::<f32>(gantt_top_id(class))).unwrap_or(top);
@@ -380,7 +382,9 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     ui.ctx().data_mut(|d| d.insert_temp(gantt_top_id(class), top));
     crate::jtext::draw(&painter, pos2(r.left(), r.top() + 8.0), Align2::LEFT_CENTER, "Every exaltation, stat by stat", &text(19.0), p.ink);
     let max = THRESHOLDS[4];
-    let mut hovered: Option<(Rect, i32, String)> = None;
+    let mut hovered: Vec<(Rect, i32, String, f32)> = Vec::new();
+    // the exaltation pointed at in the line chart below (last frame)
+    let pointed: Option<(usize, String)> = ui.ctx().data(|d| d.get_temp(pointed_id(class))).flatten();
     // across: every exaltation gained, one after another as they came (all stats): the axis grows with each one
     let axis = Axis::of(&gains);
     let span = axis.span();
@@ -409,8 +413,11 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             if bar.width() > 26.0 {
                 crate::jtext::draw(&painter, bar.center(), Align2::CENTER_CENTER, &format!("+{gain}"), &text(14.0), Color32::WHITE);
             }
-            if ui.rect_contains_pointer(bar.expand2(vec2(1.0, 2.0))) {
-                hovered = Some((bar, gain, place.clone()));
+            // pointed at: its label rises in (and fades out once left)
+            let on = ui.rect_contains_pointer(bar.expand2(vec2(1.0, 2.0)));
+            let t = ui.ctx().animate_bool_with_time(egui::Id::unique(("exalt-gain-hover", class, row, k)), on, 0.16);
+            if t > 0.0 {
+                hovered.push((bar, gain, place.clone(), t));
             }
         }
         // gold once full, else as the stat's name
@@ -430,36 +437,58 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             }
         }
         from.sort_by_key(|f| std::cmp::Reverse(f.1));
-        let mut x = right + 96.0;
+        let mut x = right + 76.0;
         for (place, n) in from {
             if x + 22.0 > r.right() {
                 break;
             }
-            let Some(t) = crate::fame_bonuses::portal_id(data, place).and_then(|id| icons.object(ui.ctx(), data, id, 22)) else { continue };
+            let Some(pid) = crate::fame_bonuses::portal_id(data, place) else { continue };
             let ir = Rect::from_center_size(pos2(x + 11.0, track.center().y), vec2(22.0, 22.0));
-            painter.image(t.id(), ir, full, Color32::WHITE);
+            // (cut to its pixels and grown as the others, a small sprite too)
+            // the dungeon of the exaltation pointed at in the line chart: blinking softly
+            if pointed.as_ref().is_some_and(|(st, pl)| *st == stat && pl == place) {
+                let wave = (ui.input(|i| i.time) * 5.0).sin() as f32 * 0.5 + 0.5;
+                painter.rect_filled(ir.expand(3.0), 4.0, p.gold.gamma_multiply(0.15 + 0.3 * wave));
+                icons.draw_portal(ui.ctx(), &painter, data, pid, ir, Color32::WHITE.gamma_multiply(0.55 + 0.45 * wave));
+                ui.ctx().request_repaint();
+            } else {
+                icons.draw_portal(ui.ctx(), &painter, data, pid, ir, Color32::WHITE);
+            }
             widgets::quick_tip(ui, ir, ("exalt-from", class, row, place), &format!("{place}: +{n}"));
             x += 25.0;
         }
     }
-    // the bar pointed at: "+x in" and its dungeon's portal above it
-    if let Some((bar, gain, place)) = hovered {
-        let f = text(15.0);
+    // the bar pointed at: "+x in" and its dungeon's portal above it, rising in
+    for (bar, gain, place, t) in hovered {
+        let k = 0.8 + 0.2 * t;
+        let f = text(19.0 * k);
         let words = if place.trim().is_empty() { format!("+{gain}") } else { format!("+{gain} in") };
         let tw = painter.layout_no_wrap(words.clone(), f.clone(), p.ink).size().x;
-        let portal = crate::fame_bonuses::portal_id(data, &place).and_then(|id| icons.object(ui.ctx(), data, id, 24));
-        let w = 12.0 + tw + if portal.is_some() { 30.0 } else { 0.0 };
+        let icon = 32.0 * k;
+        let portal = crate::fame_bonuses::portal_id(data, &place);
+        let w = 16.0 * k + tw + if portal.is_some() { icon + 6.0 * k } else { 0.0 };
+        let h = 40.0 * k;
         let cx = bar.center().x.clamp(left + w / 2.0, right - w / 2.0);
-        let boxr = Rect::from_center_size(pos2(cx, bar.top() - 18.0), vec2(w, 28.0));
-        painter.rect_filled(boxr, 4.0, p.paper);
-        painter.rect_stroke(boxr, 4.0, Stroke::new(1.0, p.gold.gamma_multiply(0.7)), egui::StrokeKind::Inside);
-        crate::jtext::draw(&painter, pos2(boxr.left() + 6.0, boxr.center().y), Align2::LEFT_CENTER, &words, &f, p.ink);
-        if let Some(t) = portal {
-            painter.image(
-                t.id(),
-                Rect::from_center_size(pos2(boxr.left() + 6.0 + tw + 16.0, boxr.center().y), vec2(24.0, 24.0)),
-                full,
-                Color32::WHITE,
+        let boxr = Rect::from_center_size(pos2(cx, bar.top() - 4.0 - h / 2.0 - 8.0 * (1.0 - t)), vec2(w, h));
+        painter.rect_filled(boxr, 5.0, p.paper.gamma_multiply(t));
+        painter.rect_stroke(boxr, 5.0, Stroke::new(1.5, p.gold.gamma_multiply(0.8 * t)), egui::StrokeKind::Inside);
+        crate::jtext::draw(
+            &painter,
+            pos2(boxr.left() + 8.0 * k, boxr.center().y),
+            Align2::LEFT_CENTER,
+            &words,
+            &f,
+            p.ink.gamma_multiply(t),
+        );
+        if let Some(pid) = portal {
+            let at = pos2(boxr.left() + 8.0 * k + tw + 3.0 * k + icon / 2.0, boxr.center().y);
+            icons.draw_portal(
+                ui.ctx(),
+                &painter,
+                data,
+                pid,
+                Rect::from_center_size(at, vec2(icon, icon)),
+                Color32::WHITE.gamma_multiply(t),
             );
         }
     }
