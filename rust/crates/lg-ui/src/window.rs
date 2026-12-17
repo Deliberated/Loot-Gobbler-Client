@@ -516,6 +516,8 @@ impl Window {
                 // a dungeon visit under Battles > Dungeons
                 self.battles.page = 0;
                 self.battles.selected = p[6..].parse().unwrap_or(0);
+                // the list scrolled to it
+                self.battles.reveal = true;
             }
             // from the Overview's cheaters: the runs with a cheater or a potential one tagged
             ("Battles", "cheaters" | "potential") => {

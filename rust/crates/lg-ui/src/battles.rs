@@ -327,6 +327,13 @@ Pick several to see the dungeons with any of them"
                 .collect();
             visits.retain(|v| with.contains(&v.run_start));
         }
+        // a visit opened from elsewhere further down than the list goes: the list loads that far
+        if self.reveal
+            && let Some(i) = visits.iter().position(|v| v.start == self.selected)
+            && i >= FIRST_SHOWN + self.more_shown
+        {
+            self.more_shown = (i + 1 - FIRST_SHOWN).div_ceil(MORE_SHOWN) * MORE_SHOWN;
+        }
         let limit = FIRST_SHOWN + self.more_shown;
         let more_left = visits.len() > limit;
         visits.truncate(limit);
@@ -359,9 +366,11 @@ Pick several to see the dungeons with any of them"
                 sums
             }
         };
+        // (one opened from elsewhere is shown even where the list's filters leave it out, an older season's)
         let shown = now
             .filter(|n| n.start == self.selected)
             .or_else(|| visits.iter().copied().find(|v| v.start == self.selected))
+            .or_else(|| app.dungeon_visits.visits.iter().find(|v| v.start == self.selected && self.selected > 0))
             .or(now)
             .or_else(|| visits.first().copied())
             .map(|v| v.start);
@@ -528,7 +537,8 @@ Pick several to see the dungeons with any of them"
         let shown_visit = now
             .filter(|n| Some(n.start) == shown)
             .map(|n| (n, true))
-            .or_else(|| visits.iter().copied().find(|v| Some(v.start) == shown).map(|v| (v, false)));
+            .or_else(|| visits.iter().copied().find(|v| Some(v.start) == shown).map(|v| (v, false)))
+            .or_else(|| app.dungeon_visits.visits.iter().find(|v| Some(v.start) == shown).map(|v| (v, false)));
         if let Some((v, current)) = shown_visit {
             crate::guide::mark(ui, "battles.detail", side);
             if let Some((run, boss)) = detail(ui, c, v, current, side) {
