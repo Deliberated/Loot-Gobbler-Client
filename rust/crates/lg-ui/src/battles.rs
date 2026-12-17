@@ -535,7 +535,7 @@ Pick several to see the dungeons with any of them"
                         if let Some((at, start, scroll)) = pulse
                             && at == v.start
                         {
-                            // the tile itself blinks three times: lighter on a dark theme, darker on a light one
+                            // the tile itself blinks three times (lighter on a dark theme, darker on a light one), in a gold frame snug to it
                             let len = crate::inventory::pulse_length(crate::inventory::PULSE_S, true);
                             let e = ((time_s - start) / len).clamp(0.0, 1.0);
                             let wave = (std::f64::consts::PI * 3.0 * e).sin().powi(2) as f32;
@@ -548,6 +548,11 @@ Pick several to see the dungeons with any of them"
                                 Color32::from_black_alpha((60.0 * a) as u8)
                             };
                             painter.rect_filled(tr, 0.0, fill);
+                            // the gold frame on the tile's own edge, blinking with it
+                            for t in crate::inventory::pulse_ts(time_s - start, crate::inventory::PULSE_S, true) {
+                                let gold = Color32::from_rgb(0xF5, 0xC5, 0x42).gamma_multiply(1.0 - t);
+                                painter.rect_stroke(tr, 0.0, Stroke::new(4.0, gold), egui::StrokeKind::Inside);
+                            }
                             if scroll > 0 {
                                 ui.scroll_to_rect(tr, Some(egui::Align::Center));
                             }
