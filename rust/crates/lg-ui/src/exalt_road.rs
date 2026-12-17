@@ -349,18 +349,23 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     let top = r.top() + 30.0;
     crate::jtext::draw(&painter, pos2(r.left(), r.top() + 8.0), Align2::LEFT_CENTER, "Every exaltation, stat by stat", &text(17.0), p.ink);
     let max = THRESHOLDS[4];
-    // across: the time played with the class until it was fully exalted (all 8 stats at 75), else until now
-    let played = Played::of(app, class, &visits);
-    let maxed_at = |g: &Vec<(i64, i32, i32, String)>| g.iter().find(|x| x.2 >= max).map(|x| x.0);
-    let all_maxed = (0..8).all(|row| now.get(row).copied().unwrap_or_else(|| gains[row].last().map_or(0, |x| x.2)) >= max);
-    let span =
-        if all_maxed { gains.iter().filter_map(maxed_at).max().map_or(played.total(), |t| played.before(t)) } else { played.total() };
-    let span = span.max(1) as f32;
-    let x_at = |t: i64| left + (right - left) * (played.before(t) as f32 / span).clamp(0.0, 1.0);
+    // across: every exaltation gained, one after another as they came (all stats): the axis grows with each one
+    let mut order: Vec<(i64, usize, usize)> =
+        gains.iter().enumerate().flat_map(|(row, g)| g.iter().enumerate().map(move |(k, x)| (x.0, row, k))).collect();
+    order.sort();
+    let mut at: Vec<Vec<i32>> = gains.iter().map(|g| vec![0; g.len()]).collect();
+    let mut total = 0;
+    for &(_, row, k) in &order {
+        at[row][k] = total;
+        let x = &gains[row][k];
+        total += (x.2.min(max) - x.1.min(max)).max(0);
+    }
+    let span = total.max(1) as f32;
+    let x_at = |n: i32| left + (right - left) * (n as f32 / span);
     for (row, g) in gains.iter().enumerate() {
         let Some(&stat) = GAME_ORDER.get(row) else { continue };
         let y = top + row as f32 * row_h;
-        let track = Rect::from_min_max(pos2(left, y + 3.0), pos2(right, y + row_h - 3.0));
+        let track = Rect::from_min_max(pos2(left, y + 6.0), pos2(right, y + row_h - 6.0));
         painter.rect_filled(track, 3.0, p.header.gamma_multiply(0.6));
         // the stat: its pot and name
         if let Some(t) = lg_app::levelling::pot_item(data, stat, false).and_then(|id| icons.object(ui.ctx(), data, id, 22)) {
@@ -368,22 +373,19 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
         }
         crate::jtext::draw(&painter, pos2(r.left() + 28.0, track.center().y), Align2::LEFT_CENTER, STATS[stat], &small, p.ink_soft);
         let have = now.get(row).copied().unwrap_or_else(|| g.last().map_or(0, |x| x.2));
+        // a bar for each dungeon an exaltation came in, in the pot's colour, as wide as what it gave
         let colour = POT_COLOURS[stat];
-        // the bar grows with each exaltation: as high as the stat's progress (of 75), stepping up where one came,
-        // full once the stat is exalted fully
-        let h_of = |n: i32| track.height() * (n.clamp(0, max) as f32 / max as f32);
-        let mut x0 = left;
-        let mut level = g.first().map_or(have, |x| x.1);
         for (k, (t, before, after, place)) in g.iter().enumerate() {
-            let x1 = x_at(*t);
-            if level > 0 && x1 > x0 {
-                let step = Rect::from_min_max(pos2(x0, track.bottom() - h_of(level)), pos2(x1, track.bottom()));
-                painter.rect_filled(step, 0.0, colour.gamma_multiply(if level >= max { 1.0 } else { 0.75 }));
+            let gain = (after.min(&max) - before.min(&max)).max(0);
+            if gain == 0 {
+                continue;
             }
-            // the dungeon it came in: a bright mark the height of the new progress
-            let mark = Rect::from_min_max(pos2(x1 - 1.5, track.bottom() - h_of(*after)), pos2(x1 + 1.5, track.bottom()));
-            painter.rect_filled(mark, 0.0, colour);
-            let gain = after - before;
+            let (x0, x1) = (x_at(at[row][k]), x_at(at[row][k] + gain));
+            let bar = Rect::from_min_max(pos2(x0, track.top() + 2.0), pos2((x1 - 1.0).max(x0 + 2.0), track.bottom() - 2.0));
+            painter.rect_filled(bar, 2.0, colour);
+            if bar.width() > 22.0 {
+                crate::jtext::draw(&painter, bar.center(), Align2::CENTER_CENTER, &format!("+{gain}"), &text(12.0), Color32::WHITE);
+            }
             let tip = format!(
                 "+{gain} {} ({} -> {} of {max}){}\n{}",
                 STATS[stat],
@@ -392,28 +394,14 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
                 if place.trim().is_empty() { String::new() } else { format!("\nin {place}") },
                 app.zone.local_date_time(*t)
             );
-            widgets::quick_tip(
-                ui,
-                Rect::from_center_size(pos2(x1, track.center().y), vec2(8.0, track.height())),
-                ("exalt-gain", class, row, k),
-                &tip,
-            );
-            x0 = x1;
-            level = *after;
-        }
-        if level > 0 && right > x0 {
-            let step = Rect::from_min_max(pos2(x0, track.bottom() - h_of(level)), pos2(right, track.bottom()));
-            painter.rect_filled(step, 0.0, colour.gamma_multiply(if level >= max { 1.0 } else { 0.75 }));
+            widgets::quick_tip(ui, bar, ("exalt-gain", class, row, k), &tip);
         }
         let label = if have >= max { "5 of 5".to_string() } else { format!("{} of 5  ({have}/{max})", lg_app::exalt_store::level(have)) };
         crate::jtext::draw(&painter, pos2(right + 16.0, track.center().y), Align2::LEFT_CENTER, &label, &small, p.gold);
     }
-    let note = if all_maxed {
-        "Time played with the class until it was fully exalted, left to right: each bar grows with every exaltation, full at 75."
-    } else {
-        "Time played with the class until now, left to right: each bar grows with every exaltation, full at 75."
-    };
-    crate::jtext::draw(&painter, pos2(left, top + 8.0 * row_h + 14.0), Align2::LEFT_CENTER, note, &small, p.ink_muted);
+    let note =
+        format!("{total} exaltations seen, left to right as they came: a bar for each dungeon one came in, as wide as what it gave.");
+    crate::jtext::draw(&painter, pos2(left, top + 8.0 * row_h + 14.0), Align2::LEFT_CENTER, &note, &small, p.ink_muted);
 }
 
 /// The potions' colours, by [`STATS`]: Life, Mana, Attack, Defense, Speed, Dexterity, Vitality, Wisdom.
