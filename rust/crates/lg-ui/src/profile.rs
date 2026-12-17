@@ -1503,8 +1503,9 @@ fn recent_runs(ui: &mut Ui, p: &Palette, app: &App, icons: &mut Icons, runs: &[&
 fn top_dungeons(ui: &mut Ui, p: &Palette, app: &App) {
     heading(ui, p, "Top dungeons");
     ui.add_space(6.0);
-    let mut rows: Vec<(&str, i32)> =
-        app.world.dungeon_stats.data.iter().filter(|(_, i)| i.entered > 0).map(|(n, i)| (n.as_str(), i.entered)).collect();
+    // (all PCs' counts together)
+    let all = app.world.dungeon_stats.combined();
+    let mut rows: Vec<(&str, i32)> = all.iter().filter(|(_, i)| i.entered > 0).map(|(n, i)| (n.as_str(), i.entered)).collect();
     rows.sort_by_key(|r| std::cmp::Reverse(r.1));
     rows.truncate(RECENT);
     if rows.is_empty() {

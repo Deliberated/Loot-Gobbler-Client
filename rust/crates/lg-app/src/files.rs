@@ -160,6 +160,9 @@ impl App {
         if std::mem::take(&mut self.playbag.dirty) {
             write(crate::playbag::FILE, self.playbag.json())?;
         }
+        if std::mem::take(&mut self.dungeon_stats_others_dirty) {
+            write(crate::shared_logs::OTHERS_FILE, crate::shared_logs::others_json(&self.world.dungeon_stats.others))?;
+        }
         if std::mem::take(&mut self.dungeon_loot_dirty) {
             write(crate::discord::DUNGEON_LOOT_FILE, crate::discord::dungeon_loot_json(&self.dungeon_loot))?;
         }
@@ -318,7 +321,7 @@ pub(crate) fn note_keys<K: Clone + Ord + PartialEq>(order: &mut Vec<K>, present:
     }
 }
 
-fn exalt_change(c: &crate::exalt_store::Change) -> String {
+pub(crate) fn exalt_change(c: &crate::exalt_store::Change) -> String {
     Obj::new().int("t", c.t).int("classType", c.class_type).int("stat", c.stat).int("before", c.before).int("after", c.after).end()
 }
 
@@ -517,7 +520,7 @@ fn tinkerer(t: &crate::tinkerer::Tinkerer) -> String {
     }))
 }
 
-fn dungeon_stats(d: &lg_world::loot::DungeonStats) -> String {
+pub(crate) fn dungeon_stats(d: &lg_world::loot::DungeonStats) -> String {
     let info = |name: &str, i: &lg_world::loot::DungeonInfo| {
         let damaged = gson_out::map(i.damaged.iter().map(|(k, v)| (k.to_string(), Some(v.to_string()))));
         let loot = gson_out::map(i.loot.iter().map(|(k, l)| {

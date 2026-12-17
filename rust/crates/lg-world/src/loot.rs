@@ -63,14 +63,42 @@ pub struct DungeonStats {
     pub data: BTreeMap<String, DungeonInfo>,
     /// The dungeon being counted.
     pub info: Option<String>,
+    /// The other PCs' counts (by their id), from the server: shown summed with these, never counted into them.
+    pub others: BTreeMap<String, BTreeMap<String, DungeonInfo>>,
 }
 
 impl DungeonStats {
     /// Tomato's `dungeon.stats` as the Java app kept it (Java: `DungeonStatData.load`), read only; its `data` only.
     pub fn import(path: &std::path::Path) -> Option<DungeonStats> {
+        Self::parse(&std::fs::read_to_string(path).ok()?)
+    }
+
+    /// The counts of all PCs together: these and the others'.
+    pub fn combined(&self) -> BTreeMap<String, DungeonInfo> {
+        let mut out = self.data.clone();
+        for theirs in self.others.values() {
+            for (name, i) in theirs {
+                let o = out.entry(name.clone()).or_default();
+                o.entered += i.entered;
+                o.total_time_ms += i.total_time_ms;
+                for (k, n) in &i.damaged {
+                    *o.damaged.entry(*k).or_default() += n;
+                }
+                for (k, l) in &i.loot {
+                    let ol = o.loot.entry(*k).or_default();
+                    for (item, n) in l {
+                        *ol.entry(*item).or_default() += n;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// A `dungeon.stats` file's text; its `data` only.
+    pub fn parse(text: &str) -> Option<DungeonStats> {
         use crate::json::{self, Json};
-        let text = std::fs::read_to_string(path).ok()?;
-        let root = json::parse(&text).ok()?;
+        let root = json::parse(text).ok()?;
         let Json::Object(_) = root else { return None };
         let int = |v: &Json| v.as_int().ok();
         let int_map = |v: Option<&Json>| -> Option<BTreeMap<i32, i32>> {

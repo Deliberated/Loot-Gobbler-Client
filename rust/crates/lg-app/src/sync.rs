@@ -6,7 +6,7 @@ use crate::files;
 use lg_world::json::Json;
 
 /// The kinds in Java's order (`ServerSync.kinds`): the server document's name and the Server tab's label.
-pub const KINDS: [(&str, &str); 12] = [
+pub const KINDS: [(&str, &str); 19] = [
     ("collection", "Collection"),
     ("characters", "Characters"),
     ("exalts", "Exaltations"),
@@ -21,11 +21,22 @@ pub const KINDS: [(&str, &str); 12] = [
     ("resources", "Forge resources"),
     // what the app understands of the player (beta)
     ("playbag", "Playbag"),
+    // kept on one PC only before: each PC's dungeon counts, and the logs every PC adds to
+    ("dungeon_stats", "Dungeons entered"),
+    ("levelling", "Levelling log"),
+    ("exalt_changes", "Exaltation gains"),
+    ("saddlebag_log", "Saddlebag log"),
+    ("forge_log", "Forge log"),
+    ("drop_owners", "Drop owners"),
+    ("dungeon_loot", "Dungeon loot"),
 ];
 
 impl App {
     /// Java `exportSync`: the kind's data as the server keeps it (the file's shape, compact).
     pub fn sync_export(&mut self, kind: &str) -> String {
+        if let Some(s) = self.shared_export(kind) {
+            return s;
+        }
         match kind {
             "collection" => files::collection(&self.collection),
             "characters" => files::chars(&self.characters),
@@ -65,7 +76,7 @@ impl App {
             "upe" => self.upe.merge_sync(remote),
             "resources" => self.resources.merge_sync(remote),
             "playbag" => self.playbag.merge_sync(remote),
-            _ => false,
+            _ => self.shared_merge(kind, remote).unwrap_or(false),
         };
         Ok(changed)
     }
@@ -87,7 +98,7 @@ impl App {
                 usize::from(self.resources.seasonal.is_some()) + usize::from(self.resources.regular.is_some()) + self.resources.banks.len()
             }
             "playbag" => self.playbag.dungeons.len(),
-            _ => 0,
+            _ => self.shared_count(kind).unwrap_or(0),
         }
     }
 }
@@ -525,6 +536,13 @@ impl App {
             self.upe.dirty,
             self.resources.dirty,
             self.playbag.dirty,
+            self.world.dungeon_stats.dirty,
+            self.levelling.dirty,
+            self.exalts.dirty,
+            self.saddlebag_log.dirty,
+            self.collection.forges_dirty,
+            self.collection.owners_dirty,
+            self.dungeon_loot_dirty,
         ];
         KINDS.iter().zip(dirty).filter(|(_, d)| *d).map(|((k, _), _)| *k).collect()
     }

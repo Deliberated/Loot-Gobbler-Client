@@ -167,8 +167,12 @@ pub enum ShareOffer<'a> {
 
 /// The dungeons' loot kept, if any.
 pub fn dungeon_loot_load(dir: &std::path::Path) -> Vec<DungeonLoot> {
-    let Ok(text) = std::fs::read_to_string(dir.join(DUNGEON_LOOT_FILE)) else { return Vec::new() };
-    let Ok(Json::Array(a)) = json::parse(&text) else { return Vec::new() };
+    std::fs::read_to_string(dir.join(DUNGEON_LOOT_FILE)).map(|t| dungeon_loot_parse(&t)).unwrap_or_default()
+}
+
+/// The dungeons' loot in the file's text.
+pub fn dungeon_loot_parse(text: &str) -> Vec<DungeonLoot> {
+    let Ok(Json::Array(a)) = json::parse(text) else { return Vec::new() };
     let long = |v: Option<&Json>| v.and_then(|j| j.as_string().ok()).and_then(|s| s.parse::<i64>().ok());
     let int = |v: Option<&Json>| v.and_then(|j| j.as_int().ok());
     let text = |v: Option<&Json>| v.and_then(|j| j.as_string().ok()).unwrap_or_default();

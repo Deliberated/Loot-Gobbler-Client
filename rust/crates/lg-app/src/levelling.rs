@@ -365,6 +365,41 @@ impl Levelling {
         self.marks.iter().filter(move |m| m.char_id == char_id)
     }
 
+    /// Another PC's log (its file's lines): the marks it has that this one lacks are added, and each character's
+    /// time played is the longer one.
+    pub fn merge_lines(&mut self, lines: &[String]) -> bool {
+        let mut own: std::collections::HashSet<String> = self.marks.iter().map(Mark::line).collect();
+        let mut changed = false;
+        for l in lines {
+            let f: Vec<&str> = l.trim().split(',').collect();
+            if let [ch, "P", ms] = f[..] {
+                if let (Ok(ch), Ok(ms)) = (ch.parse::<i32>(), ms.parse::<i64>()) {
+                    let e = self.played.entry(ch).or_insert(0);
+                    if ms > *e {
+                        *e = ms;
+                        changed = true;
+                    }
+                }
+                continue;
+            }
+            let Some(m) = Mark::parse(l) else { continue };
+            if !own.insert(m.line()) {
+                continue;
+            }
+            if let Kind::Stat(s, _, to, _) = m.kind {
+                let b = self.best.entry((m.char_id, s)).or_insert(i32::MIN);
+                *b = (*b).max(to);
+            }
+            self.marks.push(m);
+            changed = true;
+        }
+        if changed {
+            self.marks.sort_by_key(|m| m.at);
+            self.dirty = true;
+        }
+        changed
+    }
+
     pub fn lines(&self, end: &str) -> String {
         let mut out: String = self.marks.iter().map(|m| format!("{}{end}", m.line())).collect();
         let mut chars: Vec<(&i32, &i64)> = self.played.iter().collect();

@@ -26,7 +26,9 @@ fn trim(v: f64) -> String {
 /// rest from the easiest.
 fn pool(app: &App) -> Vec<String> {
     let data = app.world.data();
-    let ran = |n: &str| app.world.dungeon_stats.data.get(n).map_or(0, |i| i.entered);
+    // (all PCs' counts together)
+    let counts = app.world.dungeon_stats.combined();
+    let ran = |n: &str| counts.get(n).map_or(0, |i| i.entered);
     let mut all: Vec<(&String, f64)> = data
         .difficulty
         .iter()

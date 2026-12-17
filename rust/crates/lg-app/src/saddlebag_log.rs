@@ -31,16 +31,50 @@ pub struct SaddlebagLog {
 impl SaddlebagLog {
     /// What was kept, if anything.
     pub fn load(dir: &std::path::Path) -> SaddlebagLog {
+        let text = std::fs::read_to_string(dir.join("saddlebag-log.json")).unwrap_or_default();
+        SaddlebagLog { dirty: false, entries: Self::parse(&text) }
+    }
+
+    /// The entries in the file's text.
+    fn parse(text: &str) -> Vec<Entry> {
         let mut log = SaddlebagLog::default();
-        let Ok(text) = std::fs::read_to_string(dir.join("saddlebag-log.json")) else { return log };
-        let Ok(Json::Array(a)) = json::parse(&text) else { return log };
+        let Ok(Json::Array(a)) = json::parse(text) else { return log.entries };
         let num = |v: Option<&Json>| v.and_then(|j| j.as_string().ok()).and_then(|s| s.parse::<i64>().ok());
         for e in &a {
             let (Some(at), Some(pet), Some(item)) = (num(e.get("at")), num(e.get("pet")), num(e.get("item"))) else { continue };
             let flag = |k: &str| e.get(k).and_then(|j| j.as_string().ok()).is_some_and(|s| s == "true");
             log.entries.push(Entry { at, pet: pet as i32, seasonal: flag("seasonal"), item: item as i32, put: flag("put") });
         }
-        log
+        log.entries
+    }
+
+    /// Another PC's log: what it saw that this one did not is added (one copy for each it has more of).
+    pub fn merge_sync(&mut self, remote: &Json) -> bool {
+        let theirs = Self::parse(&remote.write());
+        let mut changed = false;
+        let mut counted: Vec<(Entry, usize)> = Vec::new();
+        for t in theirs {
+            match counted.iter_mut().find(|(x, _)| *x == t) {
+                Some((_, n)) => *n += 1,
+                None => counted.push((t, 1)),
+            }
+        }
+        for (t, n) in counted {
+            let have = self.entries.iter().filter(|x| **x == t).count();
+            for _ in have..n {
+                self.entries.push(t.clone());
+                changed = true;
+            }
+        }
+        if changed {
+            self.entries.sort_by_key(|e| e.at);
+            if self.entries.len() > MAX {
+                let extra = self.entries.len() - MAX;
+                self.entries.drain(..extra);
+            }
+            self.dirty = true;
+        }
+        changed
     }
 
     /// The file's text.

@@ -52,6 +52,7 @@ pub mod saddlebag_log;
 pub mod same_run;
 pub mod save_procs;
 pub mod server;
+pub mod shared_logs;
 pub mod st_forge;
 pub mod suspects;
 pub mod sync;
@@ -148,6 +149,10 @@ pub struct App {
     pub dungeon_loot: Vec<discord::DungeonLoot>,
     /// `dungeon_loot` changed: written with the other files.
     pub dungeon_loot_dirty: bool,
+    /// This PC's id: the key of its own counts in the synced dungeon statistics ("" before the data folder is read).
+    pub device_id: String,
+    /// The other PCs' dungeon statistics changed: written with the other files.
+    pub dungeon_stats_others_dirty: bool,
     pub friends_asked: i64,
     pub missions: missions::Missions,
     pub zone: localtime::Zone,
@@ -306,6 +311,8 @@ impl App {
             share_bag: None,
             dungeon_loot: java_data.map(discord::dungeon_loot_load).unwrap_or_default(),
             dungeon_loot_dirty: false,
+            device_id: String::new(),
+            dungeon_stats_others_dirty: false,
             friends_asked: 0,
             missions: java_data.map(missions::Missions::import).unwrap_or_default(),
             zone: localtime::Zone::system(),
@@ -326,6 +333,11 @@ impl App {
         // TomatoData.bootload: Tomato's dungeon statistics
         if let Some(ds) = java_data.and_then(|d| lg_world::loot::DungeonStats::import(&d.join("dungeon.stats"))) {
             app.world.dungeon_stats = ds;
+        }
+        // this PC's id (its own share of counted records on the server), and the other PCs' counts kept from last time
+        if let Some(d) = java_data {
+            app.device_id = shared_logs::device_id(d);
+            app.world.dungeon_stats.others = shared_logs::others_load(d);
         }
         // the app builds every store at startup (Java: ServerSync.get()): Holdings seeds itself from the saved
         // characters then
