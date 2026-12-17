@@ -55,8 +55,22 @@ pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::
         widgets::muted(ui, "No exaltations yet: play an 8/8 character to see its class here.");
         return;
     }
+    // a new character in focus picks its class, until another chip is clicked (that one stays until the focus changes)
+    let focus = crate::focus::focused_char_any(app, props).map(|c| c.class_type);
+    let seen_id = egui::Id::unique("exalt-focus-seen");
+    let (seen, clicked): (Option<Option<i32>>, bool) = ui.data(|d| d.get_temp(seen_id)).unwrap_or((None, false));
+    let clicked = if seen != Some(focus) {
+        ui.data_mut(|d| d.insert_temp(seen_id, (Some(focus), false)));
+        if let Some(k) = focus {
+            crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(CLASS_KEY.into(), k.to_string()));
+        }
+        false
+    } else {
+        clicked
+    };
     let saved = props.get(CLASS_KEY).and_then(|v| v.parse::<i32>().ok());
-    let on = saved.filter(|k| classes.iter().any(|(c, _)| c == k)).unwrap_or(classes[0].0);
+    let picked = if focus.is_some() && !clicked { focus } else { saved };
+    let on = picked.filter(|k| classes.iter().any(|(c, _)| c == k)).unwrap_or(classes[0].0);
     let f = text(19.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
@@ -66,6 +80,7 @@ pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::
             let face = Char { class_type: *k, class_name: name, alive: true, ..Default::default() };
             if crate::loot_road::char_chip(ui, p, icons, data, Some(&face), &format!("{} of 40 exalts", total(app, *k)), *k == on, &f) {
                 crate::window::ask_later(ui.ctx(), crate::window::Ask::Set(CLASS_KEY.into(), k.to_string()));
+                ui.data_mut(|d| d.insert_temp(seen_id, (Some(focus), true)));
             }
         }
     });
@@ -193,7 +208,7 @@ fn gantt_top_id(class: i32) -> egui::Id {
 
 /// Both charts' left and right edge.
 fn edges(r: Rect) -> (f32, f32) {
-    (r.left() + 150.0, r.right() - 190.0)
+    (r.left() + 150.0, r.right() - 330.0)
 }
 
 fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, class: i32) {
@@ -207,10 +222,10 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     let now_total = total(app, class);
     let start = (now_total - steps.len() as i32).max(0);
     let w = ui.available_width();
-    let (r, _) = ui.allocate_exact_size(vec2(w, 330.0), Sense::hover());
+    let (r, _) = ui.allocate_exact_size(vec2(w, 310.0), Sense::hover());
     let painter = ui.painter().clone();
     let (left, right) = edges(r);
-    let (top, bottom) = (r.top() + 40.0, r.bottom() - 70.0);
+    let (top, bottom) = (r.top() + 40.0, r.bottom() - 50.0);
     // what the pointer is on (a character, an exaltation): a dashed line down through both charts
     let mut hover_x: Option<f32> = None;
     // the same across as the chart above: the exaltations as they came
@@ -339,12 +354,10 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     painter.circle(end, 6.0, p.gold, Stroke::new(1.5, p.header));
     let label = if now_total >= 40 { "40 of 40: fully exalted".to_string() } else { format!("{now_total} of 40 exalts") };
     crate::jtext::draw(&painter, pos2(right + 16.0, end.y), Align2::LEFT_CENTER, &label, &f, p.gold);
-    let note = if steps.is_empty() {
-        "No exaltation recorded yet for this class: they show up here as the game reports them."
-    } else {
-        "Left to right as in the chart above, the exaltations as they came; each step up an exaltation level."
-    };
-    crate::jtext::draw(&painter, pos2(left, bottom + 54.0), Align2::LEFT_CENTER, note, &small, p.ink_muted);
+    if steps.is_empty() {
+        let note = "No exaltation recorded yet for this class: they show up here as the game reports them.";
+        crate::jtext::draw(&painter, pos2(left, bottom + 54.0), Align2::LEFT_CENTER, note, &small, p.ink_muted);
+    }
 }
 
 /// Every single exaltation gain of a class, stat by stat, as a Gantt chart over the time played with it: a row per
@@ -367,6 +380,7 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     ui.ctx().data_mut(|d| d.insert_temp(gantt_top_id(class), top));
     crate::jtext::draw(&painter, pos2(r.left(), r.top() + 8.0), Align2::LEFT_CENTER, "Every exaltation, stat by stat", &text(19.0), p.ink);
     let max = THRESHOLDS[4];
+    let mut hovered: Option<(Rect, i32, String)> = None;
     // across: every exaltation gained, one after another as they came (all stats): the axis grows with each one
     let axis = Axis::of(&gains);
     let span = axis.span();
@@ -384,7 +398,7 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
         let have = now.get(row).copied().unwrap_or_else(|| g.last().map_or(0, |x| x.2));
         // a bar for each dungeon an exaltation came in, in the pot's colour, as wide as what it gave
         let colour = POT_COLOURS[stat];
-        for (k, (t, before, after, place)) in g.iter().enumerate() {
+        for (k, (_, before, after, place)) in g.iter().enumerate() {
             let gain = (after.min(&max) - before.min(&max)).max(0);
             if gain == 0 {
                 continue;
@@ -395,18 +409,57 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             if bar.width() > 26.0 {
                 crate::jtext::draw(&painter, bar.center(), Align2::CENTER_CENTER, &format!("+{gain}"), &text(14.0), Color32::WHITE);
             }
-            let tip = format!(
-                "+{gain} {} ({} -> {} of {max}){}\n{}",
-                STATS[stat],
-                before.min(&max),
-                after.min(&max),
-                if place.trim().is_empty() { String::new() } else { format!("\nin {place}") },
-                app.zone.local_date_time(*t)
-            );
-            widgets::quick_tip(ui, bar, ("exalt-gain", class, row, k), &tip);
+            if ui.rect_contains_pointer(bar.expand2(vec2(1.0, 2.0))) {
+                hovered = Some((bar, gain, place.clone()));
+            }
         }
         let label = format!("{} / {max}", have.min(max));
         crate::jtext::draw(&painter, pos2(right + 16.0, track.center().y), Align2::LEFT_CENTER, &label, &small, p.gold);
+        // the dungeons it came from, the most first: their portals after it
+        let mut from: Vec<(&str, i32)> = Vec::new();
+        for (_, before, after, place) in g {
+            let gain = (after.min(&max) - before.min(&max)).max(0);
+            if gain == 0 || place.trim().is_empty() {
+                continue;
+            }
+            match from.iter_mut().find(|f| f.0 == place.as_str()) {
+                Some(f) => f.1 += gain,
+                None => from.push((place.as_str(), gain)),
+            }
+        }
+        from.sort_by_key(|f| std::cmp::Reverse(f.1));
+        let mut x = right + 96.0;
+        for (place, n) in from {
+            if x + 22.0 > r.right() {
+                break;
+            }
+            let Some(t) = crate::fame_bonuses::portal_id(data, place).and_then(|id| icons.object(ui.ctx(), data, id, 22)) else { continue };
+            let ir = Rect::from_center_size(pos2(x + 11.0, track.center().y), vec2(22.0, 22.0));
+            painter.image(t.id(), ir, full, Color32::WHITE);
+            widgets::quick_tip(ui, ir, ("exalt-from", class, row, place), &format!("{place}: +{n}"));
+            x += 25.0;
+        }
+    }
+    // the bar pointed at: "+x in" and its dungeon's portal above it
+    if let Some((bar, gain, place)) = hovered {
+        let f = text(15.0);
+        let words = if place.trim().is_empty() { format!("+{gain}") } else { format!("+{gain} in") };
+        let tw = painter.layout_no_wrap(words.clone(), f.clone(), p.ink).size().x;
+        let portal = crate::fame_bonuses::portal_id(data, &place).and_then(|id| icons.object(ui.ctx(), data, id, 24));
+        let w = 12.0 + tw + if portal.is_some() { 30.0 } else { 0.0 };
+        let cx = bar.center().x.clamp(left + w / 2.0, right - w / 2.0);
+        let boxr = Rect::from_center_size(pos2(cx, bar.top() - 18.0), vec2(w, 28.0));
+        painter.rect_filled(boxr, 4.0, p.paper);
+        painter.rect_stroke(boxr, 4.0, Stroke::new(1.0, p.gold.gamma_multiply(0.7)), egui::StrokeKind::Inside);
+        crate::jtext::draw(&painter, pos2(boxr.left() + 6.0, boxr.center().y), Align2::LEFT_CENTER, &words, &f, p.ink);
+        if let Some(t) = portal {
+            painter.image(
+                t.id(),
+                Rect::from_center_size(pos2(boxr.left() + 6.0 + tw + 16.0, boxr.center().y), vec2(24.0, 24.0)),
+                full,
+                Color32::WHITE,
+            );
+        }
     }
 }
 

@@ -41,6 +41,14 @@ pub fn focused_char<'a>(app: &'a App, props: &Properties) -> Option<&'a Char> {
     current(app, props).map(|(_, c)| c)
 }
 
+/// The character in focus, a dead one too: for the views picking a character (or its class) to follow the focus.
+pub fn focused_char_any<'a>(app: &'a App, props: &Properties) -> Option<&'a Char> {
+    focused_char(app, props).or_else(|| {
+        let id = props.get(KEY)?.strip_prefix("char:")?.parse::<i32>().ok()?;
+        app.characters.get(id)
+    })
+}
+
 /// The value saved when a box in the focus row is picked: its run's, else the character's.
 pub fn value_for(app: &App, char_id: Option<i32>) -> String {
     match char_id {

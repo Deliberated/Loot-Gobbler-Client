@@ -61,7 +61,7 @@ pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::
         return;
     }
     // a new character in focus is picked, until another chip is clicked (then that one stays until the focus changes)
-    let focus = crate::focus::focused_char(app, props).map(|c| c.char_id);
+    let focus = crate::focus::focused_char_any(app, props).map(|c| c.char_id);
     let seen_id = egui::Id::unique("levelling-focus-seen");
     let saved = props.get(CHAR_KEY).and_then(|v| v.parse::<i32>().ok());
     let (seen, clicked): (Option<Option<i32>>, bool) = ui.data(|d| d.get_temp(seen_id)).unwrap_or((None, false));
