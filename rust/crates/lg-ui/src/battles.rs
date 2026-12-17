@@ -47,6 +47,9 @@ pub struct BattlesView {
     pub selected: i64,
     /// Scroll the list to the selected visit once (it was opened from elsewhere, like the Profile's portals).
     pub reveal: bool,
+    /// The visit opened from elsewhere, pulsing like an item opened in the Inventory: its start, when it began, and
+    /// the frames left to scroll it to the middle (a few, while the list settles).
+    pub pulse: Option<(i64, f64, u8)>,
     pub collapsed: Vec<String>,
     pub dps: crate::dps::DpsView,
     /// The Newcomer's Guide: an example dungeon (Pirate Cave) while none is logged, shown only, never stored.
@@ -327,6 +330,18 @@ Pick several to see the dungeons with any of them"
                 .collect();
             visits.retain(|v| with.contains(&v.run_start));
         }
+        // a visit opened from elsewhere: in the list even where a filter would leave it out, its day open, and pulsing
+        if self.reveal
+            && let Some(target) = app.dungeon_visits.visits.iter().find(|v| v.start == self.selected)
+        {
+            if !visits.iter().any(|v| v.start == target.start) {
+                let keep: std::collections::HashSet<i64> = visits.iter().map(|v| v.start).chain([target.start]).collect();
+                visits = app.dungeon_visits.visits.iter().filter(|v| keep.contains(&v.start)).collect();
+            }
+            let d = day_of(zone, target.start);
+            self.collapsed.retain(|c| *c != d);
+            self.pulse = Some((target.start, ui.input(|i| i.time), 4));
+        }
         // a visit opened from elsewhere further down than the list goes: the list loads that far
         if self.reveal
             && let Some(i) = visits.iter().position(|v| v.start == self.selected)
@@ -384,7 +399,17 @@ Pick several to see the dungeons with any of them"
         let mut toggled = None;
         let pending = std::cell::RefCell::new(Vec::new());
         let collapsed = self.collapsed.clone();
-        let reveal = std::mem::take(&mut self.reveal);
+        self.reveal = false;
+        let time_s = ui.input(|i| i.time);
+        if let Some((_, start, _)) = self.pulse
+            && time_s - start > crate::inventory::pulse_length(crate::inventory::PULSE_S, true)
+        {
+            self.pulse = None;
+        }
+        let pulse = self.pulse;
+        if let Some((_, _, n)) = &mut self.pulse {
+            *n = n.saturating_sub(1);
+        }
         let dupes = crate::suspects::dupes(ui.ctx(), c.app);
         let icons = &mut *c.icons;
         crate::guide::mark(ui, "battles.dungeons", main);
@@ -507,8 +532,24 @@ Pick several to see the dungeons with any of them"
                                 painter.rect_filled(tr, 0.0, Color32::from_black_alpha(150));
                             }
                         }
-                        if reveal && shown == Some(v.start) {
-                            ui.scroll_to_rect(tr, Some(egui::Align::Center));
+                        if let Some((at, start, scroll)) = pulse
+                            && at == v.start
+                        {
+                            for t in crate::inventory::pulse_ts(time_s - start, crate::inventory::PULSE_S, true) {
+                                let eased = 1.0 - (1.0 - t) * (1.0 - t);
+                                let gold = Color32::from_rgb(0xF5, 0xC5, 0x42).gamma_multiply(1.0 - t);
+                                widgets::smooth_stroke(
+                                    &painter,
+                                    tr.expand(eased * crate::inventory::PULSE_GROW),
+                                    0.0,
+                                    Stroke::new(5.0, gold),
+                                    egui::StrokeKind::Middle,
+                                );
+                            }
+                            if scroll > 0 {
+                                ui.scroll_to_rect(tr, Some(egui::Align::Center));
+                            }
+                            ui.ctx().request_repaint();
                         }
                         row_h = th;
                         col += 1;

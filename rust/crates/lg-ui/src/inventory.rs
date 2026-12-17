@@ -99,9 +99,9 @@ pub struct InventoryView {
 /// The column of whose finds: its width.
 const UPE_COLUMN_W: f32 = 4.0 + 96.0 + 4.0 + 6.0;
 
-const PULSE_S: f64 = 2.0;
+pub(crate) const PULSE_S: f64 = 2.0;
 const CLICK_PULSE_S: f64 = 1.0;
-const PULSE_GROW: f32 = 14.0;
+pub(crate) const PULSE_GROW: f32 = 14.0;
 
 /// An item opened from another tab glows up three times, each slower: a quarter, half, then the whole of one
 /// opening's time (the last as a click's).
@@ -589,12 +589,12 @@ fn melt_tabs(ui: &Ui, p: &Palette, at: egui::Pos2, h: f32, t: f32, from_sets: bo
 }
 
 /// How long a pulse lasts: one opening, or the three glow-ups.
-fn pulse_length(dur: f64, again: bool) -> f64 {
+pub(crate) fn pulse_length(dur: f64, again: bool) -> f64 {
     if again { glow_ups(dur).iter().map(|(s, d)| s + d).fold(0.0, f64::max) } else { dur }
 }
 
 /// The boxes showing `elapsed` seconds in, each at where it is (0 the box at the item, 1 grown and faded).
-fn pulse_ts(elapsed: f64, dur: f64, again: bool) -> Vec<f32> {
+pub(crate) fn pulse_ts(elapsed: f64, dur: f64, again: bool) -> Vec<f32> {
     if !again {
         return vec![(elapsed / dur).clamp(0.0, 1.0) as f32];
     }
