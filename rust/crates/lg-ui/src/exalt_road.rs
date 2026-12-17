@@ -545,7 +545,9 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             // over the segment pointed at; a character pointed at: over its face (a dead one's above its gravestone)
             let face = faces.iter().find(|(c, _)| c.char_id == era.2).map(|(_, r)| *r);
             let (x, above) = match (death_x(era.2), face) {
-                // a segment pointed at: over that segment
+                // a segment pointed at with the character's death in it: over the gravestone
+                (Some(gx), _) if pointed_era.is_some() && gx >= era.0 - 12.0 && gx <= era.1 + 12.0 => (gx, bottom - 40.0 - 26.0 - 8.0),
+                // another segment pointed at: over that segment
                 _ if pointed_era.is_some() => ((era.0 + era.1) / 2.0, bottom - 60.0),
                 (Some(gx), fr) => (fr.map_or(gx, |fr| fr.center().x), bottom - 40.0 - 26.0 - 8.0),
                 (None, Some(fr)) => (fr.center().x, fr.top() - 8.0),
