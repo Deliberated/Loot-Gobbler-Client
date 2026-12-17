@@ -76,9 +76,9 @@ pub fn section(ui: &mut Ui, p: &Palette, app: &App, props: &lg_app::properties::
         }
     });
     ui.add_space(14.0);
-    graph(ui, p, app, icons, on);
-    ui.add_space(18.0);
     gantt(ui, p, app, icons, on);
+    ui.add_space(18.0);
+    graph(ui, p, app, icons, on);
 }
 
 /// An exaltation gained: when, which stat (into [`STATS`]), its level (1 to 5), by which character, where.
@@ -325,7 +325,7 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     use lg_app::exalt_store::THRESHOLDS;
     let data = app.world.data();
     let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-    let small = text(13.0);
+    let small = text(16.0);
     let visits = visits(ui, app, class);
     // each stat's gains: when, progress before and after, where
     let mut gains: Vec<Vec<(i64, i32, i32, String)>> = vec![Vec::new(); 8];
@@ -341,13 +341,13 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
         g.sort_by_key(|x| x.0);
     }
     let now: Vec<i32> = app.exalts.progress(class).cloned().unwrap_or_default();
-    let row_h = 30.0;
+    let row_h = 34.0;
     let w = ui.available_width();
     let (r, _) = ui.allocate_exact_size(vec2(w, 34.0 + 8.0 * row_h + 30.0), Sense::hover());
     let painter = ui.painter().clone();
     let (left, right) = (r.left() + 150.0, r.right() - 190.0);
     let top = r.top() + 30.0;
-    crate::jtext::draw(&painter, pos2(r.left(), r.top() + 8.0), Align2::LEFT_CENTER, "Every exaltation, stat by stat", &text(17.0), p.ink);
+    crate::jtext::draw(&painter, pos2(r.left(), r.top() + 8.0), Align2::LEFT_CENTER, "Every exaltation, stat by stat", &text(19.0), p.ink);
     let max = THRESHOLDS[4];
     // across: every exaltation gained, one after another as they came (all stats): the axis grows with each one
     let mut order: Vec<(i64, usize, usize)> =
@@ -383,8 +383,8 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             let (x0, x1) = (x_at(at[row][k]), x_at(at[row][k] + gain));
             let bar = Rect::from_min_max(pos2(x0, track.top() + 2.0), pos2((x1 - 1.0).max(x0 + 2.0), track.bottom() - 2.0));
             painter.rect_filled(bar, 2.0, colour);
-            if bar.width() > 22.0 {
-                crate::jtext::draw(&painter, bar.center(), Align2::CENTER_CENTER, &format!("+{gain}"), &text(12.0), Color32::WHITE);
+            if bar.width() > 26.0 {
+                crate::jtext::draw(&painter, bar.center(), Align2::CENTER_CENTER, &format!("+{gain}"), &text(14.0), Color32::WHITE);
             }
             let tip = format!(
                 "+{gain} {} ({} -> {} of {max}){}\n{}",
