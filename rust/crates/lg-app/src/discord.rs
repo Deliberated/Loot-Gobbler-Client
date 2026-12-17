@@ -138,11 +138,120 @@ pub struct DungeonLoot {
     pub bags: Vec<(i32, u32)>,
     /// Their shareable items (id, enchantment code).
     pub items: Vec<(i32, String)>,
+    /// Every visit start in this dungeon (one more each time the app started again inside it).
+    pub visits: Vec<i64>,
+    /// Posted already: not offered again, also after a restart.
+    pub shared: bool,
+}
+
+/// The file the dungeons' loot is kept in, so a restart inside a dungeon keeps what dropped before it.
+pub const DUNGEON_LOOT_FILE: &str = "dungeon_loot.json";
+
+impl DungeonLoot {
+    /// Whether this is the loot of the visit that started then.
+    pub fn of(&self, start: i64) -> bool {
+        self.start == start || self.visits.contains(&start)
+    }
+}
+
+/// The dungeons' loot kept, if any.
+pub fn dungeon_loot_load(dir: &std::path::Path) -> Vec<DungeonLoot> {
+    let Ok(text) = std::fs::read_to_string(dir.join(DUNGEON_LOOT_FILE)) else { return Vec::new() };
+    let Ok(Json::Array(a)) = json::parse(&text) else { return Vec::new() };
+    let long = |v: Option<&Json>| v.and_then(|j| j.as_string().ok()).and_then(|s| s.parse::<i64>().ok());
+    let int = |v: Option<&Json>| v.and_then(|j| j.as_int().ok());
+    let text = |v: Option<&Json>| v.and_then(|j| j.as_string().ok()).unwrap_or_default();
+    let list = |v: Option<&Json>| match v {
+        Some(Json::Array(a)) => a.clone(),
+        _ => Vec::new(),
+    };
+    a.iter()
+        .filter_map(|e| {
+            let start = long(e.get("start"))?;
+            let look = list(e.get("look"));
+            let at = |i: usize| look.get(i).and_then(|j| j.as_int().ok()).unwrap_or(0);
+            Some(DungeonLoot {
+                start,
+                map: text(e.get("map")),
+                map_seed: int(e.get("seed")).unwrap_or(-1),
+                who: text(e.get("who")),
+                look: (at(0), at(1), at(2)),
+                bags: list(e.get("bags"))
+                    .iter()
+                    .filter_map(|b| Some((int(b.get("bag"))?, u32::try_from(int(b.get("n"))?).ok()?)))
+                    .collect(),
+                items: list(e.get("items")).iter().filter_map(|i| Some((int(i.get("id"))?, text(i.get("enchants"))))).collect(),
+                visits: list(e.get("visits")).iter().filter_map(|v| v.as_string().ok()?.parse().ok()).collect(),
+                shared: e.get("shared").and_then(|j| j.as_string().ok()).is_some_and(|s| s == "true"),
+            })
+        })
+        .collect()
+}
+
+/// The file's text.
+pub fn dungeon_loot_json(all: &[DungeonLoot]) -> String {
+    let s = |t: &str| Json::String(t.to_string());
+    let n = |v: i64| Json::Number(v.to_string());
+    let parts: Vec<String> = all
+        .iter()
+        .map(|d| {
+            Json::Object(vec![
+                ("start".into(), n(d.start)),
+                ("map".into(), s(&d.map)),
+                ("seed".into(), n(i64::from(d.map_seed))),
+                ("who".into(), s(&d.who)),
+                ("look".into(), Json::Array(vec![n(i64::from(d.look.0)), n(i64::from(d.look.1)), n(i64::from(d.look.2))])),
+                (
+                    "bags".into(),
+                    Json::Array(
+                        d.bags
+                            .iter()
+                            .map(|b| Json::Object(vec![("bag".into(), n(i64::from(b.0))), ("n".into(), n(i64::from(b.1)))]))
+                            .collect(),
+                    ),
+                ),
+                (
+                    "items".into(),
+                    Json::Array(
+                        d.items
+                            .iter()
+                            .map(|i| Json::Object(vec![("id".into(), n(i64::from(i.0))), ("enchants".into(), s(&i.1))]))
+                            .collect(),
+                    ),
+                ),
+                ("visits".into(), Json::Array(d.visits.iter().map(|v| n(*v)).collect())),
+                ("shared".into(), Json::Bool(d.shared)),
+            ])
+            .write()
+        })
+        .collect();
+    format!("[{}]", parts.join(",\n"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dungeon_loot_reads_back() {
+        let all = vec![DungeonLoot {
+            start: 1_766_000_000_000,
+            map: "Oryx's Sanctuary".into(),
+            map_seed: -12345,
+            who: "Gunshit".into(),
+            look: (775, 16777216, 0),
+            bags: vec![(1292, 2), (1708, 1)],
+            items: vec![(2591, "AQID".into()), (3150, String::new())],
+            visits: vec![1_766_000_000_000, 1_766_000_300_000],
+            shared: true,
+        }];
+        let dir = std::env::temp_dir().join(format!("lg-dungeon-loot-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(DUNGEON_LOOT_FILE), dungeon_loot_json(&all)).unwrap();
+        assert_eq!(dungeon_loot_load(&dir), all);
+        assert!(all[0].of(1_766_000_300_000) && !all[0].of(5));
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn hooks_read_back() {

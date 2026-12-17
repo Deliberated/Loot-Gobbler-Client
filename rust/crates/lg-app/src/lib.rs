@@ -146,6 +146,8 @@ pub struct App {
     pub share_bag: Option<discord::ShareBag>,
     /// The latest dungeon visits' shareable loot, oldest first (this session's; at most [`DUNGEON_LOOT_KEPT`]).
     pub dungeon_loot: Vec<discord::DungeonLoot>,
+    /// `dungeon_loot` changed: written with the other files.
+    pub dungeon_loot_dirty: bool,
     pub friends_asked: i64,
     pub missions: missions::Missions,
     pub zone: localtime::Zone,
@@ -302,7 +304,8 @@ impl App {
             updated_exalts: false,
             loot_shown: false,
             share_bag: None,
-            dungeon_loot: Vec::new(),
+            dungeon_loot: java_data.map(discord::dungeon_loot_load).unwrap_or_default(),
+            dungeon_loot_dirty: false,
             friends_asked: 0,
             missions: java_data.map(missions::Missions::import).unwrap_or_default(),
             zone: localtime::Zone::system(),
@@ -862,8 +865,10 @@ impl App {
                         };
                         let map_seed = self.world.map.as_ref().map_or(-1, |m| m.seed);
                         // the dungeon's loot so far, for sharing it all once you left
+                        // (the same dungeon, by its seed, when the app started again inside it)
                         if let Some(start) = self.dungeon_visits.current.as_ref().map(|v| v.start) {
-                            if self.dungeon_loot.last().is_none_or(|d| d.start != start) {
+                            let same = |d: &discord::DungeonLoot| d.of(start) || (map_seed != -1 && d.map_seed == map_seed && d.map == map);
+                            if !self.dungeon_loot.last().is_some_and(same) {
                                 self.dungeon_loot.push(discord::DungeonLoot {
                                     start,
                                     map: map.clone(),
@@ -872,11 +877,17 @@ impl App {
                                     look,
                                     bags: Vec::new(),
                                     items: Vec::new(),
+                                    visits: vec![start],
+                                    shared: false,
                                 });
                                 let over = self.dungeon_loot.len().saturating_sub(DUNGEON_LOOT_KEPT);
                                 self.dungeon_loot.drain(..over);
                             }
+                            self.dungeon_loot_dirty = true;
                             let d = self.dungeon_loot.last_mut().expect("just pushed");
+                            if !d.visits.contains(&start) {
+                                d.visits.push(start);
+                            }
                             match d.bags.iter_mut().find(|b| b.0 == bag.object_type) {
                                 Some(b) => b.1 += 1,
                                 None => d.bags.push((bag.object_type, 1)),
@@ -931,9 +942,9 @@ impl App {
     /// The dungeon whose loot the Share overlay offers: the latest one with shareable loot, once you left it, until
     /// you are in another dungeon.
     pub fn dungeon_to_share(&self) -> Option<&discord::DungeonLoot> {
-        let d = self.dungeon_loot.last().filter(|d| !d.items.is_empty())?;
+        let d = self.dungeon_loot.last().filter(|d| !d.items.is_empty() && !d.shared)?;
         let seed = self.world.map.as_ref().map_or(-1, |m| m.seed);
-        let elsewhere = self.dungeon_visits.current.as_ref().is_some_and(|v| v.start != d.start);
+        let elsewhere = self.dungeon_visits.current.as_ref().is_some_and(|v| !d.of(v.start));
         (seed != d.map_seed && !elsewhere).then_some(d)
     }
 

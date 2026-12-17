@@ -160,7 +160,7 @@ pub fn of_dungeon(data: &GameData, d: &lg_app::discord::DungeonLoot) -> Card {
 /// drops (the items it tracks); None without any shareable item.
 pub fn of_visit(app: &lg_app::App, v: &lg_app::dungeon_visits::Visit, current: bool) -> Option<Card> {
     let data = app.world.data();
-    if let Some(d) = app.dungeon_loot.iter().find(|d| d.start == v.start).filter(|d| !d.items.is_empty()) {
+    if let Some(d) = app.dungeon_loot.iter().rev().find(|d| d.of(v.start)).filter(|d| !d.items.is_empty()) {
         return Some(of_dungeon(data, d));
     }
     let end = if current { i64::MAX } else { v.start + v.duration_ms.max(0) + 60_000 };

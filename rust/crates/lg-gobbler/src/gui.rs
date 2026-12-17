@@ -639,6 +639,11 @@ impl Gui {
         self.app.server.drop_log_tick(now);
         self.app.server.reports_tick(now);
         self.app.server.sightings_tick(&self.app.dps_history.runs);
+        // a dungeon's loot posted: kept as shared, so a restart does not offer it again
+        if let Some(d) = self.app.dungeon_loot.iter_mut().rev().find(|d| !d.shared && lg_ui::discord_state::sent(d.start)) {
+            d.shared = true;
+            self.app.dungeon_loot_dirty = true;
+        }
         if let Some(defs) = &self.app.missions.defs {
             self.app.server.seasons_tick(defs, now);
         }

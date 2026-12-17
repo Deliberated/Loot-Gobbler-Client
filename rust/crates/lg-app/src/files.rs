@@ -160,6 +160,9 @@ impl App {
         if std::mem::take(&mut self.playbag.dirty) {
             write(crate::playbag::FILE, self.playbag.json())?;
         }
+        if std::mem::take(&mut self.dungeon_loot_dirty) {
+            write(crate::discord::DUNGEON_LOOT_FILE, crate::discord::dungeon_loot_json(&self.dungeon_loot))?;
+        }
         if std::mem::take(&mut self.saddlebag_log.dirty) {
             write("saddlebag-log.json", self.saddlebag_log.json())?;
         }
