@@ -95,6 +95,8 @@ struct Step {
     t: i64,
     stat: usize,
     level: i32,
+    /// The character that reached it.
+    owner: Option<i32>,
 }
 
 /// The class's dungeon visits: when (start, end) and by which character; worked out once per class and number of
@@ -120,20 +122,20 @@ fn visits(ui: &Ui, app: &App, class: i32) -> std::sync::Arc<Vec<(usize, i64, i64
 /// A class's exaltations recorded, oldest first.
 fn steps(app: &App, class: i32, visits: &[(usize, i64, i64, Option<i32>)]) -> Vec<Step> {
     let mut out: Vec<Step> = Vec::new();
-    for &(i, _, end, _) in visits {
+    for &(i, _, end, owner) in visits {
         let v = &app.dungeon_visits.visits[i];
         for e in v.exalts.iter().filter(|e| e.class_type == class) {
             let Some(&stat) = usize::try_from(e.stat).ok().and_then(|s| GAME_ORDER.get(s)) else { continue };
             let (from, to) = (lg_app::exalt_store::level(e.before), lg_app::exalt_store::level(e.after));
             for level in from + 1..=to {
-                out.push(Step { t: end, stat, level });
+                out.push(Step { t: end, stat, level, owner });
             }
         }
     }
     for c in app.characters.all().filter(|c| c.class_type == class) {
         for m in app.levelling.of(c.char_id) {
             if let Kind::Exalt(stat, level) = m.kind {
-                out.push(Step { t: m.at, stat, level });
+                out.push(Step { t: m.at, stat, level, owner: Some(c.char_id) });
             }
         }
     }
@@ -552,7 +554,6 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
         }
     }
     // which character gained each exaltation: the one that played the dungeon it came in
-    let end_owner: std::collections::HashMap<i64, i32> = visits.iter().filter_map(|&(_, _, end, o)| Some((end, o?))).collect();
     painter.add(egui::Shape::line(pts, Stroke::new(2.5, p.gold)));
     // each step its stat's pot, where there is room; pointed at, its dungeon blinks in the chart above
     let mut last_x = f32::NEG_INFINITY;
@@ -560,7 +561,7 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     for (pt, s) in &tops {
         let ir = Rect::from_center_size(*pt + vec2(0.0, -20.0), vec2(32.0, 32.0));
         // a character lit: its exaltations glow, the others fade
-        let mine = end_owner.get(&s.t).is_some_and(|o| lit.contains(o));
+        let mine = s.owner.is_some_and(|o| lit.contains(&o));
         let tint = if lit.is_empty() || mine { Color32::WHITE } else { Color32::from_white_alpha(70) };
         if pt.x - last_x >= 30.0 || mine {
             if let Some(t) = lg_app::levelling::pot_item(data, s.stat, false).and_then(|id| icons.object(ui.ctx(), data, id, 32)) {
@@ -585,6 +586,9 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     ui.ctx().data_mut(|d| d.insert_temp(pointed_id(class), pointed));
     // the characters lit, for the Gantt chart above (next frame): their gains lit there too
     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(("exalt-lit", class)), lit.clone()));
+    // the stats they finished exalting (their level 5 step): gold in the Gantt chart's labels
+    let finished: Vec<usize> = steps.iter().filter(|s| s.level >= 5 && s.owner.is_some_and(|o| lit.contains(&o))).map(|s| s.stat).collect();
+    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(("exalt-lit-finished", class)), finished));
     // and their eras' stretches, the Gantt chart's tracks golden there
     let lit_eras: Vec<(f32, f32)> = eras.iter().filter(|e| lit.contains(&e.2)).map(|e| (e.0, e.1)).collect();
     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(("exalt-lit-eras", class)), lit_eras));
@@ -628,6 +632,7 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     // the characters lit in the line chart below (last frame): the gains of the others faded
     let lit: Vec<i32> = ui.ctx().data(|d| d.get_temp(egui::Id::unique(("exalt-lit", class)))).unwrap_or_default();
     let lit_eras: Vec<(f32, f32)> = ui.ctx().data(|d| d.get_temp(egui::Id::unique(("exalt-lit-eras", class)))).unwrap_or_default();
+    let lit_finished: Vec<usize> = ui.ctx().data(|d| d.get_temp(egui::Id::unique(("exalt-lit-finished", class)))).unwrap_or_default();
     let owner_of: std::collections::HashMap<i64, i32> =
         visits.iter().filter_map(|&(i, _, _, o)| Some((app.dungeon_visits.visits[i].start, o?))).collect();
     // across: every exaltation gained, one after another as they came (all stats): the axis grows with each one
@@ -732,7 +737,7 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             (format!("{} / {max}", have.min(max)), if have >= max { p.gold } else { p.ink_soft })
         } else {
             // gold where this character finished the stat (its gain reaching the 75)
-            let finished = g.iter().any(|x| x.2 >= max && x.1 < max && owner_of.get(&x.4).is_some_and(|o| lit.contains(o)));
+            let finished = lit_finished.contains(&stat);
             (
                 format!("+{mine} / {max}"),
                 if finished {
