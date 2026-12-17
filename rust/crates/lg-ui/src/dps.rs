@@ -51,8 +51,8 @@ pub struct DpsView {
     /// Toggled boss blocks: logged runs' opened ones, the live run's collapsed ones.
     pub expanded: HashSet<String>,
     held_opened: i64,
-    /// "Show cheaters", three stops: off (0); the runs with a potential cheater tagged (1), or those with a cheater
-    /// (2: by the records or reported), the others greyed out.
+    /// "Show cheaters", three stops: off (0); the runs with a potential cheater tagged (1), or those with any
+    /// cheater (2: by the records, reported, or potential), the others greyed out.
     pub show_cheaters: u8,
     /// Where the run history scrolls to next (from the "more above / below" marks).
     scroll_to: Option<f32>,
@@ -159,7 +159,7 @@ Off: show only what you click.",
             3,
             usize::from(self.show_cheaters.min(2)),
             "dps-show-cheaters",
-            "Potential cheaters: the runs with one in their boss fights tagged, the others greyed out. Cheaters: the same              for cheaters by their records or reported. Click for the next",
+            "Potential cheaters: the runs with one in their boss fights tagged, the others greyed out. Cheaters: all of them, potential ones and cheaters by their records or reported. Click for the next",
         );
         if flipped {
             self.show_cheaters = (self.show_cheaters + 1) % 3;
@@ -317,19 +317,22 @@ Off: show only what you click.",
                     let others = || r.bosses.iter().flat_map(|b| b.players.iter().map(move |x| (b, x))).filter(|(_, x)| !x.me);
                     let sure =
                         |x: &PlayerRow| suspects.get(&x.name.to_lowercase()).is_some_and(|s| s.level == lg_app::suspects::Level::Sure);
+                    // a potential cheater in one of this run's fights (not one already a cheater)
+                    let potential =
+                        || others().any(|(b, x)| !sure(x) && app.server.reported(&x.name).is_none() && lg_app::suspects::god_mode(b, x));
+                    let potential_tag = || crate::suspects::tag_of(lg_app::suspects::Level::Potential, "CHEATER");
                     if show_cheaters == 1 {
-                        // a potential cheater in one of this run's fights (not one already a cheater)
-                        let potential =
-                            others().any(|(b, x)| !sure(x) && app.server.reported(&x.name).is_none() && lg_app::suspects::god_mode(b, x));
-                        return potential.then(|| crate::suspects::tag_of(lg_app::suspects::Level::Potential, "CHEATER"));
+                        return potential().then(potential_tag);
                     }
-                    // a cheater by their record, else one reported by the server's members
+                    // all of them: a cheater by their record, else one reported by the server's members, else a
+                    // potential one
                     if others().any(|(_, x)| sure(x)) {
                         return Some(crate::suspects::tag_of(lg_app::suspects::Level::Sure, "CHEATER"));
                     }
-                    others()
-                        .any(|(_, x)| app.server.reported(&x.name).is_some())
-                        .then(|| ("REPORTED".into(), crate::suspects::colours("CHEATER").1))
+                    if others().any(|(_, x)| app.server.reported(&x.name).is_some()) {
+                        return Some(("REPORTED".into(), crate::suspects::colours("CHEATER").1));
+                    }
+                    potential().then(potential_tag)
                 };
                 let mut marks: Vec<(f32, Color32)> = Vec::new();
                 let mut area = egui::ScrollArea::vertical().id_salt("run-history");
