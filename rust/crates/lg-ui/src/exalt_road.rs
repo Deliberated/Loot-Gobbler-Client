@@ -28,12 +28,6 @@ fn thousands(n: i64) -> String {
     if n < 0 { format!("-{out}") } else { out }
 }
 
-/// Whether a character has all 8 stats at its class's most.
-fn eight(app: &App, c: &Char) -> bool {
-    let base = c.base_stats.clone().unwrap_or_default();
-    app.world.data().class(c.class_type).is_some_and(|k| base.len() >= 8 && (0..8).all(|s| base[s] >= k.max_stats[s]))
-}
-
 fn total(app: &App, class: i32) -> i32 {
     lg_app::exalt_store::total(app.exalts.progress(class).map(Vec::as_slice))
 }
@@ -192,6 +186,11 @@ impl Axis {
     }
 }
 
+/// Where the Gantt chart's rows start this frame: the hover line starts there.
+fn gantt_top_id(class: i32) -> egui::Id {
+    egui::Id::unique(("exalt-gantt-top", class))
+}
+
 /// Both charts' left and right edge.
 fn edges(r: Rect) -> (f32, f32) {
     (r.left() + 150.0, r.right() - 190.0)
@@ -211,7 +210,9 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     let (r, _) = ui.allocate_exact_size(vec2(w, 330.0), Sense::hover());
     let painter = ui.painter().clone();
     let (left, right) = edges(r);
-    let (top, bottom) = (r.top() + 30.0, r.bottom() - 70.0);
+    let (top, bottom) = (r.top() + 40.0, r.bottom() - 70.0);
+    // what the pointer is on (a character, an exaltation): a dashed line down through both charts
+    let mut hover_x: Option<f32> = None;
     // the same across as the chart above: the exaltations as they came
     let x_at = |t: i64| left + (right - left) * (axis.at(t) as f32 / axis.span()).clamp(0.0, 1.0);
     let y_of = |n: i32| bottom - (bottom - top) * n as f32 / 40.0;
@@ -245,33 +246,8 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
         }
     }
     chars.sort_by_key(|(_, first, _)| *first);
-    // the level at a moment: the line's height
-    let at = |t: i64| start + steps.iter().filter(|s| s.t <= t).count() as i32;
     let mut face_end = f32::NEG_INFINITY;
-    for (c, first, last) in &chars {
-        let marks: Vec<&lg_app::levelling::Mark> = app.levelling.of(c.char_id).collect();
-        // its way to 20 and 8/8, where the levelling log knows it: shaded, its steps on the line
-        let twenty = marks.iter().find(|m| matches!(m.kind, Kind::Level(l) if l >= 20)).map(|m| m.at);
-        let eight_at = if eight(app, c) { marks.iter().filter(|m| matches!(m.kind, Kind::Stat(..))).map(|m| m.at).max() } else { None };
-        let watched_from = marks.iter().any(|m| matches!(m.kind, Kind::Level(l) if l < 20));
-        if watched_from || twenty.is_some() || (!eight(app, c) && !marks.is_empty()) {
-            let end = eight_at.unwrap_or(if c.alive { i64::MAX } else { *last });
-            let band = Rect::from_min_max(pos2(x_at(*first), top), pos2(x_at(end), bottom));
-            if band.width() > 2.0 {
-                painter.rect_filled(band, 0.0, p.header.gamma_multiply(0.55));
-                if band.width() > 90.0 {
-                    crate::jtext::draw(&painter, pos2(band.center().x, top + 10.0), Align2::CENTER_TOP, "to 20 & 8/8", &small, p.ink_muted);
-                }
-            }
-            for (t, label) in [(twenty, "20"), (eight_at, "8/8")] {
-                let Some(t) = t else { continue };
-                let cpos = pos2(x_at(t), y_of(at(t)));
-                painter.circle(cpos, if label.len() > 2 { 12.0 } else { 10.0 }, p.paper, Stroke::new(1.5, p.gold));
-                crate::jtext::draw(&painter, cpos, Align2::CENTER_CENTER, label, &text(11.0), p.gold);
-                let tip = if label == "20" { "Level 20" } else { "8/8" };
-                widgets::quick_tip(ui, Rect::from_center_size(cpos, vec2(24.0, 24.0)), ("exalt-step", c.char_id, label), tip);
-            }
-        }
+    for (c, first, _) in &chars {
         // the character below, at its start, where there is room
         let x = x_at(*first);
         if x - face_end < 30.0 {
@@ -283,6 +259,9 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
                 crate::playbag::halo(&painter, fr, 0.6);
             }
             painter.image(t.id(), fr, full, if c.alive { Color32::WHITE } else { Color32::from_white_alpha(170) });
+            if ui.rect_contains_pointer(fr) {
+                hover_x = Some(x);
+            }
             let what = format!("{} fame{}", thousands(c.fame), if c.alive { "" } else { ", died" });
             widgets::quick_tip(ui, fr, ("exalt-char", c.char_id), &format!("{}, {what}", c.class_name));
             face_end = fr.right();
@@ -325,9 +304,36 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             if let Some(t) = lg_app::levelling::pot_item(data, s.stat, false).and_then(|id| icons.object(ui.ctx(), data, id, 24)) {
                 painter.image(t.id(), ir, full, Color32::WHITE);
             }
+            // its level of 5 above it: white, green once at 5
+            let colour = if s.level >= 5 { Color32::from_rgb(0x5C, 0xD6, 0x5C) } else { Color32::WHITE };
+            crate::jtext::draw(
+                &painter,
+                pos2(ir.center().x, ir.top() - 2.0),
+                Align2::CENTER_BOTTOM,
+                &format!("{}/5", s.level),
+                &text(12.0),
+                colour,
+            );
             last_x = pt.x;
         }
+        if ui.rect_contains_pointer(ir) {
+            hover_x = Some(pt.x);
+        }
         widgets::quick_tip(ui, ir, ("exalt-pot", k), &tip);
+    }
+    if let Some(x) = hover_x {
+        // from the Gantt chart's top (drawn above, this frame) to this chart's bottom, its dashes running down
+        let from = ui.ctx().data(|d| d.get_temp::<f32>(gantt_top_id(class))).unwrap_or(top);
+        let phase = (ui.input(|i| i.time) * 24.0) as f32 % 10.0;
+        let mut y = from - 10.0 + phase;
+        while y < bottom {
+            let (a, b) = (y.max(from), (y + 6.0).min(bottom));
+            if b > a {
+                painter.line_segment([pos2(x, a), pos2(x, b)], Stroke::new(1.5, p.gold.gamma_multiply(0.9)));
+            }
+            y += 10.0;
+        }
+        ui.ctx().request_repaint();
     }
     let end = pos2(right, y_of(n));
     painter.circle(end, 6.0, p.gold, Stroke::new(1.5, p.header));
@@ -358,6 +364,7 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     let painter = ui.painter().clone();
     let (left, right) = edges(r);
     let top = r.top() + 30.0;
+    ui.ctx().data_mut(|d| d.insert_temp(gantt_top_id(class), top));
     crate::jtext::draw(&painter, pos2(r.left(), r.top() + 8.0), Align2::LEFT_CENTER, "Every exaltation, stat by stat", &text(19.0), p.ink);
     let max = THRESHOLDS[4];
     // across: every exaltation gained, one after another as they came (all stats): the axis grows with each one
