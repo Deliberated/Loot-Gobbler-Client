@@ -26,10 +26,11 @@ pub fn share_now(app: &App, now: i64) -> (Option<i32>, overlays::ShareNote) {
     use crate::discord_state::Post;
     use crate::discord_state::sent;
     use overlays::ShareNote;
-    // the bag to share, else the dungeon you left (its highest bag shown)
-    let offer = match app.share_bag.as_ref().filter(|b| b.ready(now) && !sent(b.at)) {
-        Some(b) => Some((b.at, b.bag, false)),
-        None => app.dungeon_to_share().filter(|d| !sent(d.start)).map(|d| (d.start, crate::loot_card::top_bag(&d.bags), true)),
+    // the dungeon's loot so far (its highest bag shown), else a bag from outside it
+    let offer = match app.share_offer(now, sent) {
+        Some(lg_app::discord::ShareOffer::Bag(b)) => Some((b.at, b.bag, false)),
+        Some(lg_app::discord::ShareOffer::Dungeon(d)) => Some((d.key(), crate::loot_card::top_bag(&d.bags), true)),
+        None => None,
     };
     let post = crate::discord_state::share();
     match (offer, post) {

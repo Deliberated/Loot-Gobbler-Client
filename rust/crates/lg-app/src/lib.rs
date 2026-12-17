@@ -895,6 +895,8 @@ impl App {
                             for (i, id) in items.iter().enumerate() {
                                 if self.world.data().items.item(*id).is_some_and(lg_gamedata::items::Item::is_shareable) {
                                     d.items.push((*id, enchants.get(i).cloned().unwrap_or_default()));
+                                    // more to share than was posted
+                                    d.shared = false;
                                 }
                             }
                         }
@@ -939,13 +941,25 @@ impl App {
         }
     }
 
-    /// The dungeon whose loot the Share overlay offers: the latest one with shareable loot, once you left it, until
-    /// you are in another dungeon.
+    /// The dungeon whose loot the Share overlay offers: the latest one with shareable loot not posted yet, all of
+    /// it so far while you are in it, and once you left it until you are in another dungeon.
     pub fn dungeon_to_share(&self) -> Option<&discord::DungeonLoot> {
         let d = self.dungeon_loot.last().filter(|d| !d.items.is_empty() && !d.shared)?;
-        let seed = self.world.map.as_ref().map_or(-1, |m| m.seed);
         let elsewhere = self.dungeon_visits.current.as_ref().is_some_and(|v| !d.of(v.start));
-        (seed != d.map_seed && !elsewhere).then_some(d)
+        (!elsewhere).then_some(d)
+    }
+
+    /// What the Share overlay posts: the dungeon's loot so far (its bags all in it), else a bag that dropped outside
+    /// it (the realm's) while it still lies there. `sent`: posted already this session.
+    pub fn share_offer(&self, now: i64, sent: impl Fn(i64) -> bool) -> Option<discord::ShareOffer<'_>> {
+        let dungeon = self.dungeon_to_share().filter(|d| !sent(d.key()));
+        let bag = self.share_bag.as_ref().filter(|b| b.ready(now) && !sent(b.at));
+        match (bag, dungeon) {
+            (Some(b), Some(d)) if b.map_seed != d.map_seed => Some(discord::ShareOffer::Bag(b)),
+            (_, Some(d)) => Some(discord::ShareOffer::Dungeon(d)),
+            (Some(b), None) => Some(discord::ShareOffer::Bag(b)),
+            (None, None) => None,
+        }
     }
 
     /// Everything, for the comparison with Java: the world, then the records.

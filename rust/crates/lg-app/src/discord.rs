@@ -152,6 +152,17 @@ impl DungeonLoot {
     pub fn of(&self, start: i64) -> bool {
         self.start == start || self.visits.contains(&start)
     }
+
+    /// Its post's key: new once more dropped, so the loot so far can be shared again.
+    pub fn key(&self) -> i64 {
+        self.start + self.items.len() as i64
+    }
+}
+
+/// What the Share overlay posts.
+pub enum ShareOffer<'a> {
+    Bag(&'a ShareBag),
+    Dungeon(&'a DungeonLoot),
 }
 
 /// The dungeons' loot kept, if any.

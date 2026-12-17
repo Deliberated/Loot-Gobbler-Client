@@ -297,14 +297,12 @@ impl Gui {
                 (lg_ui::loot_card::test(self.app.world.data(), now as u64, n, &who, look, &place), 0, true)
             }
             DiscordAsk::Share => {
-                // the bag, else the dungeon you left
+                // the dungeon's loot so far, else a bag from outside it
                 let data = self.app.world.data();
-                let (card, key) = match self.app.share_bag.as_ref().filter(|b| b.ready(now) && !ds::sent(b.at)) {
-                    Some(b) => (lg_ui::loot_card::of_bag(data, b), b.at),
-                    None => {
-                        let Some(d) = self.app.dungeon_to_share().filter(|d| !ds::sent(d.start)) else { return };
-                        (lg_ui::loot_card::of_dungeon(data, d), d.start)
-                    }
+                let (card, key) = match self.app.share_offer(now, ds::sent) {
+                    Some(lg_app::discord::ShareOffer::Bag(b)) => (lg_ui::loot_card::of_bag(data, b), b.at),
+                    Some(lg_app::discord::ShareOffer::Dungeon(d)) => (lg_ui::loot_card::of_dungeon(data, d), d.key()),
+                    None => return,
                 };
                 if matches!(ds::share(), Post::Sending(k) if k == key) {
                     return;
@@ -640,7 +638,7 @@ impl Gui {
         self.app.server.reports_tick(now);
         self.app.server.sightings_tick(&self.app.dps_history.runs);
         // a dungeon's loot posted: kept as shared, so a restart does not offer it again
-        if let Some(d) = self.app.dungeon_loot.iter_mut().rev().find(|d| !d.shared && lg_ui::discord_state::sent(d.start)) {
+        if let Some(d) = self.app.dungeon_loot.iter_mut().rev().find(|d| !d.shared && lg_ui::discord_state::sent(d.key())) {
             d.shared = true;
             self.app.dungeon_loot_dirty = true;
         }
