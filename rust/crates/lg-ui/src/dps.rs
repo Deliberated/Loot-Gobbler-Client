@@ -931,37 +931,26 @@ fn report_tip(r: &lg_app::reports::Reported, zone: &lg_app::localtime::Zone) -> 
     if r.notes.len() > 8 {
         t.push_str(&format!("\nand {} more", r.notes.len() - 8));
     }
-    t.push_str("\nRight-click the player to report or take back.");
+    t.push_str("\nClick the player to report or take back.");
     t
 }
 
-/// A player's row, right-clicked or by its three dots at the right end: report them as a cheater (with why; the run's
-/// dungeon goes along), take your report back, or (moderators) clear every report of them.
+/// A player's row, clicked or by its three dots at the right end: their menu (see [`player_menu_body`]).
 #[allow(clippy::too_many_arguments)]
 fn report_menu(ui: &Ui, row: Rect, key: (i32, usize), name: &str, reported: Option<&lg_app::reports::Reported>, potential: bool, who: Who) {
     let resp = ui.interact(row, ui.scope_id().with(("report-row", key)), Sense::click());
-    // a potential cheater clicked: in how many of your dungeons with them they were one, and a focus on them
-    if potential {
-        let unfold_click = ui.scope_id().with(("suspect-unfold", key));
-        // its own id: the right-click menu on the same row has the row's
-        let menu = egui::Popup::menu(&resp).id(ui.scope_id().with(("suspect-menu", key))).frame(egui::Frame::NONE).width(MENU_W);
-        if !menu.is_open() {
-            unfold_reset(ui, unfold_click);
-        }
-        if resp.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        menu.show(|ui| unfold(ui, unfold_click, |ui| suspect_menu_body(ui, name, who)));
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let unfold_row = ui.scope_id().with(("report-unfold-row", key));
-    let menu = egui::Popup::context_menu(&resp).frame(egui::Frame::NONE).width(MENU_W);
+    let menu = egui::Popup::menu(&resp).id(ui.scope_id().with(("player-menu", key))).frame(egui::Frame::NONE).width(MENU_W);
     if !menu.is_open() {
         unfold_reset(ui, unfold_row);
     }
-    menu.show(|ui| unfold(ui, unfold_row, |ui| report_menu_body(ui, name, reported, who)));
+    menu.show(|ui| unfold(ui, unfold_row, |ui| player_menu_body(ui, name, reported, potential, who)));
     // the three dots: over the row, so their click is theirs
     let dr = Rect::from_center_size(pos2(row.right() - 18.0, row.center().y), vec2(26.0, row.height() - 8.0));
-    let dots = ui.interact(dr, ui.scope_id().with(("report-dots", key)), Sense::click()).on_hover_text("Report as a cheater");
+    let dots = ui.interact(dr, ui.scope_id().with(("report-dots", key)), Sense::click()).on_hover_text("Focus on them, or report them");
     crate::guide::mark_first(ui, "dps.report", dr.expand(2.0));
     let open = egui::Popup::menu(&dots).is_open();
     let painter = ui.painter();
@@ -972,9 +961,6 @@ fn report_menu(ui: &Ui, row: Rect, key: (i32, usize), name: &str, reported: Opti
     for k in -1..=1 {
         painter.circle_filled(pos2(dr.center().x + k as f32 * 6.0, dr.center().y), 2.0, ink);
     }
-    if dots.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
     let unfold_dots = ui.scope_id().with(("report-unfold-dots", key));
     if !open {
         unfold_reset(ui, unfold_dots);
@@ -982,7 +968,7 @@ fn report_menu(ui: &Ui, row: Rect, key: (i32, usize), name: &str, reported: Opti
     egui::Popup::menu(&dots)
         .frame(egui::Frame::NONE)
         .width(MENU_W)
-        .show(|ui| unfold(ui, unfold_dots, |ui| report_menu_body(ui, name, reported, who)));
+        .show(|ui| unfold(ui, unfold_dots, |ui| player_menu_body(ui, name, reported, potential, who)));
 }
 
 /// The report menu's width.
@@ -1021,59 +1007,71 @@ fn unfold_reset(ui: &Ui, id: egui::Id) {
     ui.data_mut(|d| d.remove::<f64>(id.with("at")));
 }
 
-/// A potential cheater's menu: in how many of your dungeons with them the god mode rule held for them, and a focus
-/// on them (DPS and Battles then show only the dungeons with them, tagged where they were one).
-fn suspect_menu_body(ui: &mut Ui, name: &str, who: Who) {
-    let (with, potential) = crate::suspects::runs_with(who.app, &name.to_lowercase());
+/// A menu row: `draw` paints its icon in the square at its left, `label` after it; true when clicked.
+fn menu_row(ui: &mut Ui, label: &str, tip: &str, draw: impl FnOnce(&egui::Painter, Rect)) -> bool {
+    let w = if label.is_empty() { 44.0 } else { ui.available_width() };
+    let (r, resp) = ui.allocate_exact_size(vec2(w, 30.0), Sense::click());
+    let painter = ui.painter();
+    if resp.hovered() {
+        painter.rect_filled(r, 4.0, Color32::from_white_alpha(24));
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    draw(painter, Rect::from_min_size(r.min + vec2(4.0, 0.0), vec2(36.0, r.height())));
+    if !label.is_empty() {
+        jtext::draw(painter, pos2(r.left() + 46.0, r.center().y), Align2::LEFT_CENTER, label, &text(18.0), fixed::GOLD);
+    }
+    resp.on_hover_text(tip).clicked()
+}
+
+/// A player's menu: in how many of your dungeons with them they were a potential cheater (and reported by how many);
+/// a focus on them (DPS and Battles then show only your dungeons with them, tagged where they were one); and the
+/// report (red C): report them as a cheater (the run's dungeon goes along), take your report back, or (moderators)
+/// clear every report of them.
+fn player_menu_body(ui: &mut Ui, name: &str, reported: Option<&lg_app::reports::Reported>, potential: bool, who: Who) {
+    use crate::window::{Ask, ServerAsk};
+    let (with, flagged) = crate::suspects::runs_with(who.app, &name.to_lowercase());
     ui.label(egui::RichText::new(name).strong());
-    ui.label(format!("Potential cheater in {potential} of {with} dungeon{} you ran with them", if with == 1 { "" } else { "s" }));
+    if potential || flagged > 0 {
+        ui.label(format!("Potential cheater in {flagged} of {with} dungeon{} you ran with them", if with == 1 { "" } else { "s" }));
+    } else {
+        ui.label(format!("In {with} dungeon{} you ran with them", if with == 1 { "" } else { "s" }));
+    }
+    if let Some(r) = reported {
+        ui.label(format!("Reported by {} Gobbler user{}", r.count, if r.count == 1 { "" } else { "s" }));
+    }
     ui.separator();
-    if ui.button(format!("Focus on {name}")).on_hover_text("DPS and Battles show only your dungeons with them").clicked() {
+    // the focus, the eye in front
+    let paper = ui.visuals().window_fill;
+    if menu_row(ui, &format!("Focus on {name}"), "DPS and Battles show only your dungeons with them", |p, r| {
+        crate::characters::eye(p, r, fixed::GOLD, paper);
+    }) {
         crate::playbag::focus_on_mate(ui, who.props, name, false);
         egui::Popup::close_all(ui.ctx());
     }
-}
-
-/// The report menu's contents.
-fn report_menu_body(ui: &mut Ui, name: &str, reported: Option<&lg_app::reports::Reported>, who: Who) {
-    use crate::window::{Ask, ServerAsk};
-    let reason_id = egui::Id::unique(("report-reason", name.to_lowercase()));
-    {
-        let online = who.server.user.is_some() && who.server.state == lg_app::server::State::Online;
-        ui.label(egui::RichText::new(name).strong());
-        if let Some(r) = reported {
-            ui.label(format!("Reported by {} Gobbler user{}", r.count, if r.count == 1 { "" } else { "s" }));
-        }
-        if !online {
-            ui.label("Log in on the Server tab to report cheaters.");
-            return;
-        }
-        if !lg_app::reports::reportable(name) {
-            ui.label("This name cannot be reported.");
-            return;
-        }
-        ui.separator();
+    // the report: the red C in its frame
+    let online = who.server.user.is_some() && who.server.state == lg_app::server::State::Online;
+    if !online {
+        ui.label(egui::RichText::new("Log in on the Server tab to report cheaters.").small());
+    } else if !lg_app::reports::reportable(name) {
+        ui.label(egui::RichText::new("This name cannot be reported.").small());
+    } else {
         let mine = reported.is_some_and(|r| r.mine);
-        let mut reason: String = ui.data(|d| d.get_temp(reason_id)).unwrap_or_default();
-        ui.label(if mine { "Report again (replaces your report):" } else { "Report as a cheater:" });
-        let edit = ui.add(
-            egui::TextEdit::singleline(&mut reason).hint_text("What did you see? (optional)").char_limit(300).desired_width(MENU_W - 16.0),
-        );
-        if edit.changed() {
-            ui.data_mut(|d| d.insert_temp(reason_id, reason.clone()));
-        }
-        if ui.button(if mine { "Update my report" } else { "Report cheater" }).clicked() {
+        let red = crate::suspects::colours("CHEATER").1;
+        let tip = if mine { "Report as a cheater again (replaces your report)" } else { "Report as a cheater" };
+        if menu_row(ui, "", tip, |p, r| {
+            let tw = crate::widgets::tag_width(p, "C");
+            crate::widgets::tag(p, pos2(r.center().x - tw / 2.0, r.center().y), "C", red);
+        }) {
             who.pending.borrow_mut().push(Ask::Server(ServerAsk::ReportCheater {
                 ign: name.to_string(),
-                reason: reason.clone(),
+                reason: String::new(),
                 dungeon: who.dungeon.to_string(),
             }));
-            ui.data_mut(|d| d.remove::<String>(reason_id));
-            ui.close();
+            egui::Popup::close_all(ui.ctx());
         }
         if mine && ui.button("Take back my report").clicked() {
             who.pending.borrow_mut().push(Ask::Server(ServerAsk::WithdrawReport(name.to_string())));
-            ui.close();
+            egui::Popup::close_all(ui.ctx());
         }
         if who.server.moderates() && reported.is_some() && ui.button("Clear all reports of this player").clicked() {
             who.pending.borrow_mut().push(Ask::Confirm {
@@ -1083,12 +1081,12 @@ fn report_menu_body(ui: &mut Ui, name: &str, reported: Option<&lg_app::reports::
                 no: "No".into(),
                 then: Box::new(Ask::Server(ServerAsk::ClearReports(name.to_string()))),
             });
-            ui.close();
+            egui::Popup::close_all(ui.ctx());
         }
-        if !who.server.report_feedback.is_empty() {
-            ui.separator();
-            ui.label(egui::RichText::new(&who.server.report_feedback).small());
-        }
+    }
+    if !who.server.report_feedback.is_empty() {
+        ui.separator();
+        ui.label(egui::RichText::new(&who.server.report_feedback).small());
     }
 }
 
