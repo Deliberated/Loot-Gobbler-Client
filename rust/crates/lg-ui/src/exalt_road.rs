@@ -350,7 +350,14 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
                 fg.image(tx.id(), fr, full, Color32::WHITE.gamma_multiply(if c.alive { t } else { 0.67 * t }));
             }
             let words = format!("{}, {} fame", c.class_name, thousands(c.fame));
-            crate::jtext::draw(&fg, pos2(fr.right() + 8.0, rr.center().y), Align2::LEFT_CENTER, &words, &text(17.0), p.ink.gamma_multiply(t));
+            crate::jtext::draw(
+                &fg,
+                pos2(fr.right() + 8.0, rr.center().y),
+                Align2::LEFT_CENTER,
+                &words,
+                &text(17.0),
+                p.ink.gamma_multiply(t),
+            );
             if hit && t > 0.9 {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 if ui.input(|i| i.pointer.primary_clicked()) {

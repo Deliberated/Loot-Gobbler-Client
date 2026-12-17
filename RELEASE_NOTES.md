@@ -1,3 +1,33 @@
+v0.2.14: Cheaters, exaltations and sync
+
+**Cheaters (DPS):** 
+- Show cheaters: off, potential cheaters + cheaters, or cheaters only; the Overview opens the middle one
+- A left click on a player opens one menu: in how many of your dungeons they were a potential cheater, Focus on them, and Report cheater
+- A focused player's row is highlighted; runs without them are greyed out, and dungeons where they were a potential cheater are tagged
+- Potential cheaters are shared through the server (needs server v0.9.11): a player other members flagged is tagged for you too
+
+**Exaltations (Playbag):** 
+- A Gantt chart of every exaltation, stat by stat, in the pot colours, with each stat's progress and the dungeons it came from
+- The line chart below shares its axis, shows x/5 above each pot, and a dashed line follows the pointer through both charts
+- Hovering a gain shows its dungeon; a click opens it in Battles
+- Characters stand under the chart with their fame; close ones are stacked, and a click opens them in Characters
+
+**Characters:** 
+- Opened from elsewhere: the right character is picked (alive or in the graveyard), the list scrolls to it, and the range switches to All
+- A box above the loadout: a bigger face, fame and age, total playtime and fame per hour (dungeon time only), the fame chart and Copy as image
+
+**Share a whole dungeon:** 
+- Inside a dungeon, Share posts all its loot so far; it stays shown after posting and can be shared again once more drops
+- A dungeon's loot is kept on disk, so restarting the app inside it keeps the earlier bags
+
+**Sync:** 
+- Dungeon counts, the levelling log, exaltation gains, saddlebag and forge logs, drop owners and dungeons' loot now sync too, so every PC shows all of it
+
+**Fixes and smaller things:** 
+- Battles: a dungeon opened from elsewhere scrolls to the middle of the list and pulses, even where a filter would hide it
+- Battles: clicking the picked difficulty again turns the Difficulty filter off
+- Small dungeon portals are drawn as big as the others
+
 v0.2.13: Every cheater shown
 
 **DPS run history:** 
