@@ -1,5 +1,6 @@
 //! The "Difficulty" pick in Battles > Dungeons' Show strip: a slider from 1 to 10 between two circles. Off at first;
-//! a click or drag on the slider picks a difficulty (only those dungeons show: 6 is 6 and 6.5). The left circle makes
+//! a click or drag on the slider picks a difficulty (only those dungeons show: 6 is 6 and 6.5), a click on the one
+//! picked turns it off again. The left circle makes
 //! it "up to" (1 to 6), the right one "from" (6 to 10); a circle clicked again goes back to the one difficulty, the
 //! other one takes over. Coming near a circle, a mist rises behind it.
 
@@ -121,7 +122,14 @@ impl DifficultyFilter {
             && (resp.clicked() || resp.dragged() || resp.drag_started())
         {
             let t = ((h.x - track.left() - 10.0) / (track.width() - 20.0)).clamp(0.0, 1.0);
-            self.value = Some(LO + (t * f32::from(HI - LO)).round() as u8);
+            let v = LO + (t * f32::from(HI - LO)).round() as u8;
+            // a click on the difficulty already picked turns the pick off
+            if resp.clicked() && self.value == Some(v) {
+                self.value = None;
+                self.side = Side::Exact;
+            } else {
+                self.value = Some(v);
+            }
         }
         let line_y = track.center().y;
         painter.line_segment([pos2(x_of(LO), line_y), pos2(x_of(HI), line_y)], egui::Stroke::new(3.0, p.line));
