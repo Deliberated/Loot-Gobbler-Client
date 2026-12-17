@@ -42,8 +42,10 @@ pub struct CharactersView {
     pub range: usize,
     pub graveyard: bool,
     pub selected: i32,
-    /// The selected character was opened from elsewhere: shown among the living or in the graveyard, as it is.
+    /// The selected character was opened from elsewhere: shown among the living or in the graveyard, as it is, the
+    /// fame gained over all time, and the list scrolled to it.
     pub reveal: bool,
+    scroll_to: bool,
     grave: Option<egui::TextureHandle>,
     rarity: [Option<egui::TextureHandle>; 5],
     /// The last suggestion worked out: for which character and settings, its picks and numbers.
@@ -93,6 +95,7 @@ impl Default for CharactersView {
             graveyard: false,
             selected: TOTAL,
             reveal: false,
+            scroll_to: false,
             grave: None,
             rarity: Default::default(),
             suggestion: None,
@@ -195,6 +198,10 @@ impl CharactersView {
         self.ensure_textures(ui.ctx());
         self.focus_chars = crate::focus::chars(c.props);
         self.focus_on = crate::focus::focused_char(c.app, c.props).map(|ch| ch.char_id);
+        // a character opened from elsewhere stays picked over the one in focus
+        if self.reveal {
+            self.focus_seen = Some(self.focus_on);
+        }
         if self.focus_seen != Some(self.focus_on) {
             if let Some(id) = self.focus_on {
                 // the one in focus is alive: among the living
@@ -381,6 +388,8 @@ impl CharactersView {
             && let Some(ch) = app.characters.get(self.selected)
         {
             self.graveyard = !ch.alive;
+            self.range = RANGES.len() - 1;
+            self.scroll_to = true;
         }
         let alive: Vec<&Char> = app.characters.all().filter(|x| x.alive != self.graveyard).collect();
         let gain = |x: &Char| -> i64 { Store::sessions(x, since).iter().map(|s| s.gained).sum() };
@@ -488,6 +497,12 @@ impl CharactersView {
                             }
                             if x.char_id == self.selected {
                                 let m = list.max_rect();
+                                if std::mem::take(&mut self.scroll_to) {
+                                    list.scroll_to_rect(
+                                        Rect::from_min_max(pos2(m.left(), y0), pos2(m.right(), list.cursor().top())),
+                                        Some(egui::Align::Center),
+                                    );
+                                }
                                 crate::guide::mark(
                                     &list,
                                     "characters.card",
@@ -999,6 +1014,48 @@ impl CharactersView {
             let mark = |ui: &Ui, name: &'static str, y0: f32, y1: f32| {
                 crate::guide::mark(ui, name, Rect::from_min_size(pos2(top.x, y0), vec2(w, y1 - y0)));
             };
+            // the character: its face, how old it is, its fame, and its fame over the range picked
+            y += widgets::section_box(
+                ui,
+                &p,
+                pos2(top.x, y),
+                w,
+                &ch.class_name,
+                if ch.seasonal { SEASONAL_TEXT } else { fixed::GOLD },
+                |_, _| {},
+                |ui, r| {
+                    let painter = ui.painter().clone();
+                    let f20 = text(20.0);
+                    let f = text(18.0);
+                    let face = Rect::from_min_size(r.min, vec2(56.0, 56.0));
+                    let skin = if ch.skin > 0 { ch.skin } else { ch.class_type };
+                    if let Some(t) = icons.skin(ui.ctx(), app.world.data(), skin, ch.tex1, ch.tex2, 56) {
+                        if !ch.alive {
+                            crate::playbag::halo(&painter, face, 1.0);
+                        }
+                        painter.image(t.id(), face, uv(), Color32::WHITE);
+                    }
+                    let x = face.right() + 12.0;
+                    let t = jtext::draw(&painter, pos2(x, r.top()), Align2::LEFT_TOP, &format!("{} Fame", num(ch.fame)), &f20, p.gold);
+                    // how old: from the first time the Gobbler saw it
+                    let first = ch.samples.iter().map(|s| s.t).filter(|t| *t > 0).min();
+                    let mut words = Vec::new();
+                    if let Some(f0) = first {
+                        let days = (c.now - f0).max(0) / (24 * HOUR);
+                        words.push(if days < 1 { "new today".to_string() } else { format!("{days} days old") });
+                    }
+                    words.push(format!("Level {}", ch.level));
+                    words.push(if ch.alive { format!("played {}", ago_or(ch, c.now)) } else { "died".into() });
+                    let t = jtext::draw(&painter, pos2(x, t.bottom() + 2.0), Align2::LEFT_TOP, &words.join("   ·   "), &f, p.ink_soft);
+                    let gain: i64 = Store::sessions(ch, since).iter().map(|s| s.gained).sum();
+                    jtext::draw(&painter, pos2(x, t.bottom() + 2.0), Align2::LEFT_TOP, &gained_text(gain, self.range), &f, fixed::GREEN);
+                    let cy = face.bottom().max(t.bottom() + 22.0) + 10.0;
+                    let points = combined_gain(&[ch], since);
+                    let chart = Rect::from_min_size(pos2(r.left(), cy), vec2(r.width(), 160.0));
+                    charts::fame_chart(&painter, &p, chart, &points, since, c.now, &app.zone, &[]);
+                    cy + 160.0 - r.top()
+                },
+            );
             let y0 = y;
             y += widgets::section_box(
                 ui,
