@@ -343,7 +343,7 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     let now: Vec<i32> = app.exalts.progress(class).cloned().unwrap_or_default();
     let row_h = 34.0;
     let w = ui.available_width();
-    let (r, _) = ui.allocate_exact_size(vec2(w, 34.0 + 8.0 * row_h + 30.0), Sense::hover());
+    let (r, _) = ui.allocate_exact_size(vec2(w, 34.0 + 8.0 * row_h + 6.0), Sense::hover());
     let painter = ui.painter().clone();
     let (left, right) = (r.left() + 150.0, r.right() - 190.0);
     let top = r.top() + 30.0;
@@ -399,9 +399,6 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
         let label = format!("{} / {max}", have.min(max));
         crate::jtext::draw(&painter, pos2(right + 16.0, track.center().y), Align2::LEFT_CENTER, &label, &small, p.gold);
     }
-    let note =
-        format!("{total} exaltations seen, left to right as they came: a bar for each dungeon one came in, as wide as what it gave.");
-    crate::jtext::draw(&painter, pos2(left, top + 8.0 * row_h + 14.0), Align2::LEFT_CENTER, &note, &small, p.ink_muted);
 }
 
 /// The potions' colours, by [`STATS`]: Life, Mana, Attack, Defense, Speed, Dexterity, Vitality, Wisdom.
