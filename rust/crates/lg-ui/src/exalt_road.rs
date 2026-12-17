@@ -542,9 +542,11 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             let per = (((era.1 - era.0) / CELL).floor() as usize).clamp(2, 4).min(parts.len());
             let lines = parts.len().div_ceil(per);
             let (bw, bh) = (per as f32 * CELL + 8.0, lines as f32 * 26.0 + 8.0);
-            // over its character's face (a dead one's above its gravestone; no face: the era's middle)
+            // over the segment pointed at; a character pointed at: over its face (a dead one's above its gravestone)
             let face = faces.iter().find(|(c, _)| c.char_id == era.2).map(|(_, r)| *r);
             let (x, above) = match (death_x(era.2), face) {
+                // a segment pointed at: over that segment
+                _ if pointed_era.is_some() => ((era.0 + era.1) / 2.0, bottom - 60.0),
                 (Some(gx), fr) => (fr.map_or(gx, |fr| fr.center().x), bottom - 40.0 - 26.0 - 8.0),
                 (None, Some(fr)) => (fr.center().x, fr.top() - 8.0),
                 (None, None) => ((era.0 + era.1) / 2.0, bottom - 60.0),
