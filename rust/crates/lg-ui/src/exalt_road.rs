@@ -319,8 +319,8 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             if let Some(t) = lg_app::levelling::pot_item(data, s.stat, false).and_then(|id| icons.object(ui.ctx(), data, id, 24)) {
                 painter.image(t.id(), ir, full, Color32::WHITE);
             }
-            // its level of 5 above it: white, green once at 5
-            let colour = if s.level >= 5 { Color32::from_rgb(0x5C, 0xD6, 0x5C) } else { Color32::WHITE };
+            // its level of 5 above it: as the stats' names, green once at 5
+            let colour = if s.level >= 5 { Color32::from_rgb(0x5C, 0xD6, 0x5C) } else { p.ink_soft };
             crate::jtext::draw(
                 &painter,
                 pos2(ir.center().x, ir.top() - 2.0),
@@ -413,8 +413,10 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
                 hovered = Some((bar, gain, place.clone()));
             }
         }
+        // gold once full, else as the stat's name
         let label = format!("{} / {max}", have.min(max));
-        crate::jtext::draw(&painter, pos2(right + 16.0, track.center().y), Align2::LEFT_CENTER, &label, &small, p.gold);
+        let ink = if have >= max { p.gold } else { p.ink_soft };
+        crate::jtext::draw(&painter, pos2(right + 16.0, track.center().y), Align2::LEFT_CENTER, &label, &small, ink);
         // the dungeons it came from, the most first: their portals after it
         let mut from: Vec<(&str, i32)> = Vec::new();
         for (_, before, after, place) in g {
