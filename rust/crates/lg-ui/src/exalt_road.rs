@@ -137,41 +137,64 @@ fn steps(app: &App, class: i32, visits: &[(usize, i64, i64, Option<i32>)]) -> Ve
     out
 }
 
-/// The time played with a class: its dungeon visits and its characters' play, as stretches merged; and how much of
-/// it lies before a moment.
-struct Played {
-    spans: Vec<(i64, i64)>,
+/// Each stat's exaltation gains (by [`GAME_ORDER`] row): when, progress before and after, where; oldest first.
+type Gains = Vec<Vec<(i64, i32, i32, String)>>;
+
+fn gains_of(app: &App, class: i32, visits: &[(usize, i64, i64, Option<i32>)]) -> Gains {
+    let mut gains: Gains = vec![Vec::new(); 8];
+    for &(i, _, end, _) in visits {
+        let v = &app.dungeon_visits.visits[i];
+        for e in v.exalts.iter().filter(|e| e.class_type == class && e.after > e.before) {
+            if let Some(g) = usize::try_from(e.stat).ok().and_then(|s| gains.get_mut(s)) {
+                g.push((end, e.before, e.after, v.dungeon.clone()));
+            }
+        }
+    }
+    for g in &mut gains {
+        g.sort_by_key(|x| x.0);
+    }
+    gains
 }
 
-impl Played {
-    fn of(app: &App, class: i32, visits: &[(usize, i64, i64, Option<i32>)]) -> Played {
-        let mut spans: Vec<(i64, i64)> = visits.iter().map(|&(_, a, b, _)| (a, b)).collect();
-        for c in app.characters.all().filter(|c| c.class_type == class) {
-            for s in lg_app::characters::Characters::sessions(c, 0) {
-                spans.push((s.start, s.end.max(s.start + 1)));
-            }
-            for m in app.levelling.of(c.char_id) {
-                spans.push((m.at - 1, m.at));
-            }
+/// The charts' common axis: every exaltation gained, one after another as they came (all stats), so it grows with
+/// each one. `start[row][k]`: where gain k of that row starts; `ends`: (when, how many gained by then), in order.
+struct Axis {
+    start: Vec<Vec<i32>>,
+    ends: Vec<(i64, i32)>,
+    total: i32,
+}
+
+impl Axis {
+    fn of(gains: &Gains) -> Axis {
+        let max = lg_app::exalt_store::THRESHOLDS[4];
+        let mut order: Vec<(i64, usize, usize)> =
+            gains.iter().enumerate().flat_map(|(row, g)| g.iter().enumerate().map(move |(k, x)| (x.0, row, k))).collect();
+        order.sort();
+        let mut start: Vec<Vec<i32>> = gains.iter().map(|g| vec![0; g.len()]).collect();
+        let mut ends = Vec::new();
+        let mut total = 0;
+        for &(t, row, k) in &order {
+            start[row][k] = total;
+            let x = &gains[row][k];
+            total += (x.2.min(max) - x.1.min(max)).max(0);
+            ends.push((t, total));
         }
-        spans.sort();
-        let mut merged: Vec<(i64, i64)> = Vec::new();
-        for (a, b) in spans {
-            match merged.last_mut() {
-                Some(last) if a <= last.1 => last.1 = last.1.max(b),
-                _ => merged.push((a, b)),
-            }
-        }
-        Played { spans: merged }
+        Axis { start, ends, total }
     }
 
-    fn before(&self, t: i64) -> i64 {
-        self.spans.iter().map(|&(a, b)| (t.min(b) - a).max(0)).sum()
+    /// How far along at a moment: all gained by then.
+    fn at(&self, t: i64) -> i32 {
+        self.ends.iter().take_while(|e| e.0 <= t).last().map_or(0, |e| e.1)
     }
 
-    fn total(&self) -> i64 {
-        self.before(i64::MAX)
+    fn span(&self) -> f32 {
+        self.total.max(1) as f32
     }
+}
+
+/// Both charts' left and right edge.
+fn edges(r: Rect) -> (f32, f32) {
+    (r.left() + 150.0, r.right() - 190.0)
 }
 
 fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, class: i32) {
@@ -181,16 +204,16 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     let f = text(16.0);
     let visits = visits(ui, app, class);
     let steps = steps(app, class, &visits);
-    let played = Played::of(app, class, &visits);
+    let axis = Axis::of(&gains_of(app, class, &visits));
     let now_total = total(app, class);
     let start = (now_total - steps.len() as i32).max(0);
     let w = ui.available_width();
     let (r, _) = ui.allocate_exact_size(vec2(w, 330.0), Sense::hover());
     let painter = ui.painter().clone();
-    let (left, right) = (r.left() + 46.0, r.right() - 190.0);
+    let (left, right) = edges(r);
     let (top, bottom) = (r.top() + 30.0, r.bottom() - 70.0);
-    let span = played.total().max(1) as f32;
-    let x_at = |t: i64| left + (right - left) * (played.before(t) as f32 / span).clamp(0.0, 1.0);
+    // the same across as the chart above: the exaltations as they came
+    let x_at = |t: i64| left + (right - left) * (axis.at(t) as f32 / axis.span()).clamp(0.0, 1.0);
     let y_of = |n: i32| bottom - (bottom - top) * n as f32 / 40.0;
     // the grid: 0 to 40, every 10
     for n in [0, 10, 20, 30, 40] {
@@ -313,7 +336,7 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     let note = if steps.is_empty() {
         "No exaltation recorded yet for this class: they show up here as the game reports them."
     } else {
-        "Time played with the class, from left to right; each step up an exaltation."
+        "Left to right as in the chart above, the exaltations as they came; each step up an exaltation level."
     };
     crate::jtext::draw(&painter, pos2(left, bottom + 54.0), Align2::LEFT_CENTER, note, &small, p.ink_muted);
 }
@@ -327,40 +350,19 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     let small = text(16.0);
     let visits = visits(ui, app, class);
-    // each stat's gains: when, progress before and after, where
-    let mut gains: Vec<Vec<(i64, i32, i32, String)>> = vec![Vec::new(); 8];
-    for &(i, _, end, _) in visits.iter() {
-        let v = &app.dungeon_visits.visits[i];
-        for e in v.exalts.iter().filter(|e| e.class_type == class && e.after > e.before) {
-            if let Some(g) = usize::try_from(e.stat).ok().and_then(|s| gains.get_mut(s)) {
-                g.push((end, e.before, e.after, v.dungeon.clone()));
-            }
-        }
-    }
-    for g in &mut gains {
-        g.sort_by_key(|x| x.0);
-    }
+    let gains = gains_of(app, class, &visits);
     let now: Vec<i32> = app.exalts.progress(class).cloned().unwrap_or_default();
     let row_h = 34.0;
     let w = ui.available_width();
     let (r, _) = ui.allocate_exact_size(vec2(w, 34.0 + 8.0 * row_h + 6.0), Sense::hover());
     let painter = ui.painter().clone();
-    let (left, right) = (r.left() + 150.0, r.right() - 190.0);
+    let (left, right) = edges(r);
     let top = r.top() + 30.0;
     crate::jtext::draw(&painter, pos2(r.left(), r.top() + 8.0), Align2::LEFT_CENTER, "Every exaltation, stat by stat", &text(19.0), p.ink);
     let max = THRESHOLDS[4];
     // across: every exaltation gained, one after another as they came (all stats): the axis grows with each one
-    let mut order: Vec<(i64, usize, usize)> =
-        gains.iter().enumerate().flat_map(|(row, g)| g.iter().enumerate().map(move |(k, x)| (x.0, row, k))).collect();
-    order.sort();
-    let mut at: Vec<Vec<i32>> = gains.iter().map(|g| vec![0; g.len()]).collect();
-    let mut total = 0;
-    for &(_, row, k) in &order {
-        at[row][k] = total;
-        let x = &gains[row][k];
-        total += (x.2.min(max) - x.1.min(max)).max(0);
-    }
-    let span = total.max(1) as f32;
+    let axis = Axis::of(&gains);
+    let span = axis.span();
     let x_at = |n: i32| left + (right - left) * (n as f32 / span);
     for (row, g) in gains.iter().enumerate() {
         let Some(&stat) = GAME_ORDER.get(row) else { continue };
@@ -380,7 +382,7 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             if gain == 0 {
                 continue;
             }
-            let (x0, x1) = (x_at(at[row][k]), x_at(at[row][k] + gain));
+            let (x0, x1) = (x_at(axis.start[row][k]), x_at(axis.start[row][k] + gain));
             let bar = Rect::from_min_max(pos2(x0, track.top() + 2.0), pos2((x1 - 1.0).max(x0 + 2.0), track.bottom() - 2.0));
             painter.rect_filled(bar, 2.0, colour);
             if bar.width() > 26.0 {
