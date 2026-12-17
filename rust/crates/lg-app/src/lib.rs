@@ -90,6 +90,9 @@ pub enum Heard {
     Trade,
 }
 
+/// How many dungeon visits' loot is kept to share.
+pub const DUNGEON_LOOT_KEPT: usize = 30;
+
 pub struct App {
     pub world: World,
     /// What was heard since the window last took it (`take_heard`).
@@ -141,6 +144,8 @@ pub struct App {
     pub loot_shown: bool,
     /// The latest bag with something shareable that dropped for you, until shared (the "Share this bag" overlay).
     pub share_bag: Option<discord::ShareBag>,
+    /// The latest dungeon visits' shareable loot, oldest first (this session's; at most [`DUNGEON_LOOT_KEPT`]).
+    pub dungeon_loot: Vec<discord::DungeonLoot>,
     pub friends_asked: i64,
     pub missions: missions::Missions,
     pub zone: localtime::Zone,
@@ -297,6 +302,7 @@ impl App {
             updated_exalts: false,
             loot_shown: false,
             share_bag: None,
+            dungeon_loot: Vec::new(),
             friends_asked: 0,
             missions: java_data.map(missions::Missions::import).unwrap_or_default(),
             zone: localtime::Zone::system(),
@@ -848,10 +854,43 @@ impl App {
                             .filter(|n| !n.is_empty())
                             .or_else(|| self.characters.player_name.clone())
                             .unwrap_or_default();
+                        // the character you play as it looks: its skin and dyes as the character card has them (kept
+                        // as they were while an ability transforms you); else your class, undyed
+                        let look = match self.characters.playing() {
+                            Some(c) => (if c.skin > 0 { c.skin } else { c.class_type }, c.tex1, c.tex2),
+                            None => me.map_or((0, 0, 0), |m| (m.object_type, 0, 0)),
+                        };
+                        let map_seed = self.world.map.as_ref().map_or(-1, |m| m.seed);
+                        // the dungeon's loot so far, for sharing it all once you left
+                        if let Some(start) = self.dungeon_visits.current.as_ref().map(|v| v.start) {
+                            if self.dungeon_loot.last().is_none_or(|d| d.start != start) {
+                                self.dungeon_loot.push(discord::DungeonLoot {
+                                    start,
+                                    map: map.clone(),
+                                    map_seed,
+                                    who: who.clone(),
+                                    look,
+                                    bags: Vec::new(),
+                                    items: Vec::new(),
+                                });
+                                let over = self.dungeon_loot.len().saturating_sub(DUNGEON_LOOT_KEPT);
+                                self.dungeon_loot.drain(..over);
+                            }
+                            let d = self.dungeon_loot.last_mut().expect("just pushed");
+                            match d.bags.iter_mut().find(|b| b.0 == bag.object_type) {
+                                Some(b) => b.1 += 1,
+                                None => d.bags.push((bag.object_type, 1)),
+                            }
+                            for (i, id) in items.iter().enumerate() {
+                                if self.world.data().items.item(*id).is_some_and(lg_gamedata::items::Item::is_shareable) {
+                                    d.items.push((*id, enchants.get(i).cloned().unwrap_or_default()));
+                                }
+                            }
+                        }
                         self.share_bag = Some(discord::ShareBag {
                             at: now,
                             id: bag.id,
-                            map_seed: self.world.map.as_ref().map_or(-1, |m| m.seed),
+                            map_seed,
                             pos: bag.pos.map(|p| (p.x, p.y)),
                             gone: false,
                             bag: bag.object_type,
@@ -859,11 +898,7 @@ impl App {
                             enchants: enchants.clone(),
                             map: map.clone(),
                             who,
-                            look: me.map_or((0, 0, 0), |m| {
-                                let skin = m.value(lg_world::stats::SKIN_ID).unwrap_or(0);
-                                let tex = |k| m.value(k).unwrap_or(0);
-                                (if skin > 0 { skin } else { m.object_type }, tex(lg_world::stats::TEX1), tex(lg_world::stats::TEX2))
-                            }),
+                            look,
                             shared: false,
                         });
                     }
@@ -891,6 +926,15 @@ impl App {
                 b.gone = !far;
             }
         }
+    }
+
+    /// The dungeon whose loot the Share overlay offers: the latest one with shareable loot, once you left it, until
+    /// you are in another dungeon.
+    pub fn dungeon_to_share(&self) -> Option<&discord::DungeonLoot> {
+        let d = self.dungeon_loot.last().filter(|d| !d.items.is_empty())?;
+        let seed = self.world.map.as_ref().map_or(-1, |m| m.seed);
+        let elsewhere = self.dungeon_visits.current.as_ref().is_some_and(|v| v.start != d.start);
+        (seed != d.map_seed && !elsewhere).then_some(d)
     }
 
     /// Everything, for the comparison with Java: the world, then the records.

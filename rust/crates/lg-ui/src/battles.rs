@@ -1375,6 +1375,9 @@ fn detail(ui: &mut Ui, c: &mut Ctx, v: &Visit, current: bool, side: Rect) -> Opt
             },
         );
         let drops = visit_drops(app, v, current);
+        // its shareable loot on one card, posted to your webhooks on a click
+        let can_share = crate::loot_card::of_visit(app, v, current).is_some();
+        let v_start = v.start;
         y += widgets::section_box(
             ui,
             &p,
@@ -1382,7 +1385,27 @@ fn detail(ui: &mut Ui, c: &mut Ctx, v: &Visit, current: bool, side: Rect) -> Opt
             w,
             "Loot",
             fixed::GOLD,
-            |_, _| {},
+            |ui, ar| {
+                if !can_share {
+                    return;
+                }
+                use crate::discord_state::{Post, share};
+                let (label, note) = match share() {
+                    Post::Sending(k) if k == v_start => ("Sending...", None),
+                    Post::Sent { bag: k, at } if k == v_start && now - at < 8_000 => ("Share", Some(("Posted", fixed::GREEN))),
+                    Post::Failed { bag: k, at, .. } if k == v_start && now - at < 15_000 => ("Share", Some(("Failed", fixed::RED))),
+                    _ => ("Share", None),
+                };
+                let bw = jtext::width(ui.painter(), &label.to_uppercase(), &widgets::small()) + 28.0;
+                let br = Rect::from_min_size(pos2(ar.right() - bw, ar.top()), vec2(bw, ar.height()));
+                if crate::inventory::button(ui, &p, br, label, false, "share-dungeon") && label == "Share" {
+                    c_asks.borrow_mut().push(Ask::Discord(crate::window::DiscordAsk::ShareVisit(v_start)));
+                }
+                widgets::tip(ui, br, ("share-dungeon", v_start), "Post this dungeon's loot as one card to your Discord webhooks");
+                if let Some((t, c)) = note {
+                    jtext::draw(ui.painter(), pos2(br.left() - 10.0, br.center().y), Align2::RIGHT_CENTER, t, &text(17.0), c);
+                }
+            },
             |ui, r| {
                 let painter = ui.painter().clone();
                 if drops.is_empty() {

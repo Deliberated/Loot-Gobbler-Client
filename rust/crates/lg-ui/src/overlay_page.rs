@@ -34,7 +34,7 @@ const OVERLAYS: [Overlay; 5] = [
     Overlay {
         id: "share",
         title: "Share this bag",
-        description: "When a bag with a UT, ST or top-tier item, an essence, a set token or an engraving drops for you, it shows the bag: click it to post it as a loot card to your Discord webhooks (Social > Discord). Nothing is posted without the click.",
+        description: "When a bag with a UT, ST or top-tier item, an essence, a set token or an engraving drops for you, it shows the bag: click it to post it as a loot card to your Discord webhooks (Social > Discord). Once you leave a dungeon it offers all that dungeon's loot on one card (SHARE ALL). Nothing is posted without the click.",
     },
 ];
 
@@ -277,10 +277,10 @@ fn samples(
             overlays::dps_overlay(painter, at, "Main boss", &lines, 24.0);
         }
         "share" => {
-            // empty, then a white and an orange bag to share
+            // empty, then a white bag to share, then a dungeon left (its highest bag an orange one)
             use overlays::ShareNote;
             let mut x = at.x;
-            for (bag, note) in [(None, ShareNote::Empty), (Some(1292), ShareNote::Ready), (Some(1295), ShareNote::Ready)] {
+            for (bag, note) in [(None, ShareNote::Empty), (Some(1292), ShareNote::Ready), (Some(1295), ShareNote::All)] {
                 let s = overlays::share_bag(painter, ctx, icons, data, pos2(x, at.y), bag, note, false);
                 x += s.x + 16.0;
             }

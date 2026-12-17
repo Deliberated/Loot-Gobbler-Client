@@ -122,6 +122,73 @@ pub fn test(data: &GameData, seed: u64, n: usize, who: &str, look: (i32, i32, i3
     Card { bag, items, place: place.to_string(), who: who.to_string(), look, subtitle: the_bag(colour, who), bags: Vec::new() }
 }
 
+/// One card of many items: the same item with the same rarity added up (`items`: id, rarity, enchantments' names).
+fn gathered(place: &str, who: &str, look: (i32, i32, i32), bags: Vec<(i32, u32)>, items: Vec<(i32, Option<usize>, Vec<String>)>) -> Card {
+    let mut out: Vec<CardItem> = Vec::new();
+    for (id, rarity, enchants) in items {
+        match out.iter_mut().find(|c| c.id == id && c.rarity == rarity) {
+            Some(c) => c.count += 1,
+            None => out.push(CardItem { id, rarity, enchants, count: 1 }),
+        }
+    }
+    let name = if who.is_empty() { "Someone" } else { who };
+    Card {
+        bag: top_bag(&bags),
+        items: out,
+        place: place.to_string(),
+        who: who.to_string(),
+        look,
+        subtitle: format!("{name}'s loot from {place}"),
+        bags,
+    }
+}
+
+/// A dungeon's shareable loot, gathered as it dropped, on one card.
+pub fn of_dungeon(data: &GameData, d: &lg_app::discord::DungeonLoot) -> Card {
+    let items = d
+        .items
+        .iter()
+        .map(|(id, code)| {
+            let c = card_item(data, *id, code);
+            (c.id, c.rarity, c.enchants)
+        })
+        .collect();
+    gathered(&d.map, &d.who, d.look, d.bags.clone(), items)
+}
+
+/// A dungeon visit's loot on one card: as it was gathered when it dropped (this session), else from the collection's
+/// drops (the items it tracks); None without any shareable item.
+pub fn of_visit(app: &lg_app::App, v: &lg_app::dungeon_visits::Visit, current: bool) -> Option<Card> {
+    let data = app.world.data();
+    if let Some(d) = app.dungeon_loot.iter().find(|d| d.start == v.start).filter(|d| !d.items.is_empty()) {
+        return Some(of_dungeon(data, d));
+    }
+    let end = if current { i64::MAX } else { v.start + v.duration_ms.max(0) + 60_000 };
+    let mut bags: Vec<(i32, u32)> = Vec::new();
+    let mut items = Vec::new();
+    for (id, f) in app.collection.drops_in(&v.dungeon, v.start, end) {
+        let Some(item) = data.items.item(id).filter(|i| i.is_shareable()) else { continue };
+        if let Some(b) = crate::profile::bag_id(&f.bag) {
+            match bags.iter_mut().find(|x| x.0 == b) {
+                Some(x) => x.1 += 1,
+                None => bags.push((b, 1)),
+            }
+        }
+        let ids: Vec<i32> = f.enchant_ids.iter().flatten().copied().filter(|e| *e >= 0).collect();
+        let enchants =
+            ids.iter().filter_map(|e| i16::try_from(*e).ok().and_then(|e| data.enchants.get(&e)).and_then(|e| e.name.clone())).collect();
+        items.push((id, item.enchant_slots.is_some().then(|| ids.len().min(4)), enchants));
+    }
+    if items.is_empty() {
+        return None;
+    }
+    let (who, look) = v.look.as_ref().map_or_else(
+        || (app.characters.player_name.clone().unwrap_or_default(), (0, 0, 0)),
+        |l| (l.player.split(',').next().unwrap_or("").trim().to_string(), (if l.skin > 0 { l.skin } else { l.class_type }, l.tex1, l.tex2)),
+    );
+    Some(gathered(&v.dungeon, &who, look, bags, items))
+}
+
 /// The highest of these bags: the later in the game's list of bags, the higher (a boosted one as its plain colour).
 pub fn top_bag(bags: &[(i32, u32)]) -> i32 {
     let rank = |bag: i32| {

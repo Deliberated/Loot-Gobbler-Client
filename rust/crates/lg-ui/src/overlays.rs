@@ -531,6 +531,8 @@ pub enum ShareNote {
     Empty,
     /// A bag to share: click it.
     Ready,
+    /// The dungeon you left, all its loot on one card: click it.
+    All,
     Sending,
     Shared,
     Failed,
@@ -575,6 +577,7 @@ pub fn share_bag(
     let (t, c) = match note {
         ShareNote::Empty => ("NO BAG", Color32::from_rgb(0x8A, 0x82, 0x72)),
         ShareNote::Ready => ("SHARE", gold),
+        ShareNote::All => ("SHARE ALL", gold),
         ShareNote::Sending => ("SENDING", TEXT),
         ShareNote::Shared => ("SHARED", Color32::from_rgb(0x6C, 0xCF, 0x70)),
         ShareNote::Failed => ("FAILED", Color32::from_rgb(0xF0, 0x7A, 0x6E)),

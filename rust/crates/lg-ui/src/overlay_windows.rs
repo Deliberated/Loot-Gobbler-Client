@@ -24,14 +24,18 @@ const CLICK_SLOP: f32 = 4.0;
 /// The Share this bag overlay's bag (one with something shareable, not shared yet) and what it says.
 pub fn share_now(app: &App, now: i64) -> (Option<i32>, overlays::ShareNote) {
     use crate::discord_state::Post;
+    use crate::discord_state::sent;
     use overlays::ShareNote;
-    let bag = app.share_bag.as_ref().filter(|b| b.ready(now));
+    // the bag to share, else the dungeon you left (its highest bag shown)
+    let offer = match app.share_bag.as_ref().filter(|b| b.ready(now) && !sent(b.at)) {
+        Some(b) => Some((b.at, b.bag, false)),
+        None => app.dungeon_to_share().filter(|d| !sent(d.start)).map(|d| (d.start, crate::loot_card::top_bag(&d.bags), true)),
+    };
     let post = crate::discord_state::share();
-    match (bag, post) {
-        (Some(b), Post::Sending(k)) if k == b.at => (Some(b.bag), ShareNote::Sending),
-        (Some(b), Post::Sent { bag: k, .. }) if k == b.at => (None, ShareNote::Empty),
-        (Some(b), Post::Failed { bag: k, at, .. }) if k == b.at && now - at < 8_000 => (Some(b.bag), ShareNote::Failed),
-        (Some(b), _) => (Some(b.bag), ShareNote::Ready),
+    match (offer, post) {
+        (Some((k0, bag, _)), Post::Sending(k)) if k == k0 => (Some(bag), ShareNote::Sending),
+        (Some((k0, bag, _)), Post::Failed { bag: k, at, .. }) if k == k0 && now - at < 8_000 => (Some(bag), ShareNote::Failed),
+        (Some((_, bag, all)), _) => (Some(bag), if all { ShareNote::All } else { ShareNote::Ready }),
         (None, Post::Sent { at, .. }) if now - at < 4_000 => (None, ShareNote::Shared),
         (None, _) => (None, ShareNote::Empty),
     }

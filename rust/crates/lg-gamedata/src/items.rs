@@ -207,7 +207,9 @@ impl Item {
             return false;
         }
         let equippable = self.is_collectible() && self.slot_type != 0 && self.slot_type != 10;
-        equippable || (self.is_forge_material() && matches!(self.forge_kind(), 0 | 1 | 3))
+        // set tokens: only the real ones ("... Set Token"), not other tokens that stack with them
+        let kind = if self.is_forge_material() { Some(self.forge_kind()) } else { None };
+        equippable || matches!(kind, Some(0 | 3)) || (kind == Some(1) && self.name.to_lowercase().contains("set token"))
     }
 
     pub fn tier_tag(&self) -> String {

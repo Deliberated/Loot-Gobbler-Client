@@ -124,6 +124,22 @@ impl ShareBag {
     }
 }
 
+/// A dungeon visit's shareable loot, gathered bag by bag as it dropped: to share all of it on one card.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DungeonLoot {
+    /// The visit's start (`Visit.start`): which visit it is.
+    pub start: i64,
+    /// The dungeon (the map's name) and its seed: offered once you left it.
+    pub map: String,
+    pub map_seed: i32,
+    pub who: String,
+    pub look: (i32, i32, i32),
+    /// The bags that dropped with something shareable (object type, how many).
+    pub bags: Vec<(i32, u32)>,
+    /// Their shareable items (id, enchantment code).
+    pub items: Vec<(i32, String)>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

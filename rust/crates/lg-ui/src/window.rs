@@ -200,8 +200,10 @@ pub enum DiscordAsk {
     Check(String),
     /// A sample bag posted to every webhook.
     Test,
-    /// The latest white or orange bag posted to every webhook.
+    /// The Share overlay's bag (else the dungeon it offers) posted to every webhook.
     Share,
+    /// A dungeon visit's loot (the visit's start) posted to every webhook.
+    ShareVisit(i64),
 }
 
 pub fn ask_later(ctx: &egui::Context, ask: Ask) {

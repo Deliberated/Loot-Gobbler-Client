@@ -297,11 +297,29 @@ impl Gui {
                 (lg_ui::loot_card::test(self.app.world.data(), now as u64, n, &who, look, &place), 0, true)
             }
             DiscordAsk::Share => {
-                let Some(b) = self.app.share_bag.as_ref().filter(|b| b.ready(now)) else { return };
-                if matches!(ds::share(), Post::Sending(k) | Post::Sent { bag: k, .. } if k == b.at) {
+                // the bag, else the dungeon you left
+                let data = self.app.world.data();
+                let (card, key) = match self.app.share_bag.as_ref().filter(|b| b.ready(now) && !ds::sent(b.at)) {
+                    Some(b) => (lg_ui::loot_card::of_bag(data, b), b.at),
+                    None => {
+                        let Some(d) = self.app.dungeon_to_share().filter(|d| !ds::sent(d.start)) else { return };
+                        (lg_ui::loot_card::of_dungeon(data, d), d.start)
+                    }
+                };
+                if matches!(ds::share(), Post::Sending(k) if k == key) {
                     return;
                 }
-                (lg_ui::loot_card::of_bag(self.app.world.data(), b), b.at, false)
+                (card, key, false)
+            }
+            DiscordAsk::ShareVisit(start) => {
+                let v = &self.app.dungeon_visits;
+                let current = v.current.as_ref().is_some_and(|c| c.start == start);
+                let Some(visit) = v.current.iter().chain(v.visits.iter()).find(|x| x.start == start) else { return };
+                let Some(card) = lg_ui::loot_card::of_visit(&self.app, visit, current) else { return };
+                if matches!(ds::share(), Post::Sending(k) if k == start) {
+                    return;
+                }
+                (card, start, false)
             }
         };
         let set = move |p: Post| if test { ds::set_test(p) } else { ds::set_share(p) };
