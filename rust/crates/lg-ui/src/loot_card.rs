@@ -24,8 +24,8 @@ pub struct Card {
     pub who: String,
     pub look: (i32, i32, i32),
     pub subtitle: String,
-    /// A whole dungeon's loot instead of one bag: the bags that dropped (object type, how many); the title is then
-    /// the dungeon, with its portal where the bag goes.
+    /// A whole dungeon's loot instead of one bag: the bags that dropped (object type, how many); `bag` is then the
+    /// highest of them.
     pub bags: Vec<(i32, u32)>,
 }
 
@@ -122,6 +122,15 @@ pub fn test(data: &GameData, seed: u64, n: usize, who: &str, look: (i32, i32, i3
     Card { bag, items, place: place.to_string(), who: who.to_string(), look, subtitle: the_bag(colour, who), bags: Vec::new() }
 }
 
+/// The highest of these bags: the later in the game's list of bags, the higher (a boosted one as its plain colour).
+pub fn top_bag(bags: &[(i32, u32)]) -> i32 {
+    let rank = |bag: i32| {
+        let colour = lg_app::discord::bag_colour(bag);
+        lg_gamedata::LOOT_BAGS.iter().position(|(id, _)| lg_app::discord::bag_colour(*id) == colour).unwrap_or(0)
+    };
+    bags.iter().map(|b| b.0).max_by_key(|b| rank(*b)).unwrap_or(1292)
+}
+
 /// Mockup: a sample dungeon's loot (`place`) all together, as yours: a few bags, their shareable items added up.
 pub fn test_dungeon(data: &GameData, seed: u64, who: &str, look: (i32, i32, i32), place: &str) -> Card {
     let mut s = seed | 1;
@@ -155,8 +164,16 @@ pub fn test_dungeon(data: &GameData, seed: u64, who: &str, look: (i32, i32, i32)
     add(pick(&pool, next()), Some(1), 3);
     add(pick(&mats, next()), None, 4);
     add(pick(&mats, next()), None, 1);
-    let bags = vec![(1708, 1), (1295, 1), (1292, 3), (1291, 2)];
-    Card { bag: 1292, items, place: place.to_string(), who: who.to_string(), look, subtitle: format!("{who}'s loot from {place}"), bags }
+    let bags = vec![(1295, 1), (1292, 3), (1291, 2)];
+    Card {
+        bag: top_bag(&bags),
+        items,
+        place: place.to_string(),
+        who: who.to_string(),
+        look,
+        subtitle: format!("{who}'s loot from {place}"),
+        bags,
+    }
 }
 
 struct Canvas {
@@ -401,8 +418,7 @@ pub fn png(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card) -> Vec<
     }
     // the headline
     let colour = lg_app::discord::bag_colour(card.bag);
-    let whole = !card.bags.is_empty();
-    let title = if whole { card.place.clone() } else { format!("{colour} Bag") };
+    let title = format!("{colour} Bag");
     let tc = match colour {
         "White" => ink,
         "Red" => RED,
@@ -415,7 +431,6 @@ pub fn png(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card) -> Vec<
         "Egg" | "Soulbound" => ink,
         _ => ST,
     };
-    let tc = if whole { ink } else { tc };
     let st = |cv: &mut Canvas, f: &FontRef, px: f32, x: f32, y: f32, s: &str, c: Rgb| {
         if let Some(sh) = shadow {
             let o = (px / 24.0).max(1.0);
@@ -432,8 +447,7 @@ pub fn png(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card) -> Vec<
     let portal_im = |icons: &mut Icons, size: u32| portal.and_then(|p| icons.native(data, p)).map(|im| outlined(&im, size));
     let skin = |icons: &mut Icons, size: u32| icons.skin_picture(data, look.0, look.1, look.2, size);
     // the bag big at the left, its colour's name and "from [the dungeon's portal]" beside it
-    let big = if whole { portal_im(icons, 104) } else { bag_im(icons, 104) };
-    if let Some(o) = big {
+    if let Some(o) = bag_im(icons, 104) {
         cv.shadow(&o, pad - 4, 40, 3.0, dark);
         cv.image(&o, pad - 4, 40);
     }
@@ -442,24 +456,8 @@ pub fn png(icons: &mut Icons, data: &GameData, p: &Palette, card: &Card) -> Vec<
     let sk = (look.0 > 0).then(|| skin(icons, 88));
     let char_top = 30 + sk.as_ref().and_then(first_row).unwrap_or(0);
     let tx = (pad + 128) as f32;
-    // a long dungeon name smaller, to stay clear of the character
-    let room = (cx - 52) as f32 - tx;
-    let tpx = (54.0 * room / width(&head, 54.0, &title)).min(54.0);
-    st(&mut cv, &head, tpx, tx, char_top as f32 - ink_top(&head, tpx, &title), &title, tc);
-    if whole {
-        // the bags that dropped, each with how many
-        let mut bx = tx;
-        for (bag, k) in &card.bags {
-            if let Some(o) = icons.object_image(data, *bag).map(|im| outlined(&im, 48)) {
-                cv.shadow(&o, bx as i32, 96, 2.0, dark);
-                cv.image(&o, bx as i32, 96);
-                bx += o.w as f32 + 2.0;
-            }
-            let t = format!("{k}×");
-            st(&mut cv, &body, 26.0, bx, 112.0, &t, muted);
-            bx += width(&body, 26.0, &t) + 14.0;
-        }
-    } else if let Some(o) = portal_im(icons, 60) {
+    st(&mut cv, &head, 54.0, tx, char_top as f32 - ink_top(&head, 54.0, &title), &title, tc);
+    if let Some(o) = portal_im(icons, 60) {
         st(&mut cv, &body, 28.0, tx, 114.0, "from", muted);
         let ox = (tx + width(&body, 28.0, "from") + 18.0) as i32;
         cv.shadow(&o, ox, 86, 2.0, dark);
