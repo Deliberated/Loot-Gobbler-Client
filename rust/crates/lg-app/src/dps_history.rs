@@ -11,6 +11,9 @@ const GUILD_HALL: &str = "{s.guildhall}";
 pub const WEAPON_RACK: i32 = 480;
 /// A shooting range test takes 5 seconds: a block lasts at most this long.
 const TEST_MS: i64 = 6000;
+/// Hits after a test's window are only a new test after this long a pause; sooner, they are the last shots of the
+/// test that ended, and do not count.
+const TEST_GAP_MS: i64 = 1500;
 /// Moonlight Village's bosses, which carry no boss label (Java `MoonlightLog.BOSSES`).
 pub const MOONLIGHT_BOSSES: [i32; 4] = [20450, 20451, 20452, 20493];
 
@@ -496,7 +499,8 @@ fn new_run(dungeon: &str, duration_ms: i64, now: i64) -> Run {
 }
 
 /// Java `shootingRange`: a guild hall visit, one block per test (at most 6 seconds from its first hit, and anew
-/// whenever your equipment differs from your previous hit), holding your damage.
+/// whenever your equipment differs from your previous hit), holding your damage. Hits after a block's 6 seconds
+/// without a pause before them are that test's last shots, not a new test, and are left out.
 fn shooting_range(f: &Fight, now: i64) -> Option<Run> {
     let mut mine = Vec::new();
     for e in f.hits() {
@@ -516,10 +520,17 @@ fn shooting_range(f: &Fight, now: i64) -> Option<Run> {
     let mut run = new_run("Guild Hall", f.dungeon_time, now);
     run.guild_hall = true;
     let mut spans: Vec<[i64; 2]> = Vec::new();
+    let mut last_hit = i64::MIN;
     for d in mine {
         let owner = f.entity(d.owner.expect("yours")).expect("yours");
-        let new_test = !run.bosses.is_empty() && d.time - spans.last().expect("a block")[0] >= TEST_MS;
-        if run.bosses.is_empty() || new_test || run.bosses.last().expect("a block").loadout != d.owner_inventory {
+        let gap = d.time.saturating_sub(last_hit);
+        last_hit = d.time;
+        let over = !run.bosses.is_empty() && d.time - spans.last().expect("a block")[0] >= TEST_MS;
+        let same = run.bosses.last().is_some_and(|b| b.loadout == d.owner_inventory);
+        if over && same && gap < TEST_GAP_MS {
+            continue; // the test that ended still landing its last shots
+        }
+        if run.bosses.is_empty() || over || !same {
             let id = run.bosses.len() as i32 + 1;
             let you = PlayerRow {
                 name: f.name(owner).ok()?.unwrap_or_else(|| "?".into()),
