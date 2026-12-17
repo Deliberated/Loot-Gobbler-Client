@@ -327,7 +327,6 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     let small = text(13.0);
     let visits = visits(ui, app, class);
-    let played = Played::of(app, class, &visits);
     // each stat's gains: when, progress before and after, where
     let mut gains: Vec<Vec<(i64, i32, i32, String)>> = vec![Vec::new(); 8];
     for &(i, _, end, _) in visits.iter() {
@@ -349,77 +348,38 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     let (left, right) = (r.left() + 150.0, r.right() - 190.0);
     let top = r.top() + 30.0;
     crate::jtext::draw(&painter, pos2(r.left(), r.top() + 8.0), Align2::LEFT_CENTER, "Every exaltation, stat by stat", &text(17.0), p.ink);
-    let span = played.total().max(1) as f32;
-    let x_at = |t: i64| left + (right - left) * (played.before(t) as f32 / span).clamp(0.0, 1.0);
     let max = THRESHOLDS[4];
+    // the whole width is a stat's 75 exaltations
+    let x_at = |n: i32| left + (right - left) * (n.clamp(0, max) as f32 / max as f32);
     for (row, g) in gains.iter().enumerate() {
         let Some(&stat) = GAME_ORDER.get(row) else { continue };
         let y = top + row as f32 * row_h;
         let track = Rect::from_min_max(pos2(left, y + 6.0), pos2(right, y + row_h - 6.0));
         painter.rect_filled(track, 3.0, p.header.gamma_multiply(0.6));
+        // where each of the 5 levels is reached
+        for &need in &THRESHOLDS[..4] {
+            let x = x_at(need);
+            painter.line_segment([pos2(x, track.top()), pos2(x, track.bottom())], Stroke::new(1.0, p.ink_muted.gamma_multiply(0.35)));
+        }
         // the stat: its pot and name
         if let Some(t) = lg_app::levelling::pot_item(data, stat, false).and_then(|id| icons.object(ui.ctx(), data, id, 22)) {
             painter.image(t.id(), Rect::from_center_size(pos2(r.left() + 11.0, track.center().y), vec2(22.0, 22.0)), full, Color32::WHITE);
         }
         crate::jtext::draw(&painter, pos2(r.left() + 28.0, track.center().y), Align2::LEFT_CENTER, STATS[stat], &small, p.ink_soft);
         let have = now.get(row).copied().unwrap_or_else(|| g.last().map_or(0, |x| x.2));
-        // the levels reached before any gain was seen: one block up to the first gain (or a short one)
-        let done_at = |need: i32| g.iter().find(|x| x.2 >= need).map(|x| x.0);
-        let before = THRESHOLDS
-            .iter()
-            .filter(|&&need| done_at(need).is_none() && have >= need)
-            .count()
-            .max(THRESHOLDS.iter().take_while(|&&need| g.first().is_some_and(|x| x.1 >= need)).count());
-        let mut prev_end = left;
-        if before > 0 {
-            let end = g.first().map_or(left + 60.0, |x| x_at(x.0)).max(left + 24.0);
-            let bar = Rect::from_min_max(pos2(left, track.top() + 2.0), pos2(end, track.bottom() - 2.0));
-            painter.rect_filled(bar, 2.0, p.ink_muted.gamma_multiply(0.35));
-            let t = if before == 1 { "1".to_string() } else { format!("1-{before}") };
-            if bar.width() > 30.0 {
-                crate::jtext::draw(&painter, bar.center(), Align2::CENTER_CENTER, &t, &text(12.0), p.ink);
-            }
-            let tip =
-                format!("{} exaltation{} {t} of 5: reached before the Gobbler saw a gain", STATS[stat], if before == 1 { "" } else { "s" });
-            widgets::quick_tip(ui, bar, ("exalt-before", class, row), &tip);
-            prev_end = end;
-        }
-        // then each level's bar: from the first gain past the level before (not before the bar before it ends) to the
-        // gain reaching it; the one under way open to now
-        for (lv, &need) in THRESHOLDS.iter().enumerate().skip(before) {
-            let from = if lv == 0 { 0 } else { THRESHOLDS[lv - 1] };
-            let done = done_at(need);
-            let Some(first) = g.iter().find(|x| x.2 > from) else { break };
-            let x0 = x_at(first.0).max(prev_end);
-            let x1 = done.map_or(right, x_at).max(x0 + 3.0);
-            prev_end = x1;
-            let bar = Rect::from_min_max(pos2(x0, track.top() + 2.0), pos2(x1, track.bottom() - 2.0));
-            if done.is_some() {
-                painter.rect_filled(bar, 2.0, p.gold.gamma_multiply(0.35 + 0.13 * lv as f32));
-            } else {
-                // under way: how far along, the rest outlined
-                let k = ((have - from) as f32 / (need - from) as f32).clamp(0.0, 1.0);
-                painter.rect_stroke(bar, 2.0, Stroke::new(1.0, p.gold.gamma_multiply(0.7)), egui::StrokeKind::Inside);
-                painter.rect_filled(
-                    Rect::from_min_max(bar.min, pos2(bar.left() + bar.width() * k, bar.bottom())),
-                    2.0,
-                    p.gold.gamma_multiply(0.25),
-                );
-            }
-            if bar.width() > 26.0 {
-                crate::jtext::draw(&painter, bar.center(), Align2::CENTER_CENTER, &format!("{}", lv + 1), &text(12.0), p.ink);
-            }
-            let tip = match done {
-                Some(t) => format!("{} exaltation {} of 5: reached {}", STATS[stat], lv + 1, app.zone.local_date_time(t)),
-                None => format!("{} exaltation {} of 5: {} of {} on the way", STATS[stat], lv + 1, have - from, need - from),
-            };
-            widgets::quick_tip(ui, bar, ("exalt-bar", class, row, lv), &tip);
-        }
-        // every gain: a tick
+        // a bar for each dungeon an exaltation came in: from the progress before it to after it, in the pot's colour
+        let colour = POT_COLOURS[stat];
         for (k, (t, before, after, place)) in g.iter().enumerate() {
-            let x = x_at(*t);
-            painter.line_segment([pos2(x, track.top()), pos2(x, track.bottom())], Stroke::new(1.5, p.gold));
+            let (x0, x1) = (x_at(*before), x_at(*after));
+            if x1 <= x0 {
+                continue;
+            }
+            let bar = Rect::from_min_max(pos2(x0, track.top() + 2.0), pos2((x1 - 1.0).max(x0 + 2.0), track.bottom() - 2.0));
+            painter.rect_filled(bar, 2.0, colour);
             let gain = after - before;
+            if bar.width() > 22.0 {
+                crate::jtext::draw(&painter, bar.center(), Align2::CENTER_CENTER, &format!("+{gain}"), &text(12.0), Color32::WHITE);
+            }
             let tip = format!(
                 "+{gain} {} ({} -> {} of {max}){}\n{}",
                 STATS[stat],
@@ -428,16 +388,23 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
                 if place.trim().is_empty() { String::new() } else { format!("\nin {place}") },
                 app.zone.local_date_time(*t)
             );
-            widgets::quick_tip(
-                ui,
-                Rect::from_center_size(pos2(x, track.center().y), vec2(6.0, track.height())),
-                ("exalt-tick", class, row, k),
-                &tip,
-            );
+            widgets::quick_tip(ui, bar, ("exalt-gain", class, row, k), &tip);
         }
         let label = if have >= max { "5 of 5".to_string() } else { format!("{} of 5  ({have}/{max})", lg_app::exalt_store::level(have)) };
         crate::jtext::draw(&painter, pos2(right + 16.0, track.center().y), Align2::LEFT_CENTER, &label, &small, p.gold);
     }
-    let note = "Time played with the class, from left to right: a bar per exaltation, a tick for each gain toward it.";
+    let note = "From 0 to 75 exaltations, left to right: a bar for each dungeon an exaltation came in; the lines mark the 5 levels.";
     crate::jtext::draw(&painter, pos2(left, top + 8.0 * row_h + 14.0), Align2::LEFT_CENTER, note, &small, p.ink_muted);
 }
+
+/// The potions' colours, by [`STATS`]: Life, Mana, Attack, Defense, Speed, Dexterity, Vitality, Wisdom.
+const POT_COLOURS: [Color32; 8] = [
+    Color32::from_rgb(0xE8, 0x4F, 0x7A),
+    Color32::from_rgb(0x4E, 0x6C, 0xE8),
+    Color32::from_rgb(0xA8, 0x4F, 0xD8),
+    Color32::from_rgb(0x6E, 0x72, 0x7E),
+    Color32::from_rgb(0x3F, 0xB8, 0x4E),
+    Color32::from_rgb(0xF0, 0x8A, 0x2E),
+    Color32::from_rgb(0xD8, 0x3A, 0x34),
+    Color32::from_rgb(0x3E, 0xB6, 0xD8),
+];
