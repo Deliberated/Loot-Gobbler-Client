@@ -403,11 +403,13 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     pts.push(pos2(right, y_of(n)));
     // an era pointed at lights its character too
     let area = Rect::from_min_max(pos2(left, top), pos2(right, bottom));
+    let mut pointed_era: Option<(f32, f32, i32)> = None;
     if lit.is_empty()
         && let Some(q) = ui.ctx().pointer_hover_pos().filter(|q| area.contains(*q) && ui.rect_contains_pointer(area))
         && let Some(e) = eras.iter().find(|e| q.x >= e.0 && q.x < e.1)
     {
         lit.push(e.2);
+        pointed_era = Some(*e);
     }
     // a dead character's place of death (its gravestone): where it was last seen
     let death_x = |id: i32| {
@@ -515,8 +517,9 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             painter.image(t.id(), *fr, full, tint);
         }
     }
-    // the lit characters' exaltations, stat by stat ("+3" and its pot), in their widest era
-    if let Some(era) = eras.iter().filter(|e| lit.contains(&e.2)).max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0))) {
+    // the lit characters' exaltations, stat by stat ("+3 (4%)" of the 75 and its pot), over the era pointed at (a
+    // face pointed at: its latest era, where it stands)
+    if let Some(era) = pointed_era.or_else(|| eras.iter().rev().find(|e| lit.contains(&e.2)).copied()) {
         let max = lg_app::exalt_store::THRESHOLDS[4];
         let mut sums = [0i32; 8];
         for (stat, g) in gains_of(app, class, &visits).iter().enumerate() {
@@ -531,7 +534,7 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             sums.iter().enumerate().filter(|(_, n)| **n > 0).filter_map(|(row, n)| Some((*GAME_ORDER.get(row)?, *n))).collect();
         if !parts.is_empty() {
             let f = text(16.0);
-            const CELL: f32 = 64.0;
+            const CELL: f32 = 104.0;
             let per = (((era.1 - era.0) / CELL).floor() as usize).clamp(2, 4).min(parts.len());
             let lines = parts.len().div_ceil(per);
             let (bw, bh) = (per as f32 * CELL + 8.0, lines as f32 * 26.0 + 8.0);
@@ -540,9 +543,10 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             painter.rect(panel, 4.0, p.paper.gamma_multiply(0.85), Stroke::new(1.0, p.gold.gamma_multiply(0.6)), egui::StrokeKind::Inside);
             for (k, (stat, n)) in parts.iter().enumerate() {
                 let at = panel.left_top() + vec2(4.0 + (k % per) as f32 * CELL, 4.0 + (k / per) as f32 * 26.0);
-                crate::jtext::draw(&painter, at + vec2(28.0, 13.0), Align2::RIGHT_CENTER, &format!("+{n}"), &f, p.ink);
+                let pct = (*n as f32 / max as f32 * 100.0).round() as i32;
+                crate::jtext::draw(&painter, at + vec2(70.0, 13.0), Align2::RIGHT_CENTER, &format!("+{n} ({pct}%)"), &f, p.ink);
                 if let Some(t) = lg_app::levelling::pot_item(data, *stat, false).and_then(|id| icons.object(ui.ctx(), data, id, 24)) {
-                    painter.image(t.id(), Rect::from_min_size(at + vec2(31.0, 1.0), vec2(24.0, 24.0)), full, Color32::WHITE);
+                    painter.image(t.id(), Rect::from_min_size(at + vec2(73.0, 1.0), vec2(24.0, 24.0)), full, Color32::WHITE);
                 }
             }
         }

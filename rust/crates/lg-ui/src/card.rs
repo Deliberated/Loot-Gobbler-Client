@@ -79,6 +79,8 @@ struct Layout {
     quick_w: f32,
     header_h: f32,
     skin_size: f32,
+    /// Where the card's contents start (lower for a dead character's halo).
+    top: f32,
     big: bool,
     sx: f32,
     char_right: f32,
@@ -143,8 +145,11 @@ fn layout(painter: &egui::Painter, icons: &mut Icons, data: &GameData, c: &Char,
     let header_right = char_right + text_w + if quick_w > 0.0 { 32.0 + quick_w } else { 0.0 };
     let row_right = row_x + 4.0 * TILE + 3.0 * TILE_GAP + if bag > 0 { BAG_GAP + BAG } else { 0.0 };
     let w = header_right.max(row_right) + PAD + CUT / 2.0;
-    let h = PAD * 2.0 + header_h + 14.0 + TILE;
+    // a dead character's halo: room above it
+    let top = PAD + if c.alive { 0.0 } else { skin_size * 0.14 };
+    let h = top + PAD + header_h + 14.0 + TILE;
     Layout {
+        top,
         size: vec2(w.ceil(), h.ceil()),
         name,
         fame,
@@ -224,12 +229,15 @@ pub fn paint(
     let gl = Color32::from_rgba_unmultiplied(gold_light.r(), gold_light.g(), gold_light.b(), 80);
     painter.add(Shape::closed_line(outline(at, k, 3.0, w - 3.0, h - 3.0, CUT - 1.2), Stroke::new(k, gl)));
     // the character, its class and fame
-    let y = PAD;
+    let y = l.top;
     let skin_y = if l.big { y } else { y + (l.header_h - SKIN) / 2.0 };
     let sprite = if c.skin > 0 { c.skin } else { c.class_type };
     if let Some(t) = icons.skin(ctx, data, sprite, c.tex1, c.tex2, (l.skin_size * k) as u32) {
         let r = Rect::from_min_size(at + vec2(l.sx, skin_y) * k, vec2(l.skin_size, l.skin_size) * k);
         shadow(painter, &t, r, if l.big { 5.0 } else { 4.0 }, k, dark);
+        if !c.alive {
+            crate::playbag::halo(painter, r, k * l.skin_size / 84.0);
+        }
         painter.image(t.id(), r, uv(), Color32::WHITE);
     }
     let (nf, ff) = (sc(&l.name_font), sc(&l.fame_font));

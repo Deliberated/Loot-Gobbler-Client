@@ -1054,7 +1054,8 @@ impl CharactersView {
                     let painter = ui.painter().clone();
                     let f20 = text(20.0);
                     let f = text(18.0);
-                    let face = Rect::from_min_size(r.min, vec2(84.0, 84.0));
+                    // room above the face for a dead one's halo
+                    let face = Rect::from_min_size(r.min + vec2(0.0, 18.0), vec2(84.0, 84.0));
                     let skin = if ch.skin > 0 { ch.skin } else { ch.class_type };
                     if let Some(t) = icons.skin(ui.ctx(), app.world.data(), skin, ch.tex1, ch.tex2, 84) {
                         if !ch.alive {
@@ -1072,7 +1073,7 @@ impl CharactersView {
                         Some(a) => format!("{} Fame ({a})", num(ch.fame)),
                         None => format!("{} Fame", num(ch.fame)),
                     };
-                    let t = jtext::draw(&painter, pos2(x, r.top() + 4.0), Align2::LEFT_TOP, &head, &f20, p.gold);
+                    let t = jtext::draw(&painter, pos2(x, face.top() + 4.0), Align2::LEFT_TOP, &head, &f20, p.gold);
                     // the time it played: in dungeons (the sniffer running in the Nexus or the vault is not play)
                     let made: i64 = Store::sessions(ch, 0).iter().map(|s| s.gained).sum();
                     let active = active_ms(ui, app, ch, 0);
