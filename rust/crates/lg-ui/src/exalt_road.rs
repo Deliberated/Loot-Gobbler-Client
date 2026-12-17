@@ -419,15 +419,16 @@ fn gantt(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
             let (x0, x1) = (x_at(axis.start[row][k]), x_at(axis.start[row][k] + gain));
             let bar = Rect::from_min_max(pos2(x0, track.top() + 2.0), pos2((x1 - 1.0).max(x0 + 2.0), track.bottom() - 2.0));
             if blink == Some(k) {
-                // blinking softly: lighter and darker, a gold frame round it
-                let lit = colour.lerp_to_gamma(Color32::WHITE, 0.45 * wave);
-                painter.rect_filled(bar.expand(1.5), 3.0, lit);
-                painter.rect_stroke(
-                    bar.expand(3.0),
-                    4.0,
-                    Stroke::new(1.5, p.gold.gamma_multiply(0.4 + 0.6 * wave)),
-                    egui::StrokeKind::Inside,
-                );
+                // blinking softly (a bright colour towards dark, a dark one towards light), a gold frame snug on it
+                let bright = 0.299 * colour.r() as f32 + 0.587 * colour.g() as f32 + 0.114 * colour.b() as f32 > 150.0;
+                let lit = if bright {
+                    colour.lerp_to_gamma(Color32::BLACK, 0.35 * wave)
+                } else {
+                    colour.lerp_to_gamma(Color32::WHITE, 0.45 * wave)
+                };
+                let framed = bar.expand(2.0);
+                painter.rect_filled(framed, 3.0, lit);
+                painter.rect_stroke(framed, 3.0, Stroke::new(2.0, p.gold.gamma_multiply(0.4 + 0.6 * wave)), egui::StrokeKind::Inside);
                 ui.ctx().request_repaint();
             } else {
                 painter.rect_filled(bar, 2.0, colour);
