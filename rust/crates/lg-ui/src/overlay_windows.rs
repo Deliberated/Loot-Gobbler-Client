@@ -37,6 +37,8 @@ pub fn share_now(app: &App, now: i64) -> (Option<i32>, overlays::ShareNote) {
         (Some((k0, bag, _)), Post::Sending(k)) if k == k0 => (Some(bag), ShareNote::Sending),
         (Some((k0, bag, _)), Post::Failed { bag: k, at, .. }) if k == k0 && now - at < 8_000 => (Some(bag), ShareNote::Failed),
         (Some((_, bag, all)), _) => (Some(bag), if all { ShareNote::All } else { ShareNote::Ready }),
+        // posted: the dungeon's bag stays (not pressable) while you are in it, until the next loot
+        (None, _) if let Some(d) = app.dungeon_here() => (Some(crate::loot_card::top_bag(&d.bags)), ShareNote::Shared),
         (None, Post::Sent { at, .. }) if now - at < 4_000 => (None, ShareNote::Shared),
         (None, _) => (None, ShareNote::Empty),
     }

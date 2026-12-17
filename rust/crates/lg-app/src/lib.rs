@@ -949,6 +949,12 @@ impl App {
         (!elsewhere).then_some(d)
     }
 
+    /// The loot of the dungeon you are in, posted or not: the Share overlay keeps showing its bag while you stay.
+    pub fn dungeon_here(&self) -> Option<&discord::DungeonLoot> {
+        let v = self.dungeon_visits.current.as_ref()?;
+        self.dungeon_loot.last().filter(|d| !d.items.is_empty() && d.of(v.start))
+    }
+
     /// What the Share overlay posts: the dungeon's loot so far (its bags all in it), else a bag that dropped outside
     /// it (the realm's) while it still lies there. `sent`: posted already this session.
     pub fn share_offer(&self, now: i64, sent: impl Fn(i64) -> bool) -> Option<discord::ShareOffer<'_>> {
