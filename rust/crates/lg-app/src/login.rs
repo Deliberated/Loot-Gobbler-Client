@@ -226,17 +226,8 @@ impl App {
         }
         // LootGUI.updateExaltStats: the loot boxes (and their item and enchant pings) start now
         self.loot_shown = true;
-        // new HashMap<>(RealmCharacter.exalts): its order
-        let keys: Vec<(i32, i32)> = self.realm_exalts.keys().map(|&k| (k, k)).collect();
-        let order = lg_world::fight::java_bucket_order(&keys, lg_world::fight::java_buckets_copied(keys.len()));
-        for cls in order {
-            let value = self.realm_exalts[&cls].clone();
-            if let (Some(kept), Some(v)) = (self.exalts.progress(cls).cloned(), value)
-                && kept != v
-            {
-                self.dungeon_visits.exalt_progress(cls, &kept, &v, now);
-            }
-        }
+        // the saved numbers against the game's at login: what was gained while the app was off comes from no one
+        // dungeon, so it goes to none (only kept as the class's numbers)
         let all: Vec<(i32, Option<Vec<i32>>)> = self.realm_exalts.iter().map(|(k, v)| (*k, v.clone())).collect();
         self.exalts.update_all(&all, now);
         self.profile.track_exalts(&self.exalts.changes, now);

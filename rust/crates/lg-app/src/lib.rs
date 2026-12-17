@@ -774,6 +774,9 @@ impl App {
 
     fn exalt_update(&mut self, x: &lg_protocol::packets::ExaltationUpdate, now: i64) {
         let cls = i32::from(x.obj_type);
+        // the class's first report since the app started: compared with the saved numbers, it holds everything gained
+        // while the app was off (several dungeons), so none of it goes to the dungeon you are in
+        let catch_up = self.realm_exalts.get(&cls).cloned().flatten().is_none();
         let Some(before) = self.realm_exalts.get(&cls).cloned().flatten().or_else(|| self.exalts.progress(cls).cloned()) else { return };
         let update = vec![
             x.dexterity_progress,
@@ -788,9 +791,11 @@ impl App {
         if before == update {
             return;
         }
-        self.dungeon_visits.exalt_progress(cls, &before, &update, now);
+        if !catch_up {
+            self.dungeon_visits.exalt_progress(cls, &before, &update, now);
+        }
         // the exaltations gained, to the character of the class played now
-        if let Some(me) = self.world.me().filter(|m| m.object_type == cls && m.char_id > 0) {
+        if let Some(me) = self.world.me().filter(|m| !catch_up && m.object_type == cls && m.char_id > 0) {
             let (id, place) = (me.char_id, lg_world::map_name(self.world.map.as_ref()));
             let fame = self.characters.get(id).map_or(0, |c| c.fame);
             self.levelling.exalted(id, &before, &update, &place, fame, now);

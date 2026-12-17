@@ -408,6 +408,7 @@ impl DungeonVisits {
                 d.visits = crate::gson::root_list(&text, read_visit).unwrap_or_default();
                 d.link_late_runs(dps);
                 d.late_exalts(exalts);
+                d.without_catch_up();
                 d.without_copies();
             }
             Err(_) => d.first_start(dps),
@@ -476,6 +477,22 @@ impl DungeonVisits {
                 self.dirty = true;
             }
         }
+    }
+
+    /// A dungeon gives one stat's exaltation: a visit holding several classes' or more than two stats' is the lump
+    /// of what was gained while the app was off (credited to the dungeon it started in), and holds none.
+    fn without_catch_up(&mut self) -> bool {
+        let mut changed = false;
+        for v in &mut self.visits {
+            let classes: std::collections::HashSet<i32> = v.exalts.iter().map(|e| e.class_type).collect();
+            let stats: std::collections::HashSet<(i32, i32)> = v.exalts.iter().map(|e| (e.class_type, e.stat)).collect();
+            if classes.len() > 1 || stats.len() > 2 {
+                v.exalts.clear();
+                self.dirty = true;
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// Java `entered`, on every map change after the run history saved the run of the map left: ends the visit in
@@ -808,6 +825,7 @@ impl DungeonVisits {
             }
         }
         // the other PC's record of a run this one recorded too: one of them kept
+        changed |= self.without_catch_up();
         changed |= self.without_copies();
         if changed {
             self.visits.sort_by_key(|v| std::cmp::Reverse(v.start));
