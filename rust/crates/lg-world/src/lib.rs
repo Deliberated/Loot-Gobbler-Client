@@ -847,6 +847,21 @@ impl World {
         if self.map_guessed {
             return;
         }
+        // something only a guild hall has (its board, chronicle, upgrades): the guild hall, so its shooting range
+        // tests count even when the app started inside it
+        if GUILD_HALL_OBJECTS.contains(&object_type) {
+            self.map_guessed = true;
+            self.map = Some(Map {
+                name: "Guild Hall".into(),
+                display_name: "{s.guildhall}".into(),
+                width: 0,
+                height: 0,
+                seed: -1,
+                modifiers: Vec::new(),
+            });
+            self.events.push(Event::Guessed);
+            return;
+        }
         if self.enemy_dungeons.is_none() {
             self.enemy_dungeons = Some(self.enemies_by_dungeon());
         }
@@ -1055,3 +1070,6 @@ fn quote(s: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+
+/// Guild Chronicle, Guild Board, Guild Hall Upgrade 1-3: found only inside a guild hall.
+const GUILD_HALL_OBJECTS: [i32; 5] = [0x01e5, 0x01e7, 0x0736, 0x0737, 0x0738];
