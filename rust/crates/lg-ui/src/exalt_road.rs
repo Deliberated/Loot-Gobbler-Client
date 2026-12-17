@@ -226,10 +226,10 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
     let now_total = total(app, class);
     let start = (now_total - steps.len() as i32).max(0);
     let w = ui.available_width();
-    let (r, _) = ui.allocate_exact_size(vec2(w, 322.0), Sense::hover());
+    let (r, _) = ui.allocate_exact_size(vec2(w, 340.0), Sense::hover());
     let painter = ui.painter().clone();
     let (left, right) = edges(r);
-    let (top, bottom) = (r.top() + 52.0, r.bottom() - 50.0);
+    let (top, bottom) = (r.top() + 52.0, r.bottom() - 68.0);
     // what the pointer is on (a character, an exaltation): a dashed line down through both charts
     let mut hover_x: Option<f32> = None;
     // the same across as the chart above: the exaltations as they came
@@ -265,45 +265,101 @@ fn graph(ui: &mut Ui, p: &Palette, app: &App, icons: &mut crate::icons::Icons, c
         }
     }
     chars.sort_by_key(|(_, first, _)| *first);
-    let mut face_end = f32::NEG_INFINITY;
+    // the characters below, each at its start with its fame under it; those too close to stand side by side stacked
+    // (the fame theirs summed), the stack showing them all once pointed at
+    const SLOT: f32 = 58.0;
+    let mut groups: Vec<(f32, Vec<&Char>)> = Vec::new();
     for (c, first, _) in &chars {
-        // the character below, at its start, where there is room; a living one (like one played since the last
-        // exaltation, where the earlier ones stand too) moved aside instead, as far as the chart's room goes
         let at = x_at(*first);
-        if at - face_end < 30.0 && !c.alive {
-            continue;
+        match groups.last_mut() {
+            Some((gx, g)) if at - *gx < SLOT => g.push(c),
+            _ => groups.push((at, vec![c])),
         }
-        let x = at.max(face_end + 6.0);
-        if x + 30.0 > r.right() - 4.0 {
-            continue;
-        }
+    }
+    let face = |icons: &mut crate::icons::Icons, c: &Char, fr: Rect| {
         if let Some(t) = icons.skin(ui.ctx(), data, if c.skin > 0 { c.skin } else { c.class_type }, c.tex1, c.tex2, 30) {
-            let fr = Rect::from_center_size(pos2(x + 15.0, bottom + 26.0), vec2(30.0, 30.0));
             if !c.alive {
                 crate::playbag::halo(&painter, fr, 0.6);
             }
             painter.image(t.id(), fr, full, if c.alive { Color32::WHITE } else { Color32::from_white_alpha(170) });
-            if ui.rect_contains_pointer(fr) {
-                hover_x = Some(x);
-            }
-            let what = format!("{} fame{}", thousands(c.fame), if c.alive { "" } else { ", died" });
-            widgets::quick_tip(ui, fr, ("exalt-char", c.char_id), &format!("{}, {what}", c.class_name));
+        }
+    };
+    for (gx, g) in &groups {
+        let cx = (gx + 15.0).clamp(left + 15.0, right - 15.0);
+        // the stack: up to three faces, each a little behind and above the one before, the newest in front
+        let shown: Vec<&&Char> = g.iter().rev().take(3).collect();
+        let mut stack = Rect::NOTHING;
+        for (k, c) in shown.iter().enumerate().rev() {
+            let back = k as f32;
+            let fr = Rect::from_center_size(pos2(cx + back * 9.0, bottom + 26.0 - back * 4.0), vec2(30.0, 30.0));
+            face(icons, c, fr);
+            stack = stack.union(fr);
+        }
+        let fame: i64 = g.iter().map(|c| c.fame).sum();
+        let label = format!("{} fame", thousands(fame));
+        crate::jtext::draw(&painter, pos2(cx, bottom + 44.0), Align2::CENTER_TOP, &label, &small, p.ink_soft);
+        if g.len() > 1 {
+            crate::jtext::draw(&painter, stack.right_top() + vec2(2.0, 0.0), Align2::LEFT_TOP, &format!("{}", g.len()), &small, p.gold);
+        }
+        if ui.rect_contains_pointer(stack) {
+            hover_x = Some(cx);
+        }
+        if g.len() == 1 {
+            let c = g[0];
+            widgets::quick_tip(ui, stack, ("exalt-char", c.char_id), &format!("{}, {} fame", c.class_name, thousands(c.fame)));
             // a click: the character in the Characters tab (among the living or in the graveyard)
             if ui
-                .interact(fr, ui.scope_id().with(("exalt-char-open", c.char_id)), Sense::click())
+                .interact(stack, ui.scope_id().with(("exalt-char-open", c.char_id)), Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
             {
                 crate::window::open_later(ui.ctx(), format!("Characters:{}", c.char_id));
             }
-            face_end = fr.right();
-            let next = chars.iter().map(|(_, f, _)| x_at(*f)).filter(|nx| *nx > x + 1.0).fold(f32::INFINITY, f32::min);
-            let gw = painter.layout_no_wrap(what.clone(), small.clone(), p.ink_soft).size().x;
-            if next - (fr.right() + 6.0) > gw + 8.0 && fr.right() + 6.0 + gw < r.right() - 4.0 {
-                crate::jtext::draw(&painter, pos2(fr.right() + 6.0, fr.center().y), Align2::LEFT_CENTER, &what, &small, p.ink_soft);
-                face_end = fr.right() + 6.0 + gw;
+            continue;
+        }
+        // a stack pointed at: a box with each of them above it, open while the pointer is on the stack or the box;
+        // a click on one opens it in the Characters tab
+        let box_id = egui::Id::unique(("exalt-char-stack", class, g[0].char_id));
+        let last: Option<Rect> = ui.ctx().data(|d| d.get_temp(box_id)).flatten();
+        let on = ui.rect_contains_pointer(stack.expand(2.0))
+            || last.is_some_and(|b| ui.ctx().pointer_hover_pos().is_some_and(|q| b.expand(6.0).contains(q)));
+        let t = ui.ctx().animate_bool_with_time(box_id.with("t"), on, 0.14);
+        if t <= 0.0 {
+            ui.ctx().data_mut(|d| d.insert_temp::<Option<Rect>>(box_id, None));
+            continue;
+        }
+        let row = 36.0;
+        let bw = 210.0;
+        let bh = 10.0 + row * g.len() as f32;
+        let bx = (cx - bw / 2.0).clamp(r.left() + 4.0, r.right() - bw - 4.0);
+        let br = Rect::from_min_size(pos2(bx, stack.top() - 4.0 - bh), vec2(bw, bh));
+        let layer = egui::LayerId::new(egui::Order::Foreground, box_id);
+        let fg = ui.ctx().layer_painter(layer);
+        fg.rect(br, 4.0, p.paper.gamma_multiply(t), Stroke::new(1.5, p.gold.gamma_multiply(t)), egui::StrokeKind::Inside);
+        for (k, c) in g.iter().enumerate() {
+            let rr = Rect::from_min_size(pos2(br.left() + 5.0, br.top() + 5.0 + k as f32 * row), vec2(bw - 10.0, row));
+            let hit = ui.ctx().pointer_hover_pos().is_some_and(|q| rr.contains(q));
+            if hit {
+                fg.rect_filled(rr, 3.0, p.gold.gamma_multiply(0.25 * t));
+            }
+            let fr = Rect::from_min_size(rr.left_top() + vec2(3.0, 3.0), vec2(30.0, 30.0));
+            if let Some(tx) = icons.skin(ui.ctx(), data, if c.skin > 0 { c.skin } else { c.class_type }, c.tex1, c.tex2, 30) {
+                if !c.alive {
+                    crate::playbag::halo(&fg, fr, 0.6 * t);
+                }
+                fg.image(tx.id(), fr, full, Color32::WHITE.gamma_multiply(if c.alive { t } else { 0.67 * t }));
+            }
+            let words = format!("{}, {} fame", c.class_name, thousands(c.fame));
+            crate::jtext::draw(&fg, pos2(fr.right() + 8.0, rr.center().y), Align2::LEFT_CENTER, &words, &small, p.ink.gamma_multiply(t));
+            if hit && t > 0.9 {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                if ui.input(|i| i.pointer.primary_clicked()) {
+                    crate::window::open_later(ui.ctx(), format!("Characters:{}", c.char_id));
+                }
             }
         }
+        ui.ctx().data_mut(|d| d.insert_temp::<Option<Rect>>(box_id, Some(br)));
+        ui.ctx().request_repaint();
     }
     // the line: flat but for a step up at each exaltation; the area under it lightly filled
     let mut pts: Vec<egui::Pos2> = vec![pos2(left, y_of(start))];
