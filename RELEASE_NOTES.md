@@ -1,3 +1,8 @@
+v0.2.17: Ice Sculptor's Pick
+
+**Buffs overlay:** 
+- The Ice Sculptor's Pick's 10-second cooldown, started when you use your ability while wearing it
+
 v0.2.16: Share while you are there
 
 **Share this bag:** 
