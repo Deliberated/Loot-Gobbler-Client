@@ -64,10 +64,10 @@ impl Server {
         }
         match res {
             Ok(r) => {
-                let t = r.into_string().map_err(|e| Error::Net(e.to_string()))?;
+                let t = crate::body_text(r).map_err(|e| Error::Net(e.to_string()))?;
                 if t.trim().is_empty() { Ok(None) } else { json::parse(&t).map(Some).map_err(Error::Net) }
             }
-            Err(ureq::Error::Status(code, r)) => Err(server_error(code, &r.into_string().unwrap_or_default())),
+            Err(ureq::Error::Status(code, r)) => Err(server_error(code, &crate::body_text(r).unwrap_or_default())),
             Err(ureq::Error::Transport(t)) => Err(Error::Net(transport_message(&t))),
         }
     }

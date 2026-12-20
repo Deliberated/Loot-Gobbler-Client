@@ -96,7 +96,7 @@ impl Online {
         let p = params(token, extra);
         let url = format!("{site}{kind}?{p}");
         match self.agent.post(&url).set("Content-Type", "text/plain; charset=utf-8").send_string(&p) {
-            Ok(r) => match r.into_string() {
+            Ok(r) => match body_text(r) {
                 Ok(s) => Some(joined_lines(&s)),
                 Err(e) => {
                     self.last_error = Some(e.to_string());
@@ -104,7 +104,7 @@ impl Online {
                 }
             },
             Err(ureq::Error::Status(code, r)) => {
-                self.last_error = Some(format!("{code}: {}", r.into_string().unwrap_or_default()));
+                self.last_error = Some(format!("{code}: {}", body_text(r).unwrap_or_default()));
                 None
             }
             Err(e) => {
@@ -218,4 +218,12 @@ mod tests {
         let p = "do_login=true&accessToken=t+o%2Bk&game_net=Unity&play_platform=Unity&game_net_user_id&muleDump=true";
         assert_eq!(seen[0], (format!("POST /char/list?{p} HTTP/1.1"), p.to_string(), true));
     }
+}
+
+/// A response's body as text. `ureq`'s own `into_string` stops at 10 MB, which a sync of a big account passes
+/// ("response too big for into_string"); this reads up to 1 GB.
+pub fn body_text(r: ureq::Response) -> std::io::Result<String> {
+    let mut b = String::new();
+    std::io::Read::read_to_string(&mut std::io::Read::take(r.into_reader(), 1 << 30), &mut b)?;
+    Ok(b)
 }
