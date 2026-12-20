@@ -3,12 +3,18 @@
 //! armors (180 s, one cooldown for all), which fire by themselves: on a hit below half your life they give you
 //! Invulnerable and Dazed at once, which the tick sees.
 //!
+//! The ring Ice Sculptor's Pick (10 s): it fires on an ability use while worn, so a use of the ability slot starts
+//! it when it is not running.
+//!
 //! Java plays each item's sound when it is ready again; that comes with the UI.
 
 use lg_world::{World, stats};
 
 pub const REFINERY: i32 = 44495;
 pub const ALIEN_GENERATOR: i32 = 48164;
+/// The ring that spawns an ice block on an ability use, 10 s apart.
+pub const ICE_SCULPTORS_PICK: i32 = 0x9ba7;
+const PICK_COOLDOWN_MS: i64 = 10_000;
 /// The Protective Matrix armors, all with the same shield and one shared cooldown.
 pub const MATRICES: [(i32, &str); 9] = [
     (0x0483, "Heavy Protective Matrix"),
@@ -32,6 +38,7 @@ pub enum Sound {
     Refinery,
     Alien,
     Matrix,
+    Pick,
 }
 
 impl Sound {
@@ -41,6 +48,7 @@ impl Sound {
             Sound::Refinery => "REFINERY",
             Sound::Alien => "ALIEN",
             Sound::Matrix => "MATRIX",
+            Sound::Pick => "PICK",
         }
     }
 }
@@ -74,6 +82,7 @@ fn watched(item: i32) -> Option<(&'static str, i64, Sound)> {
     match item {
         REFINERY => Some(("Coral Juice Refinery", 15_000, Sound::Refinery)),
         ALIEN_GENERATOR => Some(("Miniature Alien Generator", 45_000, Sound::Alien)),
+        ICE_SCULPTORS_PICK => Some(("Ice Sculptor's Pick", PICK_COOLDOWN_MS, Sound::Pick)),
         _ => MATRICES.iter().find(|m| m.0 == item).map(|m| (m.1, MATRIX_COOLDOWN_MS, Sound::Matrix)),
     }
 }
@@ -93,6 +102,19 @@ impl ItemCooldowns {
         let Some((name, ms, sound)) = watched(item) else { return };
         self.running.retain(|(s, _)| *s != sound);
         self.running.push((sound, Running { item, name: name.to_string(), start: now, duration_ms: ms }));
+    }
+
+    /// Your ability used (its slot): wearing the Ice Sculptor's Pick, its block spawns and its cooldown starts,
+    /// unless it is still running.
+    pub fn ability_used(&mut self, w: &World, now: i64) {
+        let Some(me) = w.me() else { return };
+        if me.value(stats::INVENTORY_0 + 3) != Some(ICE_SCULPTORS_PICK) {
+            return;
+        }
+        if self.running.iter().any(|(s, r)| *s == Sound::Pick && r.left(now) > 0) {
+            return;
+        }
+        self.used(ICE_SCULPTORS_PICK, now);
     }
 
     /// Java `armorTick`, every tick: wearing a matrix, the game putting Invulnerable on you right after a hit,

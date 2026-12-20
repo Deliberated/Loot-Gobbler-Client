@@ -610,12 +610,18 @@ impl Gui {
         self.seen_matrix = self.app.cooldowns.matrix_fired;
         for (sound, r) in &self.app.cooldowns.running {
             let end = r.start + r.duration_ms;
-            if self.seen_at < end && end <= now {
-                s.item(match sound {
-                    lg_app::item_cooldowns::Sound::Refinery => "refinerySoundFile",
-                    lg_app::item_cooldowns::Sound::Alien => "alienSoundFile",
-                    lg_app::item_cooldowns::Sound::Matrix => "matrixSoundFile",
-                });
+            let key = match sound {
+                lg_app::item_cooldowns::Sound::Refinery => Some("refinerySoundFile"),
+                lg_app::item_cooldowns::Sound::Alien => Some("alienSoundFile"),
+                lg_app::item_cooldowns::Sound::Matrix => Some("matrixSoundFile"),
+                // the pick, every 10 s: no sound
+                lg_app::item_cooldowns::Sound::Pick => None,
+            };
+            if let Some(key) = key
+                && self.seen_at < end
+                && end <= now
+            {
+                s.item(key);
             }
         }
         self.seen_at = now;

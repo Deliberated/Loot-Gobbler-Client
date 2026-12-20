@@ -29,7 +29,7 @@ const OVERLAYS: [Overlay; 5] = [
     Overlay {
         id: "buffs",
         title: "Buffs",
-        description: "Your item cooldowns while they run: the Coral Juice Refinery, the Miniature Alien Generator, the Protective Matrix and the Amulet of Restoration after it saved you. Behind each item a golden circle runs out until it can be used again, with the time left on it. While none runs, an empty grey circle.",
+        description: "Your item cooldowns while they run: the Coral Juice Refinery, the Miniature Alien Generator, the Ice Sculptor's Pick (after an ability use), the Protective Matrix and the Amulet of Restoration after it saved you. Behind each item a golden circle runs out until it can be used again, with the time left on it. While none runs, an empty grey circle.",
     },
     Overlay {
         id: "share",
