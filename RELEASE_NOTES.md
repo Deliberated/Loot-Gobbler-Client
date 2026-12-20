@@ -1,3 +1,11 @@
+v0.2.18: Big accounts sync again
+
+**Server sync:** 
+- Accounts with many records sync again (fixes "response too big for into_string")
+
+**Buffs overlay:** 
+- Item cooldowns reset when you enter another dungeon, realm or the Nexus
+
 v0.2.17: Ice Sculptor's Pick
 
 **Buffs overlay:** 
