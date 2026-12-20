@@ -94,6 +94,11 @@ impl ItemCooldowns {
         ItemCooldowns { matrix_type: -1, ..Default::default() }
     }
 
+    /// A new map (dungeon, realm, nexus): the game resets item cooldowns there, so do the timers.
+    pub fn reset(&mut self) {
+        *self = ItemCooldowns::new();
+    }
+
     /// The cooldowns running now, in the order they started.
     pub fn running(&self, now: i64) -> Vec<&Running> {
         self.running.iter().map(|(_, r)| r).filter(|r| r.left(now) > 0).collect()

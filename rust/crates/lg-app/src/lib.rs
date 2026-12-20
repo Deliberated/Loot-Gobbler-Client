@@ -862,6 +862,7 @@ impl App {
                     self.moonlight.conditions(&self.world, &mut self.dungeon_visits, id, &conditions, now)
                 }
                 Event::Entered { vault, map } => {
+                    self.cooldowns.reset();
                     let (data, m) = (self.world.data(), self.world.map.as_ref());
                     self.dungeon_visits.entered(data, m, &self.characters, &self.dps_history, now);
                     let name = m.map_or(String::new(), |m| m.name.clone());
