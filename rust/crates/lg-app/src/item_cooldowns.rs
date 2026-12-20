@@ -15,6 +15,8 @@ pub const ALIEN_GENERATOR: i32 = 48164;
 /// The ring that spawns an ice block on an ability use, 10 s apart.
 pub const ICE_SCULPTORS_PICK: i32 = 0x9ba7;
 const PICK_COOLDOWN_MS: i64 = 10_000;
+/// The "Friendly Ice Sculpture 2" the Pick spawns on an ability use.
+pub const PICK_SCULPTURE: i32 = 0x9ba8;
 /// The Protective Matrix armors, all with the same shield and one shared cooldown.
 pub const MATRICES: [(i32, &str); 9] = [
     (0x0483, "Heavy Protective Matrix"),
@@ -108,12 +110,15 @@ impl ItemCooldowns {
     /// unless it is still running.
     pub fn ability_used(&mut self, w: &World, now: i64) {
         let Some(me) = w.me() else { return };
-        if me.value(stats::INVENTORY_0 + 3) != Some(ICE_SCULPTORS_PICK) {
+        let ring = me.value(stats::INVENTORY_0 + 3);
+        if ring != Some(ICE_SCULPTORS_PICK) {
+            crate::applog::line("buffs", &format!("ability used, ring {ring:?}: no Ice Sculptor's Pick"));
             return;
         }
         if self.running.iter().any(|(s, r)| *s == Sound::Pick && r.left(now) > 0) {
             return;
         }
+        crate::applog::line("buffs", "Ice Sculptor's Pick: cooldown started");
         self.used(ICE_SCULPTORS_PICK, now);
     }
 

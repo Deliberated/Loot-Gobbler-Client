@@ -412,8 +412,12 @@ impl App {
         let playing = self.playing();
         let c = upe_ctx!(self);
         self.item_use.raw(&c, &self.loot_events, &mut self.collection, &mut self.upe, playing, id, body, &time);
+        let ability = self.world.me().and_then(|m| m.value(lg_world::stats::INVENTORY_0 + 1));
         for item in std::mem::take(&mut self.item_use.requested) {
             self.cooldowns.used(item, now);
+            if Some(item) == ability {
+                self.cooldowns.ability_used(&self.world, now);
+            }
         }
         self.after(now);
     }
@@ -841,7 +845,13 @@ impl App {
                 }
                 Event::MoonAdded { id, object_type } => self.moonlight.added(&self.world, &mut self.dungeon_visits, id, object_type, now),
                 Event::MoonRemoved { id } => self.moonlight.removed(id),
-                Event::NewObject { object_type } => self.heard.push(Heard::Object(object_type)),
+                Event::NewObject { object_type } => {
+                    // the Pick's ice sculpture appearing: its ability use went through
+                    if object_type == item_cooldowns::PICK_SCULPTURE {
+                        self.cooldowns.ability_used(&self.world, now);
+                    }
+                    self.heard.push(Heard::Object(object_type));
+                }
                 Event::YardPet { object_type, status } => self.pets.yard_pet(object_type, &status, now),
                 Event::EnteredNexus => {
                     if self.characters.entered_nexus(now) {
